@@ -96,7 +96,7 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
           if (-not $env:CSC_LINK) { $env:CSC_IDENTITY_AUTO_DISCOVERY = "false" }
-          node node_modules/electron-builder/out/cli/cli.js --win nsis --x64
+          node node_modules/electron-builder/out/cli/cli.js --win nsis --x64 --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify PE metadata and generate SHA256SUMS.txt
@@ -135,6 +135,7 @@ jobs:
           $assets = @($exePath, $sumsPath)
           if (Test-Path -LiteralPath $blockmapPath) { $assets += $blockmapPath }
 
+          $PSNativeCommandUseErrorActionPreference = $false
           gh release view $env:RELEASE_TAG --repo $env:TARGET_RELEASE_REPO *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:RELEASE_TAG @assets --repo $env:TARGET_RELEASE_REPO --clobber
