@@ -1,0 +1,13 @@
+V8.0.9 targeted repair (based on V8.0.8)
+
+The supplied V8.0.7 log shows targetLinks=2, oldLinks=1; the newly visible media article has a header permalink, but the author route is unsupported and there is no caption or explicit success notice. The log does not contain the actual author href or post ID. The exact live layout is therefore not proven. The previous media-only verifier had no comparison of the uploaded image against a candidate post. The previous recovery path required a unique recognized post-detail tab, so feed-only views failed.
+
+Changes:
+- Recognize numeric group-scoped member profile routes without accepting mismatched IDs.
+- Preserve canonical new candidates separately from confirmed published records. Export recognized author-route identities, unsupported route shape and new permalink IDs, not raw tracking queries or media URLs.
+- For single-image jobs, require fresh target link, matched author, recent timestamp on the same link and strict pixel comparison or exact bytes. Read only the matching candidate image through restricted Facebook CDN hosts. Comparison uses 256x256 pixels, aspect ratio, outlier and tile checks; decode fallback for WebP is in a sandboxed local canvas. This is deliberately conservative, not proof that every image can be matched.
+- Existing review-only link recovery can collect candidate links from the already-open target feed (no navigation, no new posting). Prior jobs have no persisted baseline and are never automatically confirmed from a feed. Job details expose candidate open and explicit confirm/prefill actions.
+- Explicit pending approval blocks automatic confirmation. Existing anti-duplicate and authorization checks remain. No platform detection evasion behavior added.
+- Includes V8.0.8 interaction collection diagnostics. Latest supplied test is V8.0.7, so V8.0.8 collection results have not been verified on the user's PC.
+
+Tests: reports/v809-focused-tests.log (54 pass), reports/v809-full-tests.log (160 pass, 27 missing-dependency failures, 4 skips), reports/v809-build-check.log (missing fflate). New tests exercise exact ID, unknown author candidates, strict image comparison, single-submit save, unconfirmed preservation and old-job read-only candidate recovery. These use fixtures/mocked image proof, not real Facebook or native Electron decoding. No built Windows EXE included. No live Facebook login or publication performed.

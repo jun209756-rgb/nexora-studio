@@ -1,0 +1,13 @@
+Muse Publish V8.0.3 错误日志专项修复
+日期：2026-11-28
+项目：E:\Muse_Publish_V8_0_1_Fixed_Source\Muse_Publish_V7
+
+依据用户 2026-11-28T17:56:51Z 导出的 V8.0.2 错误终端日志：两次排帖都在目标小组的发帖编辑器里取得专页链接 https://www.facebook.com/Saintvasilije02，但 i_user 为 100092016173950，与目标专页 ID 106030242480926 不同。旧逻辑把这个 Cookie 不同直接判断为错身份，关闭编辑器并切换身份，随后因 Cookie 未变而失败，完全没有填写或点击发布。
+
+V8.0.3 调整了 src/main/browser-selectors.cjs 的发帖身份核对顺序：编辑器作者的官方 Facebook 专页链接唯一匹配已保存的专页链接 / ID，且有可见作者文字、没有其他冲突作者链接时，即使会话 i_user 不同，也确认编辑器实际选择的发帖作者。记录核对方法 composer-author-link-over-session-cookie。作者链接错误、多个作者链接冲突、身份菜单未关闭或无可见作者文字时仍不发帖。只有不具备可靠编辑器作者证据时才用 Cookie 与名称核对或尝试切换。
+
+新增 tests/v802-publishing.test.cjs 与 tests/v802-browser-live.test.cjs 的日志复现场景：不同 Cookie、正确编辑器作者链接、目标小组已打开时，零身份菜单、零额外导航、只填写和提交一次；错误作者链接不填写不提交。真实 Edge 测试使用本地拦截网页，未请求线上 Facebook。
+
+原 8.0.2 的 178 项回归、58 项 Electron 界面检查、安装包启动和图标资源验证均已通过。本次 V8.0.3 的最终测试及安装包记录见 reports/v803-*。旧版 8.0.1 和 8.0.2 安装包保留。源码修改前备份仍在 E:\Muse_Publish_V8_0_1_Fixed_Source\Muse_Publish_Backups\20261128-191928\MusePublish-before-repair.zip；Git 基线 4f5dfc5、8.0.2 修复 38b6cb2，本次另有独立提交。
+
+此项本地验收不等于在用户真实 Facebook 账号、小组权限和当前网页版本上已经发布成功。安装新版后，用同一账号再次准备指定的“暂停”排帖，并从错误终端提供新日志。历史“已取消”任务不自动恢复。提交结果未知的任务仍必须核查，不能盲目重复发帖。

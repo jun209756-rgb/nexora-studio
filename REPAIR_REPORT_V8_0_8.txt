@@ -1,0 +1,13 @@
+Muse Publish V8.0.8 repair report
+
+The supplied log identified V8.0.6, not V8.0.7. Its latest events showed three failed collect tasks with no specific exception in the export, several unsuccessful recover-link tasks, one wrong-group save rejection, and an earlier avatar login check failure. The source patch builds on V8.0.7.
+
+Changes:
+- Collect tasks log each failure, task/record/account IDs, stage, actual error stack, elapsed time, HTTP status, login state, safe post route structure, scan count and exact-match evidence. Individual task result is exported even if rolling logs age out. Diagnostic screenshots remain local.
+- Collect retries read-only scans up to five times on the same page when the detail has not loaded or no metrics can be read; wrong-post/ambiguous/off-site cases still stop. A brief wait for a confirmed authenticated UI is allowed; explicit login/checkpoint requirements are not bypassed.
+- Manual link validation and canonical duplicate detection accept a single numeric multi_permalinks group detail route. Group mismatch still fails and now reports expected and actual group identifiers. No unverified alias mapping.
+- Recover-link errors distinguish absent managed account context, non-detail tabs and nonmatching targets. Explicit user confirmation and exact target checks remain required. No resubmission.
+- Avatar reading waits briefly for independently verified login UI and logs the check result; not guaranteed to resolve the actual profile issue.
+- No changes to V8.0.7 publication verification; the earlier media-only automatic link problem has not been reproduced on a live Facebook page.
+
+Tests: 48 focused passed; full suite 185 total, 154 passed, 27 dependency failures (sql.js or fflate), 4 skipped. Build check blocked by missing fflate. No live Facebook, installed Windows or real SQLite integration validation here. See reports/v808-*.log.

@@ -1,0 +1,153 @@
+Muse Publish V8.0.2 本地开发与验收报告
+日期：2026-11-28（Europe/Athens）
+项目：E:\Muse_Publish_V8_0_1_Fixed_Source\Muse_Publish_V7
+
+一、接管、结构与备份
+
+已通过本地终端实际读取项目源码、配置、依赖、数据库模块和测试，不是仅记录路径。
+项目保留原 Electron + React 桌面架构；主进程承担业务后端，没有另建简化软件或独立 Web 后端。
+
+主要目录：
+src\main：22 个主进程文件；窗口与 IPC、数据库、凭据、发布、调度、Google、AI、素材、备份、日志。
+src\renderer：12 个文件；15 个中文工作页面、管理表单、排帖、数据分析、背景合成与终端。
+assets：应用 PNG/ICO、背景目录和静态资源。
+templates：账号、专页、小组、帖文、背景五类导入模板。
+scripts：前端构建、依赖检查、数据库自检、UI 回归、Windows 打包验证工具。
+tests：现有回归测试与新增 8.0.2 回归。
+dist：构建后的前端资源；release：Windows 安装包和解包后的实际程序。
+reports：测试日志、UI 检查结果、截图、构建记录和 EXE 资源验证结果。
+node_modules、.tools：已存在的依赖和构建工具。
+完整维护文件清单及逐项 SHA256 见 SOURCE_SHA256SUMS.txt。
+
+修改前源码备份：
+E:\Muse_Publish_V8_0_1_Fixed_Source\Muse_Publish_Backups\20261128-191928\MusePublish-before-repair.zip
+同目录 source-manifest.json；94 个文件已逐项与归档作 SHA256 比对。
+Git 分支：codex/muse-publish-repair
+修改前基线提交：4f5dfc5
+本次修复另行提交；可用 git log 查看最终提交，用 git diff 4f5dfc5 查看完整改动。
+保留 release 中原 8.0.1 安装包。备份不声称包含未找到的安装版真实用户数据。
+
+二、运行环境和数据库
+
+实际使用：Windows x64；Node 26.13.1；npm 11.20.0；Git 2.55.0。
+项目锁定依赖：Electron 45.5.0、React / React DOM 19.3.1、Playwright Core 1.65.1、sql.js 1.17.0、fflate 0.8.3、esbuild 0.28.2、electron-builder 26.18.0。未擅自升级依赖版本。
+启动命令 npm.cmd start；打包 npm.cmd run dist:win 或 build_windows.bat。
+SQLite 文件为 workspace.sqlite3，workspace(id, revision, body) 表存版本化工作区 JSON；写入使用事务、临时文件及原子替换。
+凭据使用 Electron safeStorage 加密，浏览器每账号独立 profile 保存会话。
+保持 appId=com.musepublish.desktop.v7、数据结构 version=7 和原数据路径，不清空账号、素材或排帖。
+没有找到当前安装版的真实数据，数据库验证使用独立临时目录，未修改用户线上排帖。
+
+三、查明的问题与实际修改
+
+1. 已是正确身份却重复切换、往返主页和小组
+   原流程先导航和切身份，且把备注当作实际名称参与判断。
+   现在先检查当前位置，再打开编辑器，按可见作者链接 / ID 和身份状态核对。
+   已在目标小组且作者正确时直接填写，不跳首页、不重开小组、不触发身份菜单。
+   仅核对未通过时尝试一次身份切换；必要时才重新打开目标。
+   专页链接可用于核对；专页备注不必与实际名称相同。
+   无作者链接的布局使用已确认 ID 与实际名称作补充，无法确认时明确暂停，避免错身份发布。
+   调整异步编辑器等待和隐藏 / 多身份对话框处理，保留提交前身份、位置和正文复核。
+
+2. 账号头像下拉只展示本地绑定关系
+   新增“刷新 Facebook 身份列表”，从当前账号真实菜单收集个人身份和专页身份。
+   支持菜单滚动、缓存检查时间与完整性状态；未绑定本地专页的身份也可选择。
+   刷新前清除身份菜单遗留搜索词，避免把局部搜索结果误报为完整列表。
+   修复经典菜单扫描覆盖候选结果，以及没有 i_user 时切回个人身份无法确认的问题。
+   读取不到完整列表时提示，不把本地绑定关系伪装成线上授权列表。
+
+3. 可视化输入把新内容插入已有值，导致登录或重复准备草稿失败
+   真实 Edge 本地测试复现：预填邮箱与新邮箱拼接；旧正文可重复追加。
+   逐字输入前先清空目标输入框，再输入新值；清空失败则停止，避免错误追加。
+   仍保留逐字输入、可视化点击和操作提示。
+
+4. 安装后版本显示仍是 7.2 / 7.2.2
+   原 HTML 标题、概览和其他界面文本有静态版本号。
+   现在主窗口、构建资源、顶部、概览、设置和备份清单读取统一包版本 8.0.2。
+   修正 Windows 构建提示和 START_HERE 仍指向旧安装包的问题。
+
+5. EXE / 快捷方式图标缺失
+   原打包配置关闭整个可执行文件资源编辑，导致配置的图标不能正确进入 EXE。
+   恢复 EXE 资源编辑、保持未配置证书签名的现状，并显式设置窗口 ICO。
+   对实际构建的 MusePublish.exe 解析 PE 资源，逐项确认 7 个图标帧与 assets/app.ico 一致。
+   文件版本 8.0.2，Windows 产品版本 8.0.2.0，产品名 Muse Publish。
+   未在未知的旧版安装目录执行安装，也未声称检查过用户现有快捷方式缓存。
+
+6. 错误分散、无法提供足够诊断信息
+   新增顶部“错误终端”和运行日志页终端，可搜索、仅看错误、跟随最新。
+   记录浏览器步骤、身份核对方法、任务 / 排帖编号、错误堆栈与失败原因。
+   捕捉前端异常，最近 400 个日志事件可跨重启读取，文件按大小轮转。
+   支持复制完整诊断文本、导出 JSON；对已知凭据及常见密码、令牌、Cookie、邮箱模式脱敏。
+   修复当前 Electron 的异步 clipboard API 没有等待完成的问题。
+   终端用于查看诊断，不执行系统命令。
+
+7. 防重复发布条件不一致
+   调度器与发布逻辑统一账号维度；其他账号记录不误挡本账号任务。
+   旧无账号记录仍保守阻止重复；提交结果不明只提交一次并进入待核查，不自动重投。
+
+四、改动文件
+
+发布与身份：
+src/main/browser.cjs
+src/main/browser-identity.cjs（新增）
+src/main/browser-selectors.cjs
+src/main/browser-visual.cjs
+src/main/scheduler.cjs
+
+日志、IPC 与桌面：
+src/main/logger.cjs
+src/main/diagnostics.cjs（新增）
+src/main/main.cjs
+src/main/preload.cjs
+src/main/backups.cjs
+
+前端：
+src/renderer/ErrorConsole.jsx（新增）
+src/renderer/App.jsx
+src/renderer/Forms.jsx
+src/renderer/Insights.jsx
+src/renderer/Management.jsx
+src/renderer/Settings.jsx
+src/renderer/main.jsx
+src/renderer/styles.css
+src/renderer/ui.jsx
+
+版本、打包、测试和文档：
+package.json、package-lock.json、index.html、build_windows.bat
+scripts/build-renderer.cjs、scripts/renderer-smoke.cjs
+scripts/verify-windows-artifact.cjs（新增）
+tests/scheduler.test.cjs、tests/browser-visual-live.test.cjs
+tests/v802-publishing.test.cjs、tests/v802-browser-live.test.cjs（新增）
+START_HERE.txt、REPAIR_REPORT_V8_0_2.txt、SOURCE_SHA256SUMS.txt、reports/v802-*。
+
+五、实际测试及证据
+
+1. 完整测试：178 项通过，0 失败，0 跳过；记录 reports/v802-tests.log。
+   设置 MUSE_TEST_BROWSER 为本机 Edge，实际运行浏览器测试。
+   其中 Facebook 页面是本地拦截的测试页面，不访问线上 Facebook，也不发真实帖子。
+   验证：备注不同 / 无 i_user / 已在小组时只提交一次、零额外导航、零菜单切换；
+   错误作者不填写不提交；提交响应丢失不重发；读取未绑定身份、切到专页再切回个人；
+   预填登录框和重复正文不追加；日志跨重启、复制内容和脱敏。
+   Google、AI、备份、权限、调度、素材等原有离线回归保留并通过。
+
+2. Electron 界面：58 项检查通过，覆盖全部 15 个主要导航页面和 4 个配置页签，
+   真正通过界面 IPC 保存内容、表单轮询期间保持输入、排帖关系及重复校验、
+   图片合成 / 缩略图 / 本地协议、终端显示、前端异常记录、真实剪贴板复制与脱敏。
+   reports/v802-ui-check.json 保存检查项；v802-error-terminal.png 为实际界面截图。
+   不将这些检查解释为所有外部服务和所有按钮路径都已验证。
+
+3. npm.cmd run check：锁定依赖、前端本地资源、SQLite WASM、30 个 JavaScript 文件语法通过。
+4. npm.cmd run selftest：实际 SQLite 写入、关闭重开、中文路径与备份恢复通过。
+5. npm.cmd run dist:win：Windows x64 NSIS 安装包构建通过；reports/v802-build.log。
+6. node scripts/verify-windows-artifact.cjs：实际 EXE 图标 / 版本资源通过；reports/v802-pe-resources.json。
+7. npm.cmd run smoke:packaged：实际启动打包后的桌面 EXE，窗口、渲染界面桥接与 SQLite 关闭重开通过；reports/v802-packaged-smoke.log。
+
+六、尚未完成的线上验证与下一步
+
+没有找到当前安装版的真实安装路径 / 用户数据目录、登录会话或指定测试排帖。
+因此没有完成你的 Facebook 账号真实登录、线上身份菜单、实际图片 / 视频上传、专页 / 小组发帖、小组审核、真实安全验证恢复的端到端验收。
+本次没有绕过登录验证、验证码、小组权限，也没有通过私有接口冒充正式平台授权。
+Google Drive / Sheets 与 Gemini / Groq 的实际云端请求未使用你的凭据验证；功能和配置保留。
+
+下一步请使用 release/MusePublish-Setup-8.0.2.exe 安装新版，在账号头像中刷新身份列表，核对专页链接并运行你指定的排帖。
+如仍报错，打开“错误终端 → 复制完整日志”提供诊断，可继续在本项目中修复。
+若需要我继续现场测试，请提供实际安装路径 / 配置中心显示的数据路径及指定测试排帖；不要发送密码、Cookie 或长期令牌。

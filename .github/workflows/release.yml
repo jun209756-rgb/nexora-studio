@@ -1,0 +1,147 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (optional; defaults to v<package.json.version>)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout private source repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24 x64
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.22.3"
+          architecture: "x64"
+          cache: "npm"
+
+      - name: Validate release version and target public release repository
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          VAR_RELEASE_REPO: ${{ vars.RELEASE_REPO }}
+        run: |
+          $pkg = Get-Content -LiteralPath "package.json" -Raw | ConvertFrom-Json
+          $version = [string]$pkg.version
+          if (-not $version) { throw "package.json version is empty." }
+          $expectedTag = "v$version"
+          $tag = if ($env:EVENT_NAME -eq "push") { $env:REF_NAME } elseif ($env:INPUT_RELEASE_TAG) { $env:INPUT_RELEASE_TAG.Trim() } else { $expectedTag }
+          if ($tag -ne $expectedTag) {
+            throw "Release tag '$tag' does not match package.json version '$expectedTag'."
+          }
+          $targetRepo = if ($env:VAR_RELEASE_REPO) { $env:VAR_RELEASE_REPO.Trim() } else { [string]($pkg.nexoraUpdate.repo) }
+          if (-not $targetRepo -or $targetRepo -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$') {
+            throw "Public Release repository is not configured. Set repository variable RELEASE_REPO or package.json nexoraUpdate.repo (owner/repo)."
+          }
+          "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TARGET_RELEASE_REPO=$targetRepo" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Validated release: $tag -> $targetRepo"
+
+      - name: Install locked dependencies without lifecycle scripts
+        shell: pwsh
+        run: npm.cmd ci --ignore-scripts --include=dev --include=optional --no-fund --no-audit
+
+      - name: Security audit gate
+        shell: pwsh
+        run: |
+          npm.cmd audit --omit=dev --audit-level=moderate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd audit --audit-level=high
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Prepare Electron desktop runtime and build tools
+        shell: pwsh
+        run: node scripts/prepare-tools.cjs
+
+      - name: Build UI, verify artifacts, and run full test suite
+        shell: pwsh
+        run: |
+          node scripts/build-renderer.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/selftest.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test --test-timeout=45000 tests/*.test.cjs src/renderer/time.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows x64 NSIS installer
+        shell: pwsh
+        env:
+          ELECTRON_RUN_AS_NODE: ""
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if (-not $env:CSC_LINK) { $env:CSC_IDENTITY_AUTO_DISCOVERY = "false" }
+          node node_modules/electron-builder/out/cli/cli.js --win nsis --x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify PE metadata and generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          node scripts/verify-windows-artifact.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/prepare-release-assets.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish installer and SHA256SUMS.txt to public Release repository
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN }}
+        run: |
+          if (-not $env:GH_TOKEN) {
+            throw "Missing secret RELEASE_REPO_TOKEN. Create a Fine-grained PAT with Contents: Read and Write scoped ONLY to the public Release repository and add it as secret RELEASE_REPO_TOKEN."
+          }
+          $exePath = "release/NexoraStudio-Setup-$($env:RELEASE_VERSION).exe"
+          $blockmapPath = "release/NexoraStudio-Setup-$($env:RELEASE_VERSION).exe.blockmap"
+          $sumsPath = "release/SHA256SUMS.txt"
+          $sumsContent = Get-Content -LiteralPath $sumsPath -Raw
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          @(
+            "## Nexora Studio $($env:RELEASE_TAG)",
+            "",
+            "- Windows x64 安装包：``NexoraStudio-Setup-$($env:RELEASE_VERSION).exe``",
+            "- 完整性校验文件：``SHA256SUMS.txt``（软件内置在线更新器会自动核验 SHA-256 摘要）",
+            "",
+            "### SHA-256 校验值",
+            "``````text",
+            $sumsContent.Trim(),
+            "``````"
+          ) | Set-Content -LiteralPath $notesFile -Encoding utf8
+
+          $assets = @($exePath, $sumsPath)
+          if (Test-Path -LiteralPath $blockmapPath) { $assets += $blockmapPath }
+
+          gh release view $env:RELEASE_TAG --repo $env:TARGET_RELEASE_REPO *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:RELEASE_TAG @assets --repo $env:TARGET_RELEASE_REPO --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $env:RELEASE_TAG --repo $env:TARGET_RELEASE_REPO --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $env:RELEASE_TAG @assets --repo $env:TARGET_RELEASE_REPO --title "Nexora Studio $($env:RELEASE_TAG)" --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
