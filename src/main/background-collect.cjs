@@ -1,0 +1,297 @@
+'use strict';
+// V8.1.12 B 路：匿名采集已删除 —— 这里不再有任何匿名网络请求
+// （原匿名读取函数及其 HTTP 400 / 登录墙分类、诊断函数已全部删除），
+// 也不再有 Python 子进程。
+// 本模块只剩两类纯逻辑，供已登录账号浏览器采集复用：
+// 1) FacebookHTMLParser + extractPartialMetrics：解析已登录浏览器里
+//    已加载页面的 HTML（page.content()），补 DOM 漏掉的互动数；
+//    只信任能关联到目标帖文 ID 的候选，缺失绝不写 0。
+// 2) validatePostUrl / postIdFromUrl / guessType / inCollectRange：
+//    链接校验与采集范围判断。
+//
+// 铁律（与浏览器采集共用）：
+// - 三项齐全才算数，缺失绝不写 0。
+// - 候选无法关联到目标帖文时拒绝猜测。
+// - 发布时间取不到就留空，不编造。
+const ID_KEYS = ['storyFBID', 'story_fbid', 'post_id', 'fbid', 'legacy_fbid', 'id', 'story_id', 'videoID', 'video_id'];
+
+// 校验待采集的帖文 URL：合法性、协议/域名、路径、URL 编码、错误参数。
+// 返回 {ok, url, error, reason}；ok 为 false 时 url 为 ''。
+function validatePostUrl(rawUrl) {
+  const raw = String(rawUrl || '').trim();
+  if (!raw) return {ok: false, url: '', error: '缺少帖文链接。', reason: 'empty-url'};
+  let u;
+  try { u = new URL(raw); } catch { return {ok: false, url: '', error: '帖文链接格式无效。', reason: 'bad-url'}; }
+  if (u.protocol !== 'https:') return {ok: false, url: '', error: '帖文链接必须使用 https。', reason: 'bad-protocol'};
+  if (u.username || u.password) return {ok: false, url: '', error: '帖文链接中不得带有账号信息。', reason: 'credentials-in-url'};
+  if (u.port && u.port !== '443') return {ok: false, url: '', error: '帖文链接端口无效。', reason: 'bad-port'};
+  const host = u.hostname.toLowerCase();
+  if (!(host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'fb.watch' || host.endsWith('.fb.watch'))) {
+    return {ok: false, url: '', error: '不是 Facebook 帖文链接。', reason: 'bad-host'};
+  }
+  try { decodeURIComponent(u.pathname + u.search); } catch {
+    return {ok: false, url: '', error: '帖文链接 URL 编码无效。', reason: 'bad-encoding'};
+  }
+  const path = u.pathname.toLowerCase();
+  if (path.startsWith('/login') || path.includes('/checkpoint/')) {
+    return {ok: false, url: '', error: '该链接指向登录/验证页，不是帖文。', reason: 'login-url'};
+  }
+  for (const key of ['story_fbid', 'fbid', 'v']) {
+    const v = u.searchParams.get(key);
+    if (v != null && !/^\d+$/.test(v)) return {ok: false, url: '', error: `帖文链接参数 ${key} 不是有效帖文 ID。`, reason: 'bad-param'};
+  }
+  return {ok: true, url: u.href, error: '', reason: ''};
+}
+
+function numberValue(value) {
+  if (value == null || value === '' || typeof value === 'boolean') return null;
+  if (typeof value === 'number') return value >= 0 ? Math.trunc(value) : null;
+  const text = String(value).replace(/[,，\s]/g, '').trim().toLowerCase();
+  try {
+    if (/[亿億]/.test(text)) return Math.round(parseFloat(text.replace(/[亿億]/g, '')) * 1e8);
+    if (/[万萬]/.test(text)) return Math.round(parseFloat(text.replace(/[万萬]/g, '')) * 1e4);
+    if (text.endsWith('k')) return Math.round(parseFloat(text.slice(0, -1)) * 1000);
+    if (text.endsWith('m')) return Math.round(parseFloat(text.slice(0, -1)) * 1e6);
+    const n = parseFloat(text);
+    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
+  } catch { return null; }
+}
+function deepGet(obj, ...keys) {
+  for (const key of keys) { if (!obj || typeof obj !== 'object') return null; obj = obj[key]; }
+  return obj;
+}
+function firstNonNull(...items) { for (const x of items) if (x != null) return x; return null; }
+
+function parseFeedback(feedback) {
+  const fields = {likes: null, comments: null, shares: null};
+  if (!feedback || typeof feedback !== 'object') return fields;
+  const adaptive = feedback.adaptive_ufi_action_renderers;
+  if (Array.isArray(adaptive)) {
+    for (const action of adaptive) {
+      const af = deepGet(action, 'feedback');
+      if (!af || typeof af !== 'object') continue;
+      const mapping = {
+        likes: numberValue(deepGet(af, 'reaction_count', 'count')),
+        comments: numberValue(deepGet(af, 'comment_rendering_instance', 'comments', 'total_count')),
+        shares: numberValue(deepGet(af, 'share_count', 'count')),
+      };
+      for (const [key, value] of Object.entries(mapping)) if (value != null) fields[key] = value;
+    }
+  }
+  const normal = {
+    likes: firstNonNull(numberValue(deepGet(feedback, 'reaction_count', 'count')), numberValue(deepGet(feedback, 'unified_reactors', 'count'))),
+    comments: firstNonNull(numberValue(deepGet(feedback, 'comment_count', 'total_count')), numberValue(deepGet(feedback, 'comment_rendering_instance', 'comments', 'total_count')), numberValue(deepGet(feedback, 'comments_count_summary_renderer', 'feedback', 'comment_rendering_instance', 'comments', 'total_count')), numberValue(feedback.total_comment_count)),
+    shares: firstNonNull(numberValue(deepGet(feedback, 'share_count', 'count')), numberValue(feedback.share_count_reduced)),
+  };
+  for (const [key, value] of Object.entries(normal)) if (fields[key] == null) fields[key] = value;
+  return fields;
+}
+function validTs(value) {
+  const ts = Number(value);
+  if (!Number.isFinite(ts)) return null;
+  return ts >= 946684800 && ts <= Math.floor(Date.now() / 1000) + 86400 ? Math.trunc(ts) : null;
+}
+function postIdFromUrl(url) {
+  try {
+    const u = new URL(url), q = u.searchParams;
+    for (const key of ['story_fbid', 'fbid', 'v']) { const v = q.get(key); if (v && /^\d+$/.test(v)) return v; }
+    for (const re of [/\/reel\/(\d+)/, /\/videos\/(\d+)/, /\/posts\/(\d+)/, /\/photos\/(?:[^/]+\/)*(\d+)/, /\/watch\/(\d+)/]) {
+      const m = u.pathname.match(re); if (m) return m[1];
+    }
+  } catch {}
+  return '';
+}
+function guessType(url) {
+  const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ''; } })();
+  if (/\/reels?\//.test(path)) return 'REELS';
+  if (/\/videos?\//.test(path) || path.startsWith('/watch')) return 'VIDEO';
+  if (path.includes('/photo') || /fbid=/.test(url.toLowerCase())) return 'PHOTO';
+  if (path.includes('/groups/')) return 'GROUP';
+  return 'POST';
+}
+function checkAncestorsForId(ancestors, targetId) {
+  if (!targetId) return false;
+  for (const node of ancestors.slice(-6).reverse()) {
+    if (!node || typeof node !== 'object') continue;
+    for (const key of ID_KEYS) if (String(node[key] ?? '') === targetId) return true;
+    for (const key of ['url', 'permalink_url', 'story_permalink_url']) {
+      const v = node[key]; if (typeof v === 'string' && v.includes(targetId)) return true;
+    }
+  }
+  return false;
+}
+function locateTimestamp(ancestors) {
+  for (const obj of ancestors.slice(-7).reverse()) {
+    if (!obj || typeof obj !== 'object') continue;
+    for (const v of [deepGet(obj, 'creation_story', 'creation_time'), deepGet(obj, 'currMedia', 'creation_story', 'creation_time'), deepGet(obj, 'currMedia', 'creation_time'), deepGet(obj, 'video', 'creation_time'), obj.creation_time, deepGet(obj, 'metadata', 'story', 'creation_time'), obj.publish_time]) {
+      const ts = validTs(v); if (ts != null) return ts;
+    }
+    const metadata = firstNonNull(obj.metadata, deepGet(obj, 'comet_sections', 'context_layout', 'story', 'comet_sections', 'metadata'), deepGet(obj, 'context_layout', 'story', 'comet_sections', 'metadata'));
+    if (Array.isArray(metadata)) for (const node of metadata) { const ts = validTs(deepGet(node, 'story', 'creation_time')); if (ts) return ts; }
+  }
+  return null;
+}
+function formatTimestamp(ts) {
+  if (ts == null) return '';
+  try { return new Date(ts * 1000).toISOString(); } catch { return ''; }
+}
+
+// Range selector for collection: 'today' is the calendar day in the
+// workspace timezone; a number is the last N days; 'all' takes everything.
+// Records without a publish date never match a limited range.
+function inCollectRange(publishedISO, range, timezone = 'Europe/Athens', nowMs = Date.now()) {
+  if (!range || range === 'all') return true;
+  const t = Date.parse(publishedISO || '');
+  if (!Number.isFinite(t)) return false;
+  if (range === 'today') {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-CA', {timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit'});
+      return fmt.format(new Date(t)) === fmt.format(new Date(nowMs));
+    } catch { return t >= nowMs - 86400000; }
+  }
+  const days = Number(range);
+  if (!Number.isFinite(days) || days <= 0) return true;
+  return t >= nowMs - days * 86400000;
+}
+
+class FacebookHTMLParser {
+  constructor(url) {
+    this.url = url;
+    this.targetId = postIdFromUrl(url);
+    this.kind = guessType(url);
+    this.candidates = [];
+    this.timeCandidates = [];
+    this.scriptCount = 0;
+  }
+  add(candidate) { if (candidate && [candidate.likes, candidate.comments, candidate.shares].filter(v => v != null).length) this.candidates.push(candidate); }
+  addTime(ts, source, weight, matched) {
+    const parsed = validTs(ts);
+    if (parsed == null) return;
+    this.timeCandidates.push({timestamp: parsed, source, weight: weight + (matched ? 80 : 0), matched: !!matched});
+  }
+  walkJson(obj, path = '', ancestors = [], depth = 0) {
+    if (depth > 64) return;
+    if (Array.isArray(obj)) {
+      for (let i = 0; i < obj.length; i++) { const v = obj[i]; if (v && typeof v === 'object') this.walkJson(v, `${path}[${i}]`, ancestors, depth + 1); }
+      return;
+    }
+    if (!obj || typeof obj !== 'object') return;
+    const parents = [...ancestors.slice(-6), obj];
+    const postMatch = checkAncestorsForId(parents, this.targetId);
+    const postTime = locateTimestamp(parents);
+    const renderer = obj.comet_ufi_summary_and_actions_renderer;
+    if (renderer && typeof renderer === 'object' && renderer.feedback) {
+      this.add({...parseFeedback(renderer.feedback), source: 'comet_ufi_json', path: path + '.comet_ufi_summary_and_actions_renderer', postMatch, postTime});
+    }
+    const reelBtn = obj.fb_reel_react_button, fb = obj.feedback;
+    if (reelBtn && typeof reelBtn === 'object' && fb && typeof fb === 'object') {
+      this.add({likes: numberValue(deepGet(reelBtn, 'story', 'feedback', 'unified_reactors', 'count')), comments: numberValue(fb.total_comment_count), shares: numberValue(fb.share_count_reduced), source: 'FBReels_json', path, postMatch, postTime});
+    }
+    const ur = obj.ufi_renderer;
+    if (ur && typeof ur === 'object') {
+      const outer = ur.feedback, inner = deepGet(outer, 'comet_ufi_summary_and_actions_renderer', 'feedback');
+      if (inner && typeof inner === 'object') {
+        const m = parseFeedback(inner);
+        m.comments = firstNonNull(numberValue(deepGet(outer, 'total_comment_count')), m.comments);
+        this.add({...m, source: 'ufi_renderer_json', path, postMatch, postTime});
+      }
+    }
+    if ((obj.reaction_count && typeof obj.reaction_count === 'object') || (obj.unified_reactors && typeof obj.unified_reactors === 'object') || (obj.share_count && typeof obj.share_count === 'object' && obj.comment_rendering_instance && typeof obj.comment_rendering_instance === 'object')) {
+      this.add({...parseFeedback(obj), source: 'raw_feedback_json', path, postMatch, postTime});
+    }
+    // Independent publish-time walk: only times near a node that can be
+    // tied to this post (or, for the photo viewer, the main media node).
+    for (const key of ['creation_time', 'publish_time', 'published_time', 'datePublished', 'uploadDate']) {
+      if (obj[key] != null) {
+        const low = path.toLowerCase();
+        let weight = 80;
+        if (low.includes('creation_story')) weight = 100;
+        else if (low.includes('currmedia') || low.includes('currentmedia')) weight = 90;
+        else if (low.includes('comment') || low.includes('recommend') || low.includes('related')) continue;
+        this.addTime(obj[key], `${path}.${key}`, weight, postMatch);
+      }
+    }
+    for (const [key, val] of Object.entries(obj)) {
+      if (val && typeof val === 'object') this.walkJson(val, path ? `${path}.${key}` : key, parents, depth + 1);
+    }
+  }
+  choose() {
+    const complete = this.candidates.filter(c => c.likes != null && c.comments != null && c.shares != null);
+    if (!complete.length) {
+      const best = this.candidates.length ? Math.max(...this.candidates.map(c => [c.likes, c.comments, c.shares].filter(v => v != null).length)) : 0;
+      throw new Error(`后台读取未找到同一帖文的完整三项互动量（最完整 ${best}/3，候选 ${this.candidates.length} 个，JSON 脚本 ${this.scriptCount} 个）。可能需要登录，或帖文不公开。`);
+    }
+    let pool = complete;
+    const matched = complete.filter(c => c.postMatch);
+    if (matched.length) pool = matched;
+    const specific = pool.filter(c => ['FBReels_json', 'comet_ufi_json', 'ufi_renderer_json'].includes(c.source));
+    if (specific.length) pool = specific;
+    const score = c => [c.likes, c.comments, c.shares].filter(v => v != null).length * 15 + (c.postMatch ? 200 : 0) + (c.source === 'FBReels_json' ? 40 : c.source === 'comet_ufi_json' ? 30 : c.source === 'ufi_renderer_json' ? 25 : 7) + (c.postTime != null ? 3 : 0) - (/attached_story|comment_list|comment_replies|feedbackcomment/i.test(c.path) ? 200 : 0);
+    const best = Math.max(...pool.map(score));
+    const leaders = pool.filter(c => score(c) === best);
+    const trios = new Set(leaders.map(c => [c.likes, c.comments, c.shares].join('/')));
+    if (trios.size > 1) throw new Error('后台读取发现同等可信但数值不同的互动量，拒绝猜测。');
+    const chosen = leaders[0];
+    if (!matched.length) {
+      const conflicting = new Set(complete.map(c => [c.likes, c.comments, c.shares].join('/')));
+      if (conflicting.size > 1) throw new Error('同页存在多个互动量且无法关联目标帖文，拒绝写入。');
+    }
+    let postTime = chosen.postTime || null, timeSource = chosen.postTime ? '互动量相邻 JSON' : '未取到';
+    if (this.timeCandidates.length) {
+      let items = this.timeCandidates;
+      if (items.some(x => x.matched)) items = items.filter(x => x.matched);
+      const top = Math.max(...items.map(x => x.weight));
+      const winners = items.filter(x => x.weight === top);
+      const stamps = new Set(winners.map(x => x.timestamp));
+      if (stamps.size === 1) {
+        const winner = winners[0];
+        if (postTime == null || winner.matched || this.kind === 'REELS' || this.kind === 'VIDEO') { postTime = winner.timestamp; timeSource = winner.source; }
+      }
+    }
+    return {likes: chosen.likes, comments: chosen.comments, shares: chosen.shares, postTime: formatTimestamp(postTime), timeSource, source: chosen.source, matchedId: chosen.postMatch, type: this.kind, candidateCount: this.candidates.length, jsonScripts: this.scriptCount};
+  }
+  walkHtml(html) {
+    const scripts = [];
+    const re = /<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(String(html || '')))) scripts.push(m[1]);
+    this.scriptCount = scripts.length;
+    for (const raw of scripts) {
+      if (!/(comet_ufi_summary_and_actions_renderer|fb_reel_react_button|share_count_reduced|reaction_count|ufi_renderer|creation_time|publish_time)/.test(raw)) continue;
+      let data = null;
+      try { data = JSON.parse(raw); } catch { continue; }
+      if (data != null) this.walkJson(data, 'json');
+    }
+    return this;
+  }
+  fromHtml(html) {
+    this.walkHtml(html);
+    return this.choose();
+  }
+}
+
+// Best-effort partial read: the same script walk as the strict parser,
+// but returns whatever of the three counts could be found instead of
+// throwing when the trio is incomplete. Used to fill gaps in a record the
+// browser already matched by DOM, where the page is loaded and logged in.
+// To avoid mixing in another post's numbers, it only trusts candidates
+// tied to this post's ID — or a single candidate when the page has just
+// one. Never throws.
+function extractPartialMetrics(html, url) {
+  const parser = new FacebookHTMLParser(url || '');
+  try { parser.walkHtml(html); } catch { /* best-effort */ }
+  const empty = {likes: null, comments: null, shares: null, matchedId: false, source: '', candidateCount: parser.candidates.length};
+  const complete = parser.candidates.filter(c => c.likes != null && c.comments != null && c.shares != null);
+  const pool = complete.length ? complete : parser.candidates;
+  const matched = pool.filter(c => c.postMatch);
+  let use = [];
+  if (matched.length) use = matched;
+  else if (pool.length === 1) use = pool;
+  else return empty;
+  const score = c => [c.likes, c.comments, c.shares].filter(v => v != null).length * 15 + (c.postMatch ? 200 : 0) + (c.source === 'FBReels_json' ? 40 : c.source === 'comet_ufi_json' ? 30 : c.source === 'ufi_renderer_json' ? 25 : 7) + (c.postTime != null ? 3 : 0) - (/attached_story|comment_list|comment_replies|feedbackcomment/i.test(c.path || '') ? 200 : 0);
+  const best = use.slice().sort((x, y) => score(y) - score(x))[0];
+  if (!best) return empty;
+  return {likes: best.likes ?? null, comments: best.comments ?? null, shares: best.shares ?? null, matchedId: !!best.postMatch, source: best.source || '', candidateCount: parser.candidates.length};
+}
+
+module.exports = {extractPartialMetrics, inCollectRange, FacebookHTMLParser, postIdFromUrl, guessType, validatePostUrl};

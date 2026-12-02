@@ -1,0 +1,920 @@
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/BUILD_GUIDE.md Muse_Publish_V7/BUILD_GUIDE.md
+--- old_base/Muse_Publish_V7/BUILD_GUIDE.md	2026-11-28 08:11:28.000000000 +0000
++++ Muse_Publish_V7/BUILD_GUIDE.md	2026-11-28 08:18:24.656022582 +0000
+@@ -5,7 +5,7 @@
+ 完整解压源码 ZIP，双击项目根目录的 **`build_windows.bat`**。构建成功后，安装文件位于：
+ 
+ ```text
+-Muse_Publish_V7\release\MusePublish-Setup-7.2.0.exe
++Muse_Publish_V7\release\MusePublish-Setup-7.2.1.exe
+ ```
+ 
+ 用这个 `Setup` 文件安装，安装完成后从桌面或开始菜单打开 **Muse Publish V7**。`release\win-unpacked\MusePublish.exe` 是构建时的免安装目录程序，必须和旁边的资源一起使用，不能只拿出一个 EXE。
+@@ -136,7 +136,7 @@
+ 
+ ### 安装器在哪里？
+ 
+-看项目目录的 `release\MusePublish-Setup-7.2.0.exe`。如果 BAT 显示失败，先检查 `build_all.log`，不要把旧文件夹里残留的 EXE 当成本次成功的新包。第 7 步失败时安装器可能已经存在，但脚本不会把未经本机启动检查通过的产物报告为成功。
++看项目目录的 `release\MusePublish-Setup-7.2.1.exe`。如果 BAT 显示失败，先检查 `build_all.log`，不要把旧文件夹里残留的 EXE 当成本次成功的新包。第 7 步失败时安装器可能已经存在，但脚本不会把未经本机启动检查通过的产物报告为成功。
+ 
+ ### 一双击就退出或黑屏
+ 
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/README.md Muse_Publish_V7/README.md
+--- old_base/Muse_Publish_V7/README.md	2026-11-28 08:11:28.000000000 +0000
++++ Muse_Publish_V7/README.md	2026-11-28 08:18:24.766476680 +0000
+@@ -1,4 +1,6 @@
+-# Muse Publish · Facebook 发帖管家 V7.2.0
++> **V7.2.1 可见操作增强**：本版直接基于原 V7.2 修改；浏览器点击白点、操作实时步骤和查看浏览器窗口的说明见 [`UPGRADE_V7_2_TO_V7_2_1.md`](UPGRADE_V7_2_TO_V7_2_1.md)。原有 Google、AI、SQLite 等模块均保留。
++
++# Muse Publish · Facebook 发帖管家 V7.2.1
+ 
+ 这是一个可在 Windows 上构建安装包的本地桌面项目，用于管理多个 Facebook 专页、小组、账号、素材、排帖和互动记录。主界面在 Electron 软件窗口中运行，普通数据写入本机 SQLite，账号凭据由操作系统加密保存。
+ 
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/START_HERE.txt Muse_Publish_V7/START_HERE.txt
+--- old_base/Muse_Publish_V7/START_HERE.txt	2026-11-28 08:11:28.000000000 +0000
++++ Muse_Publish_V7/START_HERE.txt	2026-11-28 08:18:13.906254433 +0000
+@@ -1,9 +1,13 @@
++Muse Publish V7.2.1 — 原版 V7.2 可见操作增强
++
++新增：显示浏览器中的自动点击白点、操作步骤记录、账号窗口置顶，以及操作节奏设置。原版数据与所有 Google / AI 功能保留。
++
+ Muse Publish V7.2.0 | 基于你提供的原始 V7 完整源码原地升级
+ 
+ 1. 请先在旧版“配置中心”导出工作区完整备份，并退出所有账号浏览器。
+-2. 解压整个 V7.2.0 ZIP，不能只提取一个 BAT 或 index.html。
++2. 解压整个 V7.2.1 ZIP，不能只提取一个 BAT 或 index.html。
+ 3. Windows 10/11 x64：双击 build_windows.bat。首次编译需要联网安装 Node/Electron 和构建组件。
+-4. 出现 BUILD SUCCEEDED 后，打开 release/MusePublish-Setup-7.2.0.exe 安装。
++4. 出现 BUILD SUCCEEDED 后，打开 release/MusePublish-Setup-7.2.1.exe 安装。
+ 5. 从桌面快捷方式运行。你的数据仍在 %LOCALAPPDATA%\MusePublishV7\data，不会自动删除或转换。
+ 6. “配置中心 → 工作区设置”中可开启真实浏览器弹窗、白色点击提示点、发布前预览与自动登录。
+ 7. 新排帖默认自动模式；旧排帖的 mode 不更改。任务仍须在“专页排帖”中明确点击启动，到点才执行。
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/UPGRADE_V7_2_TO_V7_2_1.md Muse_Publish_V7/UPGRADE_V7_2_TO_V7_2_1.md
+--- old_base/Muse_Publish_V7/UPGRADE_V7_2_TO_V7_2_1.md	1970-01-01 00:00:00.000000000 +0000
++++ Muse_Publish_V7/UPGRADE_V7_2_TO_V7_2_1.md	2026-11-28 08:18:39.814039600 +0000
+@@ -0,0 +1,46 @@
++# Muse Publish V7.2.1 — 在原 V7.2 源码上的可见操作增强
++
++本工程是直接修改原 V7.2 完整源代码，不是精简版或替代项目。
++
++## 本次新增 / 修正
++
++1. **操作可视化**：可见 Edge/Chrome 浏览器中出现蓝白鼠标提示点，点击时出现扩散圆环，左上角显示当前步骤。每次点击使用 Playwright 的真实 DOM 目标与浏览器输入，不是播放录屏或摆拍动画。
++2. **输入、验证与发布流程**：登录账号、密码、验证器代码输入框、登录/继续按钮；切换专页身份；创建帖子、填写引导语、上传素材、提交发布的关键操作统一使用可视化动作辅助。屏幕提示**不会显示账号密码、二步验证码、API Key 或 Cookie**。
++3. **任务中心实时步骤**：每条任务展示最近 5 个操作步骤，主进程最多保留最近 40 步（内存中，软件退出后不保留操作历史）。
++4. **查看操作窗口**：账号管理中增加“查看操作窗口”；任务中心针对运行中的浏览器任务可一键置顶当前 Edge/Chrome。对隐身模式或已关闭的浏览器明确报错，不会打开另一个账号窗口冒充原窗口。
++5. **可视化间隔**：配置中心提供 0–1200 毫秒的确定性动作停顿，默认为 280ms，便于看清鼠标移动和点击。它是演示速度选项，不是随机“人类化”或规避检测的工具。
++
++## 原版兼容
++
++- **没有改动数据库目录、应用 ID、表名、旧记录或旧发布任务模式。** 仍使用 `%LOCALAPPDATA%\\MusePublishV7`。
++- 原来的 Google Sheets/Google Drive 素材同步、缩略图、背景图 ID、上下合成图、Gemini / Groq、发布记录、账号管理、互动采集与诊断导出全部保留。
++- 保留“未验证发布身份时暂停”“结果不明确时进入待核查，不自动重发”等防误发逻辑。
++- 登录页需要额外设备确认、人机验证、短信/邮箱验证时暂停，由账号所有者完成；不绕过 Facebook 安全措施。
++- 不承诺能在 Facebook 所有版本/语言的页面布局中自动发布成功。请先用一个账号和一条测试帖验证。
++
++## 如何查看鼠标操作
++
++打开 **配置中心 → 工作区设置**：
++
++- 勾选 **显示真实 Edge / Chrome 浏览器操作窗口**。
++- 勾选 **显示白色点击提示点**。
++- 可将 **可视化动作间隔**设为 `280` 或 `500` 毫秒。
++- 点击 **保存发布偏好**。
++- 之前已打开的账号浏览器仍使用启动时的显示模式；请先在账号管理关闭该账号窗口，再点击 **启动登录 / 验证**。
++- 在账号管理点击 **查看操作窗口**，或者在顶部 **任务中心** 点击同名按钮。
++
++任务在排帖未来时间之前不会提前提交；只有已到执行时间且已启动的自动任务才会进入发布流程。浏览器操作窗口和主软件窗口互相独立。
++
++## 构建
++
++Windows 10/11 x64 上安装 Node.js 22+，完整解压工程并双击 `build_windows.bat`。
++预期输出 `release/MusePublish-Setup-7.2.1.exe`（以脚本和包内版本为准）。
++打包完成不代表真实 Facebook 发布已经通过验收。
++
++## 本地验证记录
++
++- `node --check`：改动后的主要 Node.js 模块已通过。
++- 使用本环境预装 TypeScript JSX 解析器检查了 `src/renderer` 中全部 8 个 JSX 文件，语法解析通过。
++- `node --test tests/browser-visual-live.test.cjs tests/browser-state.test.cjs tests/browser-selectors.test.cjs tests/scheduler.test.cjs tests/v72-compat.test.cjs`：**39 项通过，0 失败**。
++- 由于本环境网络 DNS 无法访问 npm Registry，`sql.js`、`react`、`esbuild` 等安装包未就绪，完整回归及前端/Windows 安装打包未在本环境通过。完整测试执行失败是 `MODULE_NOT_FOUND`，不是已确认的业务回归错误。
++- 上述测试使用模拟浏览器，不代表真实 Facebook 登录/发帖已验证。
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/VALIDATION.md Muse_Publish_V7/VALIDATION.md
+--- old_base/Muse_Publish_V7/VALIDATION.md	2026-11-28 08:11:28.000000000 +0000
++++ Muse_Publish_V7/VALIDATION.md	2026-11-28 08:18:39.814181283 +0000
+@@ -1,3 +1,10 @@
++## V7.2.1 本轮验证
++
++- 39 项相关 Node.js 测试通过，包含实际操作按钮只触发一次、可视化鼠标定位、操作步骤不泄漏密码文本、账号窗口焦点、自动发帖流程与原有 V7.2 业务规则。
++- 修改过的 Node.js 代码语法检查通过；8 个 React JSX 源文件通过 TypeScript JSX 语法解析。
++- 运行环境无法连接 npm registry 安装 React、Electron、sql.js，完整套件和 Windows EXE 构建未经本环境验证。
++- 未用真实 Facebook 账户联调。
++
+ # Muse Publish V7.2.0 验证记录（本次原码修改）
+ 
+ 本版直接基于用户上传的 V7 原始源码修改，而不是 V7.0.2 独立工程。之前 V7.0 的测试历史属于基线，不能代表新版已经完成同样的端到端验证。
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/build_windows.bat Muse_Publish_V7/build_windows.bat
+--- old_base/Muse_Publish_V7/build_windows.bat	2026-11-28 08:12:30.000000000 +0000
++++ Muse_Publish_V7/build_windows.bat	2026-11-28 08:18:13.906392632 +0000
+@@ -1,89 +1,89 @@
+-@echo off
+-setlocal EnableExtensions DisableDelayedExpansion
+-chcp 65001 >nul
+-title Muse Publish V7.2 - Build Windows Installer
+-pushd "%~dp0"
+-if errorlevel 1 goto folder_error
+-set "MUSE_PROJECT_ROOT=%CD%"
+-set "MUSE_BUILD_LOG=%CD%\build_all.log"
+-set "MUSE_STEP=Project files"
+-> "%MUSE_BUILD_LOG%" echo Muse Publish V7 build started: %DATE% %TIME%
+-if not exist "package-lock.json" goto failed
+-if not exist "scripts\prepare-node.ps1" goto failed
+-if not exist ".tools" mkdir ".tools"
+-set "ELECTRON_RUN_AS_NODE="
+-set "ELECTRON_SKIP_BINARY_DOWNLOAD="
+-set "ELECTRON_INSTALL_PLATFORM=win32"
+-set "ELECTRON_INSTALL_ARCH=x64"
+-set "CSC_IDENTITY_AUTO_DISCOVERY=false"
+-
+-set "MUSE_STEP=Node.js preparation"
+-echo [1/7] Preparing Node.js. Details: build_all.log
+-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "scripts\prepare-node.ps1" -ProjectRoot "%MUSE_PROJECT_ROOT%" -ResultFile "%MUSE_PROJECT_ROOT%\.tools\node-directory.txt" >> "%MUSE_BUILD_LOG%" 2>&1
+-if errorlevel 1 goto failed
+-set "MUSE_NODE_DIRECTORY="
+-set /p "MUSE_NODE_DIRECTORY=" < ".tools\node-directory.txt"
+-set "MUSE_NODE=%MUSE_NODE_DIRECTORY%\node.exe"
+-set "MUSE_NPM=%MUSE_NODE_DIRECTORY%\node_modules\npm\bin\npm-cli.js"
+-set "PATH=%MUSE_NODE_DIRECTORY%;%PATH%"
+-if not exist "%MUSE_NODE%" goto failed
+-if not exist "%MUSE_NPM%" goto failed
+-
+-set "MUSE_STEP=Locked dependency installation"
+-echo [2/7] Installing locked dependencies. The first build needs internet.
+-"%MUSE_NODE%" "%MUSE_NPM%" ci --ignore-scripts --include=dev --include=optional --no-fund --no-audit --progress=false >> "%MUSE_BUILD_LOG%" 2>&1
+-if errorlevel 1 goto failed
+-
+-set "MUSE_STEP=Electron and build tools"
+-echo [3/7] Preparing Electron desktop runtime and build tools.
+-"%MUSE_NODE%" "scripts\prepare-tools.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
+-if errorlevel 1 goto failed
+-
+-set "MUSE_STEP=Offline interface bundle"
+-echo [4/7] Building the local desktop interface.
+-"%MUSE_NODE%" "scripts\build-renderer.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
+-if errorlevel 1 goto failed
+-
+-set "MUSE_STEP=Build files and SQLite self-check"
+-echo [5/7] Checking build files and local data persistence.
+-"%MUSE_NODE%" "scripts\check.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
+-if errorlevel 1 goto failed
+-"%MUSE_NODE%" "scripts\selftest.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
+-if errorlevel 1 goto failed
+-
+-set "MUSE_STEP=Windows installer packaging"
+-echo [6/7] Creating the installable EXE. Details: build_all.log
+-"%MUSE_NODE%" "node_modules\electron-builder\out\cli\cli.js" --win nsis --x64 >> "%MUSE_BUILD_LOG%" 2>&1
+-if errorlevel 1 goto failed
+-
+-set "MUSE_STEP=Packaged desktop launch check"
+-echo [7/7] Opening the packaged app for an isolated desktop self-check.
+-"%MUSE_NODE%" "scripts\smoke-packaged.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
+-if errorlevel 1 goto failed
+-
+-echo.
+-echo BUILD SUCCEEDED.
+-echo Installer folder: "%MUSE_PROJECT_ROOT%\release"
+-echo Install file: MusePublish-Setup-7.2.0.exe
+-echo Build log: "%MUSE_BUILD_LOG%"
+-echo The full developer tests are separate: test_all.bat
+-start "" explorer.exe "%MUSE_PROJECT_ROOT%\release"
+-popd
+-pause
+-exit /b 0
+-
+-:failed
+-echo.
+-echo BUILD FAILED: %MUSE_STEP%
+-echo Full log: "%MUSE_BUILD_LOG%"
+-echo Please send build_all.log if you need help.
+-echo.
+-powershell.exe -NoLogo -NoProfile -Command "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); Get-Content -LiteralPath $env:MUSE_BUILD_LOG -Tail 35 -Encoding UTF8" 2>nul
+-popd
+-pause
+-exit /b 1
+-
+-:folder_error
+-echo Could not open the project folder. Extract the complete ZIP to a writable folder first.
+-pause
+-exit /b 1
++@echo off
++setlocal EnableExtensions DisableDelayedExpansion
++chcp 65001 >nul
++title Muse Publish V7.2.1 - Build Windows Installer
++pushd "%~dp0"
++if errorlevel 1 goto folder_error
++set "MUSE_PROJECT_ROOT=%CD%"
++set "MUSE_BUILD_LOG=%CD%\build_all.log"
++set "MUSE_STEP=Project files"
++> "%MUSE_BUILD_LOG%" echo Muse Publish V7 build started: %DATE% %TIME%
++if not exist "package-lock.json" goto failed
++if not exist "scripts\prepare-node.ps1" goto failed
++if not exist ".tools" mkdir ".tools"
++set "ELECTRON_RUN_AS_NODE="
++set "ELECTRON_SKIP_BINARY_DOWNLOAD="
++set "ELECTRON_INSTALL_PLATFORM=win32"
++set "ELECTRON_INSTALL_ARCH=x64"
++set "CSC_IDENTITY_AUTO_DISCOVERY=false"
++
++set "MUSE_STEP=Node.js preparation"
++echo [1/7] Preparing Node.js. Details: build_all.log
++powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "scripts\prepare-node.ps1" -ProjectRoot "%MUSE_PROJECT_ROOT%" -ResultFile "%MUSE_PROJECT_ROOT%\.tools\node-directory.txt" >> "%MUSE_BUILD_LOG%" 2>&1
++if errorlevel 1 goto failed
++set "MUSE_NODE_DIRECTORY="
++set /p "MUSE_NODE_DIRECTORY=" < ".tools\node-directory.txt"
++set "MUSE_NODE=%MUSE_NODE_DIRECTORY%\node.exe"
++set "MUSE_NPM=%MUSE_NODE_DIRECTORY%\node_modules\npm\bin\npm-cli.js"
++set "PATH=%MUSE_NODE_DIRECTORY%;%PATH%"
++if not exist "%MUSE_NODE%" goto failed
++if not exist "%MUSE_NPM%" goto failed
++
++set "MUSE_STEP=Locked dependency installation"
++echo [2/7] Installing locked dependencies. The first build needs internet.
++"%MUSE_NODE%" "%MUSE_NPM%" ci --ignore-scripts --include=dev --include=optional --no-fund --no-audit --progress=false >> "%MUSE_BUILD_LOG%" 2>&1
++if errorlevel 1 goto failed
++
++set "MUSE_STEP=Electron and build tools"
++echo [3/7] Preparing Electron desktop runtime and build tools.
++"%MUSE_NODE%" "scripts\prepare-tools.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
++if errorlevel 1 goto failed
++
++set "MUSE_STEP=Offline interface bundle"
++echo [4/7] Building the local desktop interface.
++"%MUSE_NODE%" "scripts\build-renderer.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
++if errorlevel 1 goto failed
++
++set "MUSE_STEP=Build files and SQLite self-check"
++echo [5/7] Checking build files and local data persistence.
++"%MUSE_NODE%" "scripts\check.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
++if errorlevel 1 goto failed
++"%MUSE_NODE%" "scripts\selftest.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
++if errorlevel 1 goto failed
++
++set "MUSE_STEP=Windows installer packaging"
++echo [6/7] Creating the installable EXE. Details: build_all.log
++"%MUSE_NODE%" "node_modules\electron-builder\out\cli\cli.js" --win nsis --x64 >> "%MUSE_BUILD_LOG%" 2>&1
++if errorlevel 1 goto failed
++
++set "MUSE_STEP=Packaged desktop launch check"
++echo [7/7] Opening the packaged app for an isolated desktop self-check.
++"%MUSE_NODE%" "scripts\smoke-packaged.cjs" >> "%MUSE_BUILD_LOG%" 2>&1
++if errorlevel 1 goto failed
++
++echo.
++echo BUILD SUCCEEDED.
++echo Installer folder: "%MUSE_PROJECT_ROOT%\release"
++echo Install file: MusePublish-Setup-7.2.1.exe
++echo Build log: "%MUSE_BUILD_LOG%"
++echo The full developer tests are separate: test_all.bat
++start "" explorer.exe "%MUSE_PROJECT_ROOT%\release"
++popd
++pause
++exit /b 0
++
++:failed
++echo.
++echo BUILD FAILED: %MUSE_STEP%
++echo Full log: "%MUSE_BUILD_LOG%"
++echo Please send build_all.log if you need help.
++echo.
++powershell.exe -NoLogo -NoProfile -Command "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); Get-Content -LiteralPath $env:MUSE_BUILD_LOG -Tail 35 -Encoding UTF8" 2>nul
++popd
++pause
++exit /b 1
++
++:folder_error
++echo Could not open the project folder. Extract the complete ZIP to a writable folder first.
++pause
++exit /b 1
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/package-lock.json Muse_Publish_V7/package-lock.json
+--- old_base/Muse_Publish_V7/package-lock.json	2026-11-28 08:11:28.000000000 +0000
++++ Muse_Publish_V7/package-lock.json	2026-11-28 08:16:35.972074348 +0000
+@@ -1,12 +1,12 @@
+ {
+   "name": "muse-publish-desktop",
+-  "version": "7.2.0",
++  "version": "7.2.1",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "muse-publish-desktop",
+-      "version": "7.2.0",
++      "version": "7.2.1",
+       "dependencies": {
+         "fflate": "0.8.3",
+         "playwright-core": "1.65.1",
+@@ -3781,7 +3781,7 @@
+       }
+     },
+     "node_modules/supports-color": {
+-      "version": "7.2.0",
++      "version": "7.2.1",
+       "resolved": "https://registry.npmjs.org/supports-color/-/supports-color-7.2.0.tgz",
+       "integrity": "sha512-qpCAvRl9stuOHveKsn7HncJRvv501qIacKzQlO/+Lwxc9+0q2wLyv4Dfvt80/DPn2pqOBsJdDiogXGR9+OvwRw==",
+       "dev": true,
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/package.json Muse_Publish_V7/package.json
+--- old_base/Muse_Publish_V7/package.json	2026-11-28 08:07:38.000000000 +0000
++++ Muse_Publish_V7/package.json	2026-11-28 08:16:35.970937344 +0000
+@@ -1,6 +1,6 @@
+ {
+   "name": "muse-publish-desktop",
+-  "version": "7.2.0",
++  "version": "7.2.1",
+   "description": "Facebook 专页与小组发布工作区 · 本地桌面版",
+   "author": "Muse Publish",
+   "private": true,
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/main/backups.cjs Muse_Publish_V7/src/main/backups.cjs
+--- old_base/Muse_Publish_V7/src/main/backups.cjs	2026-11-28 08:12:00.000000000 +0000
++++ Muse_Publish_V7/src/main/backups.cjs	2026-11-28 08:18:13.906742609 +0000
+@@ -120,7 +120,7 @@
+   const assertIdle=()=>{const s=store.read();if(isBusy()||s.jobs.some(j=>j.status==='running')||s.accounts.some(a=>a.status==='logging_in'))throw new Error('请等待登录、采集或发布任务结束后再恢复备份。');};
+   async function exportTo(destination,{includeMedia=false,includeSecrets=false,password=''}={}){
+     const filename=path.resolve(destination);if(filename===path.resolve(store.filename)||filename.startsWith(mediaDir+path.sep)||filename.startsWith(path.join(root,'profiles')+path.sep))throw new Error('备份不能覆盖正在使用的数据文件。');
+-    const state=store.read(),manifest={format:'MusePublishBackup',version:1,appVersion:'7.2.0',created:new Date().toISOString(),encryptedCredentials:!!includeSecrets,includesMedia:!!includeMedia,browserProfiles:false,media:[],missingMedia:[]};
++    const state=store.read(),manifest={format:'MusePublishBackup',version:1,appVersion:'7.2.1',created:new Date().toISOString(),encryptedCredentials:!!includeSecrets,includesMedia:!!includeMedia,browserProfiles:false,media:[],missingMedia:[]};
+     const entries=[{name:'workspace.json',bytes:Buffer.from(JSON.stringify(state))}];
+     if(includeSecrets){if(!vault)throw new Error('加密凭据库不可用。');entries.push({name:'credentials.enc',bytes:encryptCredentials(vault.readAll(),password)});}
+     let total=entries.reduce((sum,e)=>sum+e.bytes.length,0);
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/main/browser-visual.cjs Muse_Publish_V7/src/main/browser-visual.cjs
+--- old_base/Muse_Publish_V7/src/main/browser-visual.cjs	2026-11-28 08:07:38.000000000 +0000
++++ Muse_Publish_V7/src/main/browser-visual.cjs	2026-11-28 08:17:58.985249914 +0000
+@@ -1,28 +1,97 @@
+ 'use strict';
+ 
+-// Install only on the real Facebook website. Never inject into password
+-// managers, third-party login pages, or non-Facebook sites.
++// Visual aids only. A Playwright click remains a real browser input event;
++// this code does not spoof a human user, bypass checkpoints, or hide automation.
++const DEFAULT_PACE = 280;
++const instrumented = new WeakSet();
++function operationPace(value) {
++  const n = Number(value);
++  return Number.isFinite(n) ? Math.min(1200, Math.max(0, Math.round(n))) : DEFAULT_PACE;
++}
+ function clickMarkerScript() {
+   const h = location.hostname.toLowerCase();
+   if (h !== 'facebook.com' && !h.endsWith('.facebook.com')) return;
+   if (window.__museClickMarkerInstalled) return;
+   Object.defineProperty(window, '__museClickMarkerInstalled', {value: true});
+-  const style = document.createElement('style');
+-  style.textContent = '@keyframes musePulse{0%{transform:translate(-50%,-50%) scale(.5);opacity:.96}100%{transform:translate(-50%,-50%) scale(1.8);opacity:0}}.muse-visible-click{position:fixed;width:22px;height:22px;border:2px solid #fff;background:rgba(0,122,255,.58);border-radius:50%;box-shadow:0 0 0 3px rgba(0,122,255,.35);z-index:2147483647;pointer-events:none;animation:musePulse .65s ease-out forwards}';
+-  const addStyle = () => { if (document.head && !style.isConnected) document.head.appendChild(style); };
+-  addStyle();
++  const css = `
++  #muse-live-pointer{position:fixed;top:-40px;left:-40px;width:18px;height:18px;
++    transform:translate(-50%,-50%);border:3px solid #fff;background:#007aff;
++    box-shadow:0 0 0 2px #1687ff,0 2px 12px #08285577;border-radius:50%;
++    z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .13s ease}
++  #muse-live-status{position:fixed;top:14px;left:16px;max-width:min(460px,90vw);
++    background:#10233be8;color:white;border:1px solid #ffffff44;padding:9px 14px;
++    border-radius:13px;font:600 13px/1.5 system-ui,sans-serif;box-shadow:0 8px 24px #10233b44;
++    z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .2s ease}
++  .muse-live-pulse{position:fixed;width:24px;height:24px;border:3px solid #fff;
++    background:#1885ff66;box-shadow:0 0 0 2px #007aff99;border-radius:50%;
++    z-index:2147483647;pointer-events:none;animation:museLivePulse .75s ease-out forwards}
++  @keyframes museLivePulse{0%{transform:translate(-50%,-50%) scale(.5);opacity:1}
++    100%{transform:translate(-50%,-50%) scale(2.4);opacity:0}}
++  `;
++  const ensure = () => {
++    if (!document.documentElement) return null;
++    if (!document.getElementById('muse-live-style')) {
++      const style = document.createElement('style'); style.id = 'muse-live-style'; style.textContent = css;
++      (document.head || document.documentElement).appendChild(style);
++    }
++    const parent = document.body || document.documentElement;
++    let cursor = document.getElementById('muse-live-pointer');
++    if (!cursor) {cursor = document.createElement('span');cursor.id = 'muse-live-pointer';parent.appendChild(cursor);}
++    return cursor;
++  };
++  document.addEventListener('mousemove', event => {
++    const cursor = ensure(); if (!cursor) return;
++    cursor.style.left = event.clientX + 'px'; cursor.style.top = event.clientY + 'px';cursor.style.opacity = '1';
++  }, true);
+   document.addEventListener('pointerdown', event => {
+-    if (!document.body) return;
+-    addStyle();
+-    const node = document.createElement('span'); node.className = 'muse-visible-click';
+-    node.style.left = event.clientX + 'px'; node.style.top = event.clientY + 'px';
+-    document.body.appendChild(node); setTimeout(() => node.remove(), 720);
++    const cursor = ensure();if (!cursor) return;
++    const pulse = document.createElement('span');pulse.className = 'muse-live-pulse';
++    pulse.style.left = event.clientX + 'px';pulse.style.top = event.clientY + 'px';
++    (document.body || document.documentElement).appendChild(pulse);
++    setTimeout(() => pulse.remove(), 780);
+   }, true);
++  window.__museShowAction = label => {
++    ensure();if (!document.documentElement) return;
++    let panel = document.getElementById('muse-live-status');
++    if (!panel) {panel=document.createElement('div');panel.id='muse-live-status';(document.body||document.documentElement).appendChild(panel);}
++    panel.textContent = 'Muse Publish · ' + String(label || '正在操作').slice(0, 96);
++    panel.style.opacity = '1';
++  };
+ }
+ async function installClickMarker(context, page, settings) {
+   if (settings?.showClickIndicator === false || typeof context?.addInitScript !== 'function') return false;
+   await context.addInitScript(clickMarkerScript);
++  instrumented.add(context);
+   if (page && typeof page.evaluate === 'function') await page.evaluate(clickMarkerScript).catch(() => {});
+   return true;
+ }
+-module.exports = {clickMarkerScript, installClickMarker};
++async function showVisualStep(page, label, settings) {
++  if (settings?.showClickIndicator === false || settings?.showBrowserWindow === false || !page || typeof page.evaluate !== 'function' || !(typeof page.context === 'function' && instrumented.has(page.context()))) return;
++  await page.evaluate(text => { if (typeof window.__museShowAction === 'function') window.__museShowAction(text); }, String(label)).catch(() => {});
++}
++// A visible, deterministic pointer path to the actual target. Only the FB
++// page can receive this interaction; action labels never contain secrets.
++async function visualClick(page, target, {settings = {}, label = '点击按钮', sleep = async () => {}} = {}) {
++  await showVisualStep(page, label, settings);
++  const pace = operationPace(settings.operationPaceMs);
++  if (settings.showBrowserWindow !== false && page?.mouse?.move && typeof target?.boundingBox === 'function') {
++    if (typeof target.scrollIntoViewIfNeeded === 'function') await target.scrollIntoViewIfNeeded();
++    const b = await target.boundingBox();
++    if (b && b.width > 0 && b.height > 0 && [b.x,b.y,b.width,b.height].every(Number.isFinite)) {
++      await page.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:pace ? 16 : 1});
++      if (pace) await sleep(pace);
++    }
++  }
++  await target.click();
++  return true;
++}
++async function visualFill(page, target, text, {settings = {}, label = '填写内容', sleep = async () => {}} = {}) {
++  await showVisualStep(page, label, settings);
++  if (settings.showBrowserWindow !== false && page?.mouse?.move && typeof target?.boundingBox === 'function') {
++    // Clicking the real input puts the focus indicator exactly where the user
++    // sees it. Mock drivers without a mouse still use the existing fill path.
++    await visualClick(page, target, {settings, label, sleep});
++  }
++  await target.fill(text);
++}
++module.exports = {DEFAULT_PACE, operationPace, clickMarkerScript, installClickMarker, showVisualStep, visualClick, visualFill};
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/main/browser.cjs Muse_Publish_V7/src/main/browser.cjs
+--- old_base/Muse_Publish_V7/src/main/browser.cjs	2026-11-28 08:11:06.000000000 +0000
++++ Muse_Publish_V7/src/main/browser.cjs	2026-11-28 08:16:14.040663699 +0000
+@@ -1,7 +1,7 @@
+ 'use strict';
+ 
+ const crypto = require('node:crypto');
+-const {installClickMarker} = require('./browser-visual.cjs');
++const {installClickMarker, showVisualStep, visualClick, visualFill} = require('./browser-visual.cjs');
+ const fs = require('node:fs');
+ const path = require('node:path');
+ const {
+@@ -140,6 +140,14 @@
+   const account = id => { const a = state().accounts.find(a => a.id === id); if (!a) throw new UserActionError('账号不存在。'); return a; };
+   const checkCanceled = task => { if (stopped || task.cancelRequested) throw new TaskCanceled(); };
+   const change = (task, patch) => { Object.assign(task, patch, {updated: stamp()}); notify(task); };
++  async function step(task, page, message) {
++    const entry = {at: stamp(), label: String(message).slice(0, 130)};
++    task.steps = [...(task.steps || []).slice(-39), entry];
++    change(task, {message: entry.label, currentStep: entry.label});
++    await showVisualStep(page, entry.label, state().settings);
++  }
++  const click = (page, target, label) => visualClick(page, target, {settings: state().settings, label, sleep});
++  const fill = (page, target, value, label) => visualFill(page, target, value, {settings: state().settings, label, sleep});
+   const safeError = err => {
+     if (err instanceof TaskCanceled) return err.message;
+     if (err instanceof UserActionError) return redact(err.message).slice(0, 400);
+@@ -182,11 +190,11 @@
+     contexts.set(id, context); return context;
+   }
+   async function getPage(context) { const page = context.pages()[0] || await context.newPage(); if (state().settings.showBrowserWindow !== false) await page.bringToFront(); return page; }
+-  async function clickLoginAction(page, selectors, expression) {
++  async function clickLoginAction(page, selectors, expression, label = '点击登录按钮') {
+     ensureOfficial(page);
+-    for (const selector of selectors) { const item = await firstVisible(page, selector); if (item) { await item.click(); return true; } }
++    for (const selector of selectors) { const item = await firstVisible(page, selector); if (item) { await click(page, item, label); return true; } }
+     const button = await visibleRole(page, 'button', expression); if (!button) return false;
+-    await button.click(); return true;
++    await click(page, button, label); return true;
+   }
+   async function loginOne(task, id) {
+     checkCanceled(task); const a = account(id);
+@@ -195,6 +203,7 @@
+     const context = await contextFor(id, {allowDraft: true});
+     const page = preserveDraft ? await context.newPage() : await getPage(context);
+     if (state().settings.showBrowserWindow !== false) await page.bringToFront();
++    await step(task, page, '打开可见浏览器，检查 Facebook 登录状态');
+     if (!officialFacebookURL(page.url())) await page.goto('https://www.facebook.com/', {waitUntil: 'domcontentloaded', timeout: 45000});
+     // An existing official login/OTP form must not be reloaded here.
+     const result = await loginSequence({credentials, username: a.email || credentials.username || '', clock, wait: sleep,
+@@ -202,14 +211,17 @@
+       inspect: () => inspectLogin(page, context, a.fbid || ''),
+       submitPassword: async (username, password, view) => {
+         ensureOfficial(page);
+-        if (view.usernameField) await view.usernameField.fill(username);
++        if (view.usernameField) { await step(task, page, '正在填写登录账号'); await fill(page, view.usernameField, username, '填写登录账号'); }
+         if (!view.passwordField) return false;
+         ensureOfficial(page);
+-        await view.passwordField.fill(password);
+-        return clickLoginAction(page, ['button[name="login"]', 'input[name="login"]'], SELECTORS.loginNames);
++        await step(task, page, '正在填写已加密保存的密码');
++        await fill(page, view.passwordField, password, '填写密码（内容隐藏）');
++        await step(task, page, '点击登录，等待 Facebook 响应');
++        return clickLoginAction(page, ['button[name="login"]', 'input[name="login"]'], SELECTORS.loginNames, '点击登录');
+       },
+-      submitOtp: async (code, view) => { ensureOfficial(page); await view.field.fill(code); return clickLoginAction(page, ['button#checkpointSubmitButton', 'button[name="submit[Continue]"]'], SELECTORS.confirmNames); },
++      submitOtp: async (code, view) => { ensureOfficial(page); await step(task, page, '填写验证器六位验证码'); await fill(page, view.field, code, '填写验证码（内容隐藏）'); await step(task, page, '点击继续进行验证'); return clickLoginAction(page, ['button#checkpointSubmitButton', 'button[name="submit[Continue]"]'], SELECTORS.confirmNames, '点击继续'); },
+     });
++    await step(task, page, result.verified ? '登录验证完成' : '登录需要你处理 Facebook 的提示');
+     updateAccount(id, result);
+     if (preserveDraft && result.verified && typeof page.close === 'function') await page.close().catch(() => {});
+     return result;
+@@ -231,6 +243,7 @@
+         change(task, {completed: task.completed + 1}); continue;
+       }
+       change(task, {message: `正在更新 ${task.completed + 1} / ${task.total} 条帖文`});
++      await step(task, page, `打开帖文并读取互动数据 ${task.completed + 1}/${task.total}`);
+       let result;
+       try {
+         await page.goto(original.link, {waitUntil: 'domcontentloaded', timeout: 45000});
+@@ -307,12 +320,13 @@
+     if ((job.assetDrive || job.assetComposite || job.assetMedia) && (!file || !fs.existsSync(file))) throw new UserActionError('排帖保存的素材文件缺失，请先同步对应素材；合成图或已更换来源的旧任务需要重新制作和排帖。');
+     return file;
+   }
+-  async function getComposer(page) {
++  async function getComposer(page, task) {
+     let editor = await firstVisible(page, SELECTORS.editor);
+     if (!editor) {
+       const open = await visibleRole(page, 'button', SELECTORS.createNames);
+       if (!open) throw new UserActionError('无法找到发帖编辑器，请在账号窗口中确认专页身份并打开“创建帖子”。');
+-      await open.click(); await sleep(600); editor = await firstVisible(page, SELECTORS.editor);
++      if (task) await step(task, page, '点击创建帖文');
++      await click(page, open, '点击创建帖文'); await sleep(600); editor = await firstVisible(page, SELECTORS.editor);
+     }
+     if (!editor) throw new UserActionError('发帖编辑器尚未打开，请在账号窗口继续操作。');
+     const dialog = editor.locator('xpath=ancestor::*[@role="dialog"][1]');
+@@ -330,14 +344,15 @@
+     const cookies = await context.cookies('https://www.facebook.com/'); evidence.activePageId = cookies.find(c => c.name === 'i_user')?.value || '';
+     return composerIdentity(evidence, expectedPage);
+   }
+-  async function ensurePageIdentity(page, context, expected) {
++  async function ensurePageIdentity(page, context, expected, task) {
+     const current = await context.cookies('https://www.facebook.com/');
+     if (current.find(c => c.name === 'i_user')?.value === String(expected.id)) return {verified: true, method: 'active-page-cookie'};
+     if (state().settings.autoSelectPageIdentity === false) return {verified: false, method: 'disabled'};
+     ensureOfficial(page);
+     const menu = await firstVisible(page, '[aria-label="Account"],[aria-label="Your account"],[aria-label="你的账号"],[aria-label="你的帳號"],[aria-label="账户"],[aria-label="帳號"]');
+     if (!menu) return {verified: false, method: 'menu-unavailable'};
+-    await menu.click(); await sleep(350);
++    if (task) await step(task, page, '打开 Facebook 身份选择菜单');
++    await click(page, menu, '打开身份菜单'); await sleep(350);
+     ensureOfficial(page);
+     const links = page.locator('a[href]');
+     const count = Math.min(await links.count(), 180); const matches = [];
+@@ -349,7 +364,8 @@
+       if (href && facebookProfileId(new URL(href, 'https://www.facebook.com').href) === String(expected.id)) matches.push(item);
+     }
+     if (matches.length !== 1) {try {await page.keyboard?.press('Escape');} catch {}return {verified: false, method: 'identity-option-not-unique'};}
+-    await matches[0].click(); await sleep(950);
++    if (task) await step(task, page, '切换到目标专页身份');
++    await click(page, matches[0], '切换专页身份'); await sleep(950);
+     ensureOfficial(page);
+     const cookie = (await context.cookies('https://www.facebook.com/')).find(c => c.name === 'i_user')?.value || '';
+     return {verified: cookie === String(expected.id), method: cookie === String(expected.id) ? 'switched-and-verified-cookie' : 'switch-not-confirmed'};
+@@ -360,6 +376,7 @@
+     if (['posted', 'canceled', 'needs_review'].includes(job.status) || job.submissionAttemptedAt) throw new UserActionError('此任务已发布、已取消或需要人工核查，不能直接重新发送。');
+     if (submit && (job.mode !== 'automatic' || !job.armedAt || !['armed', 'running'].includes(job.status))) throw new UserActionError('自动提交必须先在排帖计划中明确启动此任务。');
+     if (!submit && !['queued', 'paused', 'failed', 'armed', 'running', 'awaiting_review'].includes(job.status)) throw new UserActionError('此任务当前不能准备发布。');
++    await step(task, null, '核对排帖内容和本地素材');
+     const file = await resolveJobFile(job); checkCanceled(task);
+     job = jobResources(id).job;
+     const caption = (job.caption || '') + (job.promo ? '\n' + job.promo : '');
+@@ -373,10 +390,11 @@
+     // IDs, rather than an editable display URL, determine where a job publishes.
+     const targetURL = group ? 'https://www.facebook.com/groups/' + encodeURIComponent(group.id) : 'https://www.facebook.com/' + encodeURIComponent(pageEntity.id);
+     if (!officialFacebookURL(targetURL)) throw new UserActionError('专页或小组网址无效。', 'failed');
++    await step(task, page, group ? '打开目标小组，准备发布' : '打开目标专页，准备发布');
+     await page.goto(targetURL, {waitUntil: 'domcontentloaded', timeout: 45000}); await sleep(1000); checkCanceled(task);
+     if (state().settings.autoSelectPageIdentity !== false) {
+       change(task, {message: '正在确认发布专页身份'});
+-      const switched = await ensurePageIdentity(page, context, pageEntity);
++      const switched = await ensurePageIdentity(page, context, pageEntity, task);
+       if (switched.verified && group) {await page.goto(targetURL, {waitUntil: 'domcontentloaded', timeout: 45000});await sleep(450);}
+     }
+     if (state().settings.previewBeforePublish !== false) {
+@@ -386,26 +404,30 @@
+     const authenticated = await inspectLogin(page, context, a.fbid || '');
+     if (authenticated.state !== 'authenticated') throw new UserActionError(authenticated.message || '发布账号尚未验证，请先完成账号登录。');
+     const before = await page.evaluate(articleScan), beforeLinks = [...before.articles.flatMap(a => a.links), ...(before.confirmationLinks || [])];
+-    const composer = await getComposer(page);
++    await step(task, page, '检查是否以正确专页身份创建帖文');
++    const composer = await getComposer(page, task);
+     const identity = await verifyComposer(composer.dialog, context, pageEntity);
+     if (!identity.verified) throw new UserActionError('无法确认编辑器正在以指定专页身份发帖。请在账号窗口切换到“' + String(pageEntity.name).slice(0, 80) + '”，然后重新准备任务。');
+     ensureOfficial(page); checkCanceled(task);
+-    await composer.editor.fill(caption);
++    await step(task, page, '自动填写引导语与正文');
++    await fill(page, composer.editor, caption, '填写发帖内容');
+     if (file) {
+       let input = composer.dialog.locator('input[type="file"]');
+       if (await input.count() !== 1) {
+         const add = await visibleRole(composer.dialog, 'button', /^(?:Photo\/video|Photo\/Video|Add photos\/videos|照片\/视频|相片\/影片|照片／视频|相片／影片|Fotografija\/video|Фото\/видео)$/i);
+-        if (add) await add.click();
++        if (add) await click(page, add, '选择照片或视频');
+         input = composer.dialog.locator('input[type="file"]');
+       }
+       const inputs = [], count = await input.count();
+       for (let i = 0; i < count; i++) { const accept = await input.nth(i).getAttribute('accept') || ''; if (!accept || /image|video/.test(accept)) inputs.push(input.nth(i)); }
+       if (inputs.length !== 1) throw new UserActionError('无法唯一确认附件上传控件，请在账号窗口添加已同步的素材。');
++      await step(task, page, '上传已同步到本地的图片或视频');
+       await inputs[0].setInputFiles(file);
+       await sleep(1200);
+     }
+     checkCanceled(task);
+     if (!submit) {
++      await step(task, page, '草稿准备完成，等待人工确认发布');
+       setJob(id, {status: 'awaiting_review', error: '', identityEvidence: identity.method}, '发布草稿已准备');
+       change(task, {status: 'needs_user', completed: 1, message: '草稿已填入，请在账号窗口检查并点击发布；完成后回填实际帖文链接。'}); return;
+     }
+@@ -425,9 +447,11 @@
+     checkCanceled(task); ensureOfficial(page);
+     const beforeSubmit = jobResources(id).job;
+     if (!['armed', 'running'].includes(beforeSubmit.status) || beforeSubmit.mode !== 'automatic' || !beforeSubmit.armedAt || beforeSubmit.submissionAttemptedAt) throw new TaskCanceled();
++    await step(task, page, '身份和正文核对通过，准备提交发布');
+     task.submissionAttempted = true;
+     setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), error: '已进入提交阶段，结果未确认前不会自动重发。'}, '发布提交前标记');
+-    await postButton.click();
++    await step(task, page, '点击 Facebook 发布按钮');
++    await click(page, postButton, '发布帖文');
+     let link = '';
+     for (let attempt = 0; attempt < 15; attempt++) {
+       await sleep(1000); if (stopped || task.cancelRequested) break;
+@@ -438,6 +462,7 @@
+       if (link) break;
+     }
+     if (!link) {
++      await step(task, page, '发布结果无法确认，已暂停等待核查');
+       setJob(id, {status: 'needs_review', error: '已经尝试提交，但未能可靠取得发布链接。可能仍在处理或等待小组审核，请核查后回填链接；不会自动重发。'});
+       change(task, {status: 'needs_user', completed: 1, message: '提交结果待核查，请在账号窗口确认并回填真实链接。'}); return;
+     }
+@@ -451,6 +476,7 @@
+       else if (!samePost(duplicate.link, link)) throw new UserActionError('已有不同发布链接，请在发布记录中核查，未覆盖旧记录。');
+       Object.assign(row, {status: 'posted', link, published: stamp(), error: ''});
+     });
++    await step(task, page, '发布成功，已保存实际帖文链接');
+     change(task, {status: 'succeeded', completed: 1, message: '发布完成，实际帖文链接已保存', results: [{status: 'succeeded', jobId: id, link}]});
+   }
+ 
+@@ -511,7 +537,7 @@
+     if ([...tasks.values()].some(t => RUNNING.has(t.status) && (t.accountIds || [t.accountId]).some(id => accountIds.includes(id)))) throw new UserActionError('所选账号已有正在执行或排队的任务，请等待完成。');
+     if (queue.length >= 100) throw new UserActionError('浏览器任务队列已满，请等待已有任务完成。');
+     const id = 'task_' + crypto.randomUUID(), task = {id, taskId: id, type, accountId, ...details, status: 'queued', created: stamp(), updated: stamp(), completed: 0,
+-      total: details.recordIds?.length || details.accountIds?.length || 1, results: [], message: '任务已排队', cancelRequested: false};
++      total: details.recordIds?.length || details.accountIds?.length || 1, results: [], steps: [], message: '任务已排队', cancelRequested: false};
+     tasks.set(id, task); queue.push(id);
+     const completed = [...tasks.values()].filter(t => TERMINAL.has(t.status)); while (tasks.size > 200 && completed.length) tasks.delete(completed.shift().id);
+     notify(task); queueMicrotask(startWorker); return {taskId: id};
+@@ -520,6 +546,17 @@
+     login(id) { return submit('login', id); },
+     loginAll(ids) { ids = [...new Set(ids || state().accounts.map(a => a.id))]; return submit('login-all', ids[0] || '', {accountIds: ids}); },
+     open(id, url = 'https://www.facebook.com/') { if (!officialFacebookURL(url, true)) throw new UserActionError('只能打开 Facebook 官方 HTTPS 页面。'); return submit('open', id, {url}); },
++    async focus(id) {
++      account(id); const context = contexts.get(id);
++      if (!context) throw new UserActionError('该账号没有正在运行的浏览器，请先点击“启动登录 / 验证”。');
++      if (state().settings.showBrowserWindow === false) throw new UserActionError('浏览器目前是后台模式；请先关闭账号窗口，在配置中心开启“显示浏览器”后重新启动。');
++      const pages = context.pages().filter(p => !p.isClosed?.());
++      const page = pages[pages.length - 1];
++      if (!page) throw new UserActionError('账号浏览器窗口已关闭，请重新启动登录。');
++      await page.bringToFront();
++      await showVisualStep(page, '浏览器操作窗口已置于最前面', state().settings);
++      return {focused: true};
++    },
+     collect(id, recordIds) {
+       const ids = [...new Set(recordIds || [])]; if (!ids.length || ids.length > 5000) throw new UserActionError('每次请选择 1–5000 条发布记录。');
+       const records = state().records; for (const key of ids) { const r = records.find(r => r.id === key); if (!r || !officialFacebookURL(r.link, true)) throw new UserActionError('所选记录缺少有效的 Facebook 帖文链接。'); }
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/main/domain.cjs Muse_Publish_V7/src/main/domain.cjs
+--- old_base/Muse_Publish_V7/src/main/domain.cjs	2026-11-28 08:07:38.000000000 +0000
++++ Muse_Publish_V7/src/main/domain.cjs	2026-11-28 08:16:35.969479837 +0000
+@@ -4,7 +4,7 @@
+ const LISTS = ['pages','groups','accounts','posts','pools','bindings','jobs','records','backgrounds','media','logs','analyses'];
+ const ENTITY_KINDS = ['pages','groups','accounts','posts','backgrounds'];
+ const JOB_STATUSES = new Set(['queued','armed','running','awaiting_review','needs_review','posted','paused','canceled','failed']);
+-const SETTINGS = new Set(['timezone','collector','geminiModel','groqModel','graphVersion','aiLabel','driveFolder','browserPath','publishIntervalMinutes','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity']);
++const SETTINGS = new Set(['timezone','collector','geminiModel','groqModel','graphVersion','aiLabel','driveFolder','browserPath','publishIntervalMinutes','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity']);
+ const HASH = /^[a-f0-9]{64}$/;
+ const clone = value => structuredClone(value);
+ const now = () => new Date().toISOString();
+@@ -58,7 +58,7 @@
+   return n;
+ }
+ function defaultState() {
+-  return {...Object.fromEntries(LISTS.map(k=>[k,[]])), settings:{timezone:'Europe/Athens',collector:'',geminiModel:'',groqModel:'',graphVersion:'v27.0',aiLabel:true,driveFolder:'',browserPath:'',publishIntervalMinutes:15,autoThumb:true,autoMetrics:true,autoLink:true,browserLimit:1,pageLimit:1,showBrowserWindow:true,showClickIndicator:true,previewBeforePublish:true,autoLoginOnTask:true,autoSelectPageIdentity:true},sources:{},revision:0,version:7};
++  return {...Object.fromEntries(LISTS.map(k=>[k,[]])), settings:{timezone:'Europe/Athens',collector:'',geminiModel:'',groqModel:'',graphVersion:'v27.0',aiLabel:true,driveFolder:'',browserPath:'',publishIntervalMinutes:15,autoThumb:true,autoMetrics:true,autoLink:true,browserLimit:1,pageLimit:1,showBrowserWindow:true,showClickIndicator:true,operationPaceMs:280,previewBeforePublish:true,autoLoginOnTask:true,autoSelectPageIdentity:true},sources:{},revision:0,version:7};
+ }
+ function validatePost(row) {
+   if (typeof row.foreign !== 'string' || typeof row.zh !== 'string') throw new Error('引导语与中文引导语必须是文本。');
+@@ -210,7 +210,7 @@
+         s[kind]=s[kind].filter(r=>r.id!==id);return {deleted:id};
+       });
+     },
+-    saveSettings(patch) { if(!object(patch))throw new Error('设置格式无效。');return mutate('保存配置',s=>{for(const[key,value]of Object.entries(patch)){if(!SETTINGS.has(key))throw new Error('不支持的设置项：'+key);s.settings[key]=clone(value);}if(s.settings.collector)exists(s,'accounts',s.settings.collector);if(!Number.isFinite(Number(s.settings.publishIntervalMinutes))||Number(s.settings.publishIntervalMinutes)<0)throw new Error('排帖间隔无效。');return s.settings;}); },
++    saveSettings(patch) { if(!object(patch))throw new Error('设置格式无效。');return mutate('保存配置',s=>{for(const[key,value]of Object.entries(patch)){if(!SETTINGS.has(key))throw new Error('不支持的设置项：'+key);s.settings[key]=clone(value);}if(s.settings.collector)exists(s,'accounts',s.settings.collector);if(!Number.isFinite(Number(s.settings.publishIntervalMinutes))||Number(s.settings.publishIntervalMinutes)<0)throw new Error('排帖间隔无效。');if(!Number.isInteger(Number(s.settings.operationPaceMs ?? 280))||Number(s.settings.operationPaceMs??280)<0||Number(s.settings.operationPaceMs??280)>1200)throw new Error('可视化动作间隔必须是 0–1200 毫秒。');return s.settings;}); },
+     setPool(page,groupIds) { if(!Array.isArray(groupIds))throw new Error('小组池格式无效。');return mutate('保存专页小组池',s=>{exists(s,'pages',page);const groups=[...new Set(groupIds)];groups.forEach(id=>exists(s,'groups',id));s.pools=s.pools.filter(r=>r.page!==page).concat(groups.map(group=>({page,group,enabled:true})));return s.pools.filter(r=>r.page===page);}); },
+     setBindings(page,accountIds) {if(!Array.isArray(accountIds))throw new Error('账号绑定格式无效。');return mutate('保存专页账号绑定',s=>{const p=exists(s,'pages',page);const ids=[...new Set(accountIds)];ids.forEach(id=>exists(s,'accounts',id));s.bindings=s.bindings.filter(r=>r.page!==page).concat(ids.map(account=>({page,account,identity:p.name})));return s.bindings.filter(r=>r.page===page);});},
+     createJobs({entries,startAt,intervalMinutes=15,mode='automatic'}) {
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/main/main.cjs Muse_Publish_V7/src/main/main.cjs
+--- old_base/Muse_Publish_V7/src/main/main.cjs	2026-11-28 08:08:46.000000000 +0000
++++ Muse_Publish_V7/src/main/main.cjs	2026-11-28 08:18:13.906549408 +0000
+@@ -138,6 +138,7 @@
+     case 'accounts:login-all':return browser.loginAll(p.ids);
+     case 'accounts:close':return browser.closeAccount(p.id);
+     case 'accounts:open':return browser.open(p.id,p.url||'https://www.facebook.com/');
++    case 'accounts:focus':return browser.focus(p.id);
+     case 'keys:save':{const result=vault.saveKeys(p);if(p.pagePicture||p.meta)schedulePageAvatars(store.read().pages.map(x=>x.id));return result;}
+     case 'media:sync':return media.sync(p.ids);
+     case 'media:download':{const source=media.pathFor(p.mediaId),row=store.read().media.find(m=>m.id===p.mediaId);const ext=path.extname(source).slice(1),name=String(row?.name||'material').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,180);const destination=await saveDialog(path.join(app.getPath('downloads'),name.toLowerCase().endsWith('.'+ext)?name:name+'.'+ext),[ext]);if(!destination)return{canceled:true};fs.copyFileSync(source,destination);return{path:destination};}
+@@ -190,7 +191,7 @@
+ });
+ 
+ async function createWindow(){
+-  const win=new BrowserWindow({title:'Muse Publish · Facebook 发帖管家 V7.2',width:1460,height:960,minWidth:1000,minHeight:700,show:false,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,devTools:!app.isPackaged||smoke}});
++  const win=new BrowserWindow({title:'Muse Publish · Facebook 发帖管家 V7.2.1',width:1460,height:960,minWidth:1000,minHeight:700,show:false,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,devTools:!app.isPackaged||smoke}});
+   mainWindow=win;
+   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+   win.webContents.on('will-navigate',(event,url)=>{if(url!=='muse://app/index.html')event.preventDefault();});
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/renderer/App.jsx Muse_Publish_V7/src/renderer/App.jsx
+--- old_base/Muse_Publish_V7/src/renderer/App.jsx	2026-11-28 08:12:00.000000000 +0000
++++ Muse_Publish_V7/src/renderer/App.jsx	2026-11-28 08:16:35.970692936 +0000
+@@ -73,7 +73,7 @@
+   }
+   return <div className={`app-shell ${collapsed?'sidebar-collapsed':''}`}>
+     <aside className="sidebar"><div className="brand-block"><button className="brand-button" onClick={()=>navigate('overview')} aria-label="返回 Muse Publish 工作区概览"><div className="app-logo">M</div><span className="brand-type"><strong>Muse<span>Publish</span></strong><small>FACEBOOK 工作空间</small></span></button></div><nav className="side-nav" aria-label="主导航">{groups.map(group=><div className="nav-group" key={group.title}><div className="nav-group-title">{group.title}</div>{group.items.map(([id,icon,title])=><button key={id} className={`nav-item ${route===id?'active':''}`} aria-current={route===id?'page':undefined} title={title} onClick={()=>navigate(id)}><Icon name={icon} size={19}/><span>{title}</span>{id==='schedule'&&state.jobs.some(j=>j.status==='needs_review')?<i className="nav-dot orange"/>:id==='library'&&state.posts.length>0?<em>{state.posts.length}</em>:id==='ai'?<em className="ai-new">AI</em>:null}</button>)}</div>)}</nav><div className="sidebar-foot"><div className="workspace-avatar"><Icon name="lock" size={18}/></div><div><strong>我的本机工作区</strong><small><span className={`connection-dot ${startupError?'error':''}`}/>{info.desktop?'SQLite · 本地保存':'界面预览'}</small></div><button className="collapse-button" aria-label={collapsed?'展开侧栏':'收起侧栏'} onClick={()=>setCollapsed(!collapsed)}><Icon name="chevron" size={16}/></button></div></aside>
+-    <div className="app-main"><header className="topbar"><div className="breadcrumb"><span>我的工作区</span><Icon name="chevron" size={13}/><strong>{activeTitle}</strong></div><span className="spacer"/><div className="global-search"><Icon name="search" size={16}/><input ref={searchRef} aria-label="搜索当前页面" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!searchable.includes(route))setRoute('library')}} placeholder={searchable.includes(route)?'搜索当前页面':'搜索内容，按 Enter'}/><kbd>⌘ K</kbd></div><button className={`task-button ${activeTasks.length?'busy':''}`} onClick={()=>setTaskPanel(true)} title="查看后台任务"><Icon name="clock" size={18}/><span>{activeTasks.length?`${activeTasks.length} 个任务`:'任务中心'}</span>{activeTasks.length>0&&<i/>}</button><div className="top-divider"/><span className="version-badge">V7.2</span></header>
++    <div className="app-main"><header className="topbar"><div className="breadcrumb"><span>我的工作区</span><Icon name="chevron" size={13}/><strong>{activeTitle}</strong></div><span className="spacer"/><div className="global-search"><Icon name="search" size={16}/><input ref={searchRef} aria-label="搜索当前页面" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!searchable.includes(route))setRoute('library')}} placeholder={searchable.includes(route)?'搜索当前页面':'搜索内容，按 Enter'}/><kbd>⌘ K</kbd></div><button className={`task-button ${activeTasks.length?'busy':''}`} onClick={()=>setTaskPanel(true)} title="查看后台任务"><Icon name="clock" size={18}/><span>{activeTasks.length?`${activeTasks.length} 个任务`:'任务中心'}</span>{activeTasks.length>0&&<i/>}</button><div className="top-divider"/><span className="version-badge">V7.2.1</span></header>
+     <main className="main-scroll" id="main-content"><div className="main-content">{!info.desktop&&<div className="preview-note"><Icon name="eye" size={17}/><span>这是浏览器界面预览。请通过桌面程序打开，以使用本地保存、账号登录、发布和采集。</span></div>}{startupError&&<Note tone="warning">工作区刷新失败：{startupError}。请检查运行日志或重新刷新。</Note>}{view}<footer className="content-foot"><span>Muse Publish<span className="foot-dot">·</span>让发布更有条理</span><span>{pending?'正在处理操作…':info.desktop?'数据存于本机工作区':'前端预览'}<span className="foot-dot">·</span>{state.settings.timezone}</span></footer></div></main></div>
+     <ModalRouter key={modal?`${modal.type}-${modal.entity?.id||modal.job?.id||modal.record?.id||modal.post?.id||modal.mode||modal.kind||'new'}`:'closed'} modal={modal} setModal={setModal}/>{taskPanel&&<Modal title="任务中心" description="这里显示账号、素材、发布与数据采集任务的真实进度。" onClose={()=>setTaskPanel(false)} wide><TaskProgress tasks={tasks}/></Modal>}
+   </div>;
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/renderer/Insights.jsx Muse_Publish_V7/src/renderer/Insights.jsx
+--- old_base/Muse_Publish_V7/src/renderer/Insights.jsx	2026-11-28 08:07:38.000000000 +0000
++++ Muse_Publish_V7/src/renderer/Insights.jsx	2026-11-28 08:18:13.906957283 +0000
+@@ -14,7 +14,7 @@
+ 
+ export function Overview({navigate,openModal}) {
+   const{state,info}=useMuse();const stats=summarize(state.records);const pending=state.jobs.filter(j=>['queued','armed','paused'].includes(j.status));const upcoming=pending.slice().sort((a,b)=>new Date(a.time)-new Date(b.time)).slice(0,5);const grouped=aggregateBy(state.records.filter(r=>r.target!=='@page'),r=>r.target,r=>state.groups.find(g=>g.id===r.target)?.name||r.target);
+-  return <><SectionHead eyebrow="YOUR PUBLISHING SPACE" title="工作区概览" description="内容、身份、时间与结果，在同一个地方。" actions={<Button variant="primary" icon="plus" onClick={()=>navigate('desk')}>开始排帖</Button>}/><div className="overview-hero"><div className="hero-copy"><Badge tone="blue">MUSE PUBLISH · V7.2</Badge><h2>每一次发布，<br/>都有清晰的去向。</h2><p>从素材准备到互动复盘，<br/>让专页和小组的日常运营更有条理。</p><div className="row"><Button variant="primary" icon="upload" onClick={()=>openModal({type:'import',kind:'posts'})}>导入内容</Button><Button variant="ghost" icon="arrow" onClick={()=>navigate('pools')}>设置专页小组池</Button></div></div><div className="hero-graphic" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="hero-tile tile-a"><Icon name="page" size={29}/><span>专页身份</span></div><div className="hero-tile tile-b"><Icon name="library" size={30}/><span>内容素材</span></div><div className="hero-tile tile-c"><Icon name="groups" size={30}/><span>小组发布</span></div><div className="hero-center">M<span>publish</span></div><div className="hero-pill"><span className="green-dot"/>本地保存 · 随时整理</div></div></div><div className="kpi-grid"><Kpi label="内容素材" value={number(state.posts.length)} sub={`${state.posts.filter(hasCachedThumb).length} 条已有缩略图`} icon="library" color="blue"/><Kpi label="专页与小组" value={number(state.pages.length)} sub={`管理 ${state.groups.length} 个小组`} icon="page" color="purple"/><Kpi label="待发布排帖" value={number(pending.length)} sub={`${state.jobs.filter(j=>j.status==='armed').length} 条已启动`} icon="calendar" color="orange"/><Kpi label="已知互动" value={stats.fields?number(stats.total):'—'} sub={`${stats.complete} / ${stats.count} 条三项数据完整`} icon="chart" color="green"/></div><div className="two-col"><Card title="接下来的排帖" description={`计划时间 · ${state.settings.timezone}`} actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('schedule')}>全部排帖</Button>}>{upcoming.length?<div className="upcoming-list">{upcoming.map(j=><div className="upcoming-item" key={j.id}><div className="upcoming-date"><Icon name="clock"/><strong>{displayDate(j.time,state.settings.timezone)}</strong></div><div className="upcoming-copy"><strong className="clamp1">{j.caption||'素材帖 · 无引导语'}</strong><small>{state.pages.find(p=>p.id===j.page)?.name||j.page} · {j.target==='@page'?'专页主页':state.groups.find(g=>g.id===j.target)?.name||j.target}</small></div><Status value={j.status}/></div>)}</div>:<Empty compact icon="calendar" title="还没有安排下一次发布" description="选择几条内容，为它们安排好专页和小组。" action={<Button variant="small" onClick={()=>navigate('desk')}>前往工作台</Button>}/>}</Card><Card title="小组互动概览" description="按已知点赞、评论和分享合计排列" actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('analytics')}>查看分析</Button>}>{grouped.some(g=>g.fields)?<GroupBars items={grouped}/>:<Empty compact icon="chart" title="让真实数据告诉你方向" description="回填发布链接，再用指定账号采集互动数据。" action={<Button variant="small" onClick={()=>navigate('collect')}>前往数据采集</Button>}/>}</Card></div>{!state.pages.length&&<div className="onboarding-strip"><Icon name="shield" size={24}/><div><strong>从旧版迁移？</strong><p>在配置中心导入 V6 备份或数据库，原文件会保留。</p></div><span className="spacer"/><Button onClick={()=>navigate('config')}>打开配置中心</Button></div>}</>;
++  return <><SectionHead eyebrow="YOUR PUBLISHING SPACE" title="工作区概览" description="内容、身份、时间与结果，在同一个地方。" actions={<Button variant="primary" icon="plus" onClick={()=>navigate('desk')}>开始排帖</Button>}/><div className="overview-hero"><div className="hero-copy"><Badge tone="blue">MUSE PUBLISH · V7.2.1</Badge><h2>每一次发布，<br/>都有清晰的去向。</h2><p>从素材准备到互动复盘，<br/>让专页和小组的日常运营更有条理。</p><div className="row"><Button variant="primary" icon="upload" onClick={()=>openModal({type:'import',kind:'posts'})}>导入内容</Button><Button variant="ghost" icon="arrow" onClick={()=>navigate('pools')}>设置专页小组池</Button></div></div><div className="hero-graphic" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="hero-tile tile-a"><Icon name="page" size={29}/><span>专页身份</span></div><div className="hero-tile tile-b"><Icon name="library" size={30}/><span>内容素材</span></div><div className="hero-tile tile-c"><Icon name="groups" size={30}/><span>小组发布</span></div><div className="hero-center">M<span>publish</span></div><div className="hero-pill"><span className="green-dot"/>本地保存 · 随时整理</div></div></div><div className="kpi-grid"><Kpi label="内容素材" value={number(state.posts.length)} sub={`${state.posts.filter(hasCachedThumb).length} 条已有缩略图`} icon="library" color="blue"/><Kpi label="专页与小组" value={number(state.pages.length)} sub={`管理 ${state.groups.length} 个小组`} icon="page" color="purple"/><Kpi label="待发布排帖" value={number(pending.length)} sub={`${state.jobs.filter(j=>j.status==='armed').length} 条已启动`} icon="calendar" color="orange"/><Kpi label="已知互动" value={stats.fields?number(stats.total):'—'} sub={`${stats.complete} / ${stats.count} 条三项数据完整`} icon="chart" color="green"/></div><div className="two-col"><Card title="接下来的排帖" description={`计划时间 · ${state.settings.timezone}`} actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('schedule')}>全部排帖</Button>}>{upcoming.length?<div className="upcoming-list">{upcoming.map(j=><div className="upcoming-item" key={j.id}><div className="upcoming-date"><Icon name="clock"/><strong>{displayDate(j.time,state.settings.timezone)}</strong></div><div className="upcoming-copy"><strong className="clamp1">{j.caption||'素材帖 · 无引导语'}</strong><small>{state.pages.find(p=>p.id===j.page)?.name||j.page} · {j.target==='@page'?'专页主页':state.groups.find(g=>g.id===j.target)?.name||j.target}</small></div><Status value={j.status}/></div>)}</div>:<Empty compact icon="calendar" title="还没有安排下一次发布" description="选择几条内容，为它们安排好专页和小组。" action={<Button variant="small" onClick={()=>navigate('desk')}>前往工作台</Button>}/>}</Card><Card title="小组互动概览" description="按已知点赞、评论和分享合计排列" actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('analytics')}>查看分析</Button>}>{grouped.some(g=>g.fields)?<GroupBars items={grouped}/>:<Empty compact icon="chart" title="让真实数据告诉你方向" description="回填发布链接，再用指定账号采集互动数据。" action={<Button variant="small" onClick={()=>navigate('collect')}>前往数据采集</Button>}/>}</Card></div>{!state.pages.length&&<div className="onboarding-strip"><Icon name="shield" size={24}/><div><strong>从旧版迁移？</strong><p>在配置中心导入 V6 备份或数据库，原文件会保留。</p></div><span className="spacer"/><Button onClick={()=>navigate('config')}>打开配置中心</Button></div>}</>;
+ }
+ 
+ export function RecordsView({collect=false,query='',openModal,navigate}) {
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/renderer/Management.jsx Muse_Publish_V7/src/renderer/Management.jsx
+--- old_base/Muse_Publish_V7/src/renderer/Management.jsx	2026-11-28 08:08:46.000000000 +0000
++++ Muse_Publish_V7/src/renderer/Management.jsx	2026-11-28 08:16:35.970272923 +0000
+@@ -8,7 +8,7 @@
+ 
+ export function AccountsView({query='',openModal}) {
+   const{state,run,secretStatus,tasks}=useMuse();const rows=state.accounts.filter(a=>[a.name,a.email,a.fbid,a.role].join(' ').toLowerCase().includes(query.toLowerCase()));const active=tasks.filter(t=>['queued','running'].includes(t.status));
+-  return <><SectionHead eyebrow="ACCOUNT CENTER" title="账号管理" description="每个账号使用独立浏览器资料，登录状态保存在本机。" actions={<><Button icon="upload" onClick={()=>openModal({type:'import',kind:'accounts'})}>导入账号</Button><Button icon="plus" variant="primary" onClick={()=>openModal({type:'account'})}>添加账号</Button></>}/><div className="soft-banner"><div className="soft-banner-icon"><Icon name="shield" size={26}/></div><div><h3>先验证账号，再开始工作</h3><p>可逐个启动登录。需要设备确认或人机验证时，会暂停并保留窗口。</p></div><span className="spacer"/><Button icon="play" disabled={!rows.length||active.some(t=>['login','login_all','login-all'].includes(t.type))} onClick={()=>run('accounts:login-all',{ids:rows.map(x=>x.id)},'已加入逐个验证队列')}>逐个登录并验证</Button></div>{rows.length?<div className="entity-grid">{rows.map(account=>{const secrets=secretStatus.accounts?.[account.id]||{};const bindings=state.bindings.filter(b=>b.account===account.id);const task=active.find(t=>t.accountId===account.id);return <Card key={account.id} className="account-card"><div className="row"><div className="account-symbol"><Icon name="account" size={25}/></div><div className="entity-name"><h3>{account.name}</h3><small>{account.email||'未填写登录账号'}</small></div><IconButton icon="edit" label="编辑账号和凭据" onClick={()=>openModal({type:'account',entity:account})}/></div><div className="row wrap"><Status value={account.status}/><Badge>{account.role||'发布 / 采集'}</Badge><span className="spacer"/><small>{bindings.length} 个专页</small></div><div className="secret-state"><span><Icon name="lock" size={14}/>{secrets.password?'密码已保存':'密码未设置'}</span><span>{secrets.totp?'二步验证已设置':'未设置验证器'}</span></div>{account.fbid&&<small className="muted">核对身份 ID · {account.fbid}</small>}{task&&<p className="task-snippet"><span className="task-dot active"/>{task.message||'账号任务正在运行…'}</p>}{(account.loginMessage||account.message)&&<p className={account.status==='verified'?'muted':'inline-error'}>{account.loginMessage||account.message}</p>}{state.jobs.some(j=>j.account===account.id&&['awaiting_review','needs_review'].includes(j.status))&&<p className="muted">有其他排帖需要核查发布结果；账号验证不代表那些排帖已经发布。</p>}<Button icon="play" variant="primary full" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'任务进行中…':'启动登录 / 验证'}</Button><div className="row"><Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>打开浏览器</Button><Button variant="small ghost" onClick={()=>run('accounts:close',{id:account.id},'已请求关闭账号浏览器')}>关闭</Button><span className="spacer"/><IconButton icon="trash" label="删除账号" onClick={()=>{if(window.confirm(`删除账号“${account.name}”？已有任务关联的账号不能直接删除。`))run('entity:delete',{kind:'accounts',id:account.id},'账号已删除')}}/></div></Card>})}</div>:<Card><Empty icon="account" title="管理你的 Facebook 账号" description="添加账号名、密码和可选的二步验证器密钥，然后启动登录验证。" action={<Button variant="primary" icon="plus" onClick={()=>openModal({type:'account'})}>添加第一个账号</Button>}/></Card>}<Card title="账号任务进度" className="space-top"><TaskProgress tasks={tasks.filter(t=>['login','login_all','login-all','open'].includes(t.type))} compact/></Card></>;
++  return <><SectionHead eyebrow="ACCOUNT CENTER" title="账号管理" description="每个账号使用独立浏览器资料，登录状态保存在本机。" actions={<><Button icon="upload" onClick={()=>openModal({type:'import',kind:'accounts'})}>导入账号</Button><Button icon="plus" variant="primary" onClick={()=>openModal({type:'account'})}>添加账号</Button></>}/><div className="soft-banner"><div className="soft-banner-icon"><Icon name="shield" size={26}/></div><div><h3>先验证账号，再开始工作</h3><p>可逐个启动登录。需要设备确认或人机验证时，会暂停并保留窗口。</p></div><span className="spacer"/><Button icon="play" disabled={!rows.length||active.some(t=>['login','login_all','login-all'].includes(t.type))} onClick={()=>run('accounts:login-all',{ids:rows.map(x=>x.id)},'已加入逐个验证队列')}>逐个登录并验证</Button></div>{rows.length?<div className="entity-grid">{rows.map(account=>{const secrets=secretStatus.accounts?.[account.id]||{};const bindings=state.bindings.filter(b=>b.account===account.id);const task=active.find(t=>t.accountId===account.id);return <Card key={account.id} className="account-card"><div className="row"><div className="account-symbol"><Icon name="account" size={25}/></div><div className="entity-name"><h3>{account.name}</h3><small>{account.email||'未填写登录账号'}</small></div><IconButton icon="edit" label="编辑账号和凭据" onClick={()=>openModal({type:'account',entity:account})}/></div><div className="row wrap"><Status value={account.status}/><Badge>{account.role||'发布 / 采集'}</Badge><span className="spacer"/><small>{bindings.length} 个专页</small></div><div className="secret-state"><span><Icon name="lock" size={14}/>{secrets.password?'密码已保存':'密码未设置'}</span><span>{secrets.totp?'二步验证已设置':'未设置验证器'}</span></div>{account.fbid&&<small className="muted">核对身份 ID · {account.fbid}</small>}{task&&<p className="task-snippet"><span className="task-dot active"/>{task.message||'账号任务正在运行…'}</p>}{(account.loginMessage||account.message)&&<p className={account.status==='verified'?'muted':'inline-error'}>{account.loginMessage||account.message}</p>}{state.jobs.some(j=>j.account===account.id&&['awaiting_review','needs_review'].includes(j.status))&&<p className="muted">有其他排帖需要核查发布结果；账号验证不代表那些排帖已经发布。</p>}<Button icon="play" variant="primary full" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'任务进行中…':'启动登录 / 验证'}</Button><div className="row"><Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>打开浏览器</Button><Button icon="eye" variant="small ghost" onClick={()=>run('accounts:focus',{id:account.id})}>查看操作窗口</Button><Button variant="small ghost" onClick={()=>run('accounts:close',{id:account.id},'已请求关闭账号浏览器')}>关闭</Button><span className="spacer"/><IconButton icon="trash" label="删除账号" onClick={()=>{if(window.confirm(`删除账号“${account.name}”？已有任务关联的账号不能直接删除。`))run('entity:delete',{kind:'accounts',id:account.id},'账号已删除')}}/></div></Card>})}</div>:<Card><Empty icon="account" title="管理你的 Facebook 账号" description="添加账号名、密码和可选的二步验证器密钥，然后启动登录验证。" action={<Button variant="primary" icon="plus" onClick={()=>openModal({type:'account'})}>添加第一个账号</Button>}/></Card>}<Card title="账号任务进度" className="space-top"><TaskProgress tasks={tasks.filter(t=>['login','login_all','login-all','open'].includes(t.type))} compact/></Card></>;
+ }
+ 
+ export function RelationsView({openModal}) {
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/renderer/Settings.jsx Muse_Publish_V7/src/renderer/Settings.jsx
+--- old_base/Muse_Publish_V7/src/renderer/Settings.jsx	2026-11-28 08:08:46.000000000 +0000
++++ Muse_Publish_V7/src/renderer/Settings.jsx	2026-11-28 08:16:35.970110969 +0000
+@@ -30,7 +30,7 @@
+       <Card title="时间与发布偏好" description="时间统一转换为所选时区，排帖保存为完整的 UTC 时间。">
+         <form className="pad stack" key={tabVersion} onSubmit={e=>wrap(e,async form=>{
+           const timezone=String(form.get('timezone')).trim();new Intl.DateTimeFormat('zh-CN',{timeZone:timezone}).format();
+-          await perform('settings:save',{patch:{timezone,publishIntervalMinutes:Number(form.get('publishIntervalMinutes')),browserPath:String(form.get('browserPath')||'').trim(),aiLabel:form.get('aiLabel')==='on',showBrowserWindow:form.get('showBrowserWindow')==='on',showClickIndicator:form.get('showClickIndicator')==='on',previewBeforePublish:form.get('previewBeforePublish')==='on',autoLoginOnTask:form.get('autoLoginOnTask')==='on',autoSelectPageIdentity:form.get('autoSelectPageIdentity')==='on'}});
++          await perform('settings:save',{patch:{timezone,publishIntervalMinutes:Number(form.get('publishIntervalMinutes')),browserPath:String(form.get('browserPath')||'').trim(),operationPaceMs:Number(form.get('operationPaceMs')),aiLabel:form.get('aiLabel')==='on',showBrowserWindow:form.get('showBrowserWindow')==='on',showClickIndicator:form.get('showClickIndicator')==='on',previewBeforePublish:form.get('previewBeforePublish')==='on',autoLoginOnTask:form.get('autoLoginOnTask')==='on',autoSelectPageIdentity:form.get('autoSelectPageIdentity')==='on'}});
+         })}>
+           <div className="form-grid"><Field label="工作区时区" hint="例如 Europe/Athens、Asia/Shanghai。"><input name="timezone" list="muse-timezones" defaultValue={state.settings.timezone||'Europe/Athens'} required/><datalist id="muse-timezones"><option value="Europe/Athens"/><option value="Asia/Shanghai"/><option value="Europe/London"/><option value="America/New_York"/><option value="UTC"/></datalist></Field><Field label="默认排帖间隔（分钟）"><input type="number" name="publishIntervalMinutes" min="1" max="1440" step="1" defaultValue={state.settings.publishIntervalMinutes||15} required/></Field><Field className="span2" label="浏览器程序路径（可选）" hint="留空自动查找已安装的 Microsoft Edge 或 Google Chrome。"><input name="browserPath" defaultValue={state.settings.browserPath||''} placeholder="例如 C:\Program Files\Google\Chrome\Application\chrome.exe"/></Field></div>
+           <label className="check"><input type="checkbox" name="aiLabel" defaultChecked={state.settings.aiLabel!==false}/>新帖文默认开启 AI 标签</label>
+@@ -39,10 +39,11 @@
+             <p className="muted">设置保存在本机。浏览器可见时会展示真实页面，点击提示点不拦截鼠标，也不绕过 Facebook 验证。</p>
+             <label className="check"><input type="checkbox" name="showBrowserWindow" defaultChecked={state.settings.showBrowserWindow!==false}/>显示真实 Edge / Chrome 浏览器操作窗口（推荐开启）</label>
+             <label className="check"><input type="checkbox" name="showClickIndicator" defaultChecked={state.settings.showClickIndicator!==false}/>显示白色点击提示点（仅用于查看自动化动作）</label>
++            <Field label="可视化动作间隔（毫秒）" hint="280 毫秒方便看清光标、点击与填写顺序；设为 0 可立即执行，最大 1200。不会模拟随机人类行为。"><input name="operationPaceMs" type="number" min="0" max="1200" step="20" defaultValue={state.settings.operationPaceMs??280} /></Field>
+             <label className="check"><input type="checkbox" name="previewBeforePublish" defaultChecked={state.settings.previewBeforePublish!==false}/>发布前检查目标页面、文案、图片和专页身份</label>
+             <label className="check"><input type="checkbox" name="autoLoginOnTask" defaultChecked={state.settings.autoLoginOnTask!==false}/>开始排帖或采集时，自动验证账号登录并填写已授权的验证器代码</label>
+             <label className="check"><input type="checkbox" name="autoSelectPageIdentity" defaultChecked={state.settings.autoSelectPageIdentity!==false}/>尝试切换到已绑定的专页身份；不能核实时停止发布</label>
+-            <small>关闭“显示浏览器”将尝试无界面运行，若 Facebook 要求额外验证会暂停。更改浏览器显示选项后，请先关闭原账号窗口再重新启动。</small>
++            <small>点击白点与动作提示只显示在 Facebook 浏览器中，不会展示密码、验证码或 API Key。更改“显示浏览器”后，请先关闭原账号窗口再重新启动；不会绕过人机验证。</small>
+           </div>
+           <Note>排帖需要你在“专页排帖”点击启动。退出软件后任务停止；重新打开会保留内容并等待你重新启动。</Note>
+           <div className="row"><Button type="submit" variant="primary" disabled={saving}>{saving?'保存中…':'保存发布偏好'}</Button><Button variant="ghost" onClick={()=>setVersion(x=>x+1)}>恢复为已保存值</Button></div>
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/renderer/styles.css Muse_Publish_V7/src/renderer/styles.css
+--- old_base/Muse_Publish_V7/src/renderer/styles.css	2026-11-28 08:08:46.000000000 +0000
++++ Muse_Publish_V7/src/renderer/styles.css	2026-11-28 08:16:35.970535819 +0000
+@@ -24,3 +24,8 @@
+ .browser-automation-panel .check{display:flex;gap:9px;align-items:flex-start;line-height:1.5}
+ .browser-automation-panel input[type=checkbox]{accent-color:#007aff;margin-top:3px}
+ .browser-automation-panel small{color:#66748d;line-height:1.6}
++
++/* V7.2.1 visible browser progress; no sensitive values are rendered. */
++.task-steps {display:grid;gap:6px;margin:8px 0 10px;padding-left:22px;color:var(--muted,#63748b);font-size:12px;}
++.task-steps li {padding:0 0 0 2px;line-height:1.4;}
++.task-steps li:last-child {color:#1477e5;font-weight:650;}
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/src/renderer/ui.jsx Muse_Publish_V7/src/renderer/ui.jsx
+--- old_base/Muse_Publish_V7/src/renderer/ui.jsx	2026-11-28 08:12:00.000000000 +0000
++++ Muse_Publish_V7/src/renderer/ui.jsx	2026-11-28 08:16:35.970824013 +0000
+@@ -23,7 +23,7 @@
+ 
+ export function MuseProvider({ children }) {
+   const [state, setState] = useState(blank);
+-  const [info, setInfo] = useState({ version:'7.2.0', desktop:!!window.muse });
++  const [info, setInfo] = useState({ version:'7.2.1', desktop:!!window.muse });
+   const [secretStatus, setSecrets] = useState({ accounts:{}, keys:{} });
+   const [tasks, setTasks] = useState([]);
+   const [loading, setLoading] = useState(true);
+@@ -121,5 +121,5 @@
+   const submit=async e=>{e.preventDefault();if(saving)return;setError('');setSaving(true);try{await onSubmit(new FormData(e.currentTarget));}catch(err){setError(err.message||'保存失败，请重试。')}finally{setSaving(false)}};
+   return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!saving)onClose()}}><div ref={ref} className={`modal ${wide?'wide':''}`} role="dialog" aria-modal="true" aria-label={title}><form onSubmit={onSubmit?submit:e=>e.preventDefault()}><div className="modal-head"><div><h2>{title}</h2>{description&&<p>{description}</p>}</div><IconButton icon="close" label="关闭" onClick={onClose} disabled={saving}/></div><div className="modal-body">{children}{error&&<div className="form-error" role="alert">{error}</div>}</div><div className="modal-foot">{footer}<span className="spacer"/><Button onClick={onClose} disabled={saving}>{onSubmit?'取消':'关闭'}</Button>{onSubmit&&<Button variant="primary" type="submit" disabled={saving}>{saving?'正在保存…':submitLabel}</Button>}</div></form></div></div>;
+ }
+-export function TaskProgress({tasks,compact=false}) {const {run}=useMuse();const shown=tasks.slice().reverse().slice(0,compact?3:30);return <div className="task-list">{shown.map(task=>{const running=['queued','running'].includes(task.status),rows=task.results||[],done=task.completed??rows.length,total=task.total||0;return <div key={task.id||task.taskId} className="task-item"><div className="row"><span className={`task-dot ${running?'active':''}`}/><strong>{({login:'账号验证',login_all:'逐个验证账号','login-all':'逐个验证账号',metrics:'互动采集',collect:'互动采集',publish:'发布任务',prepare:'准备发布',media:'素材同步',avatars:'头像同步'}[task.type]||task.type||'后台任务')}</strong><Status value={task.status}/><span className="spacer"/>{running&&<Button variant="small ghost" onClick={()=>run('tasks:cancel',{id:task.id||task.taskId},'已请求停止任务')}>停止</Button>}</div><p>{task.message||'等待执行'}</p>{total>0&&<><progress value={Math.min(done,total)} max={total}/><small>已处理 {done} / {total}{rows.length>0&&` · 完整 ${rows.filter(r=>r.status==='succeeded').length} · 部分 ${rows.filter(r=>r.status==='partial').length} · 失败 ${rows.filter(r=>r.status==='failed').length}`}</small></>}</div>})}{!shown.length&&<Empty compact title="没有后台任务" description="启动账号验证、采集或发布后，进度会显示在这里。"/>}</div>;}
++export function TaskProgress({tasks,compact=false}) {const {run}=useMuse();const shown=tasks.slice().reverse().slice(0,compact?3:30);return <div className="task-list">{shown.map(task=>{const running=['queued','running'].includes(task.status),rows=task.results||[],done=task.completed??rows.length,total=task.total||0;return <div key={task.id||task.taskId} className="task-item"><div className="row"><span className={`task-dot ${running?'active':''}`}/><strong>{({login:'账号验证',login_all:'逐个验证账号','login-all':'逐个验证账号',metrics:'互动采集',collect:'互动采集',publish:'发布任务',prepare:'准备发布',media:'素材同步',avatars:'头像同步'}[task.type]||task.type||'后台任务')}</strong><Status value={task.status}/><span className="spacer"/>{running&&<Button variant="small ghost" onClick={()=>run('tasks:cancel',{id:task.id||task.taskId},'已请求停止任务')}>停止</Button>}</div><p>{task.message||'等待执行'}</p>{task.steps?.length>0&&<ol className="task-steps" aria-label="自动化操作步骤">{task.steps.slice(-5).map((entry,i)=><li key={`${entry.at}-${i}`}><span>{entry.label}</span></li>)}</ol>}{running&&task.accountId&&['login','login-all','open','collect','publish'].includes(task.type)&&<Button icon="eye" variant="small ghost" onClick={()=>run('accounts:focus',{id:task.accountId})}>查看操作窗口</Button>}{total>0&&<><progress value={Math.min(done,total)} max={total}/><small>已处理 {done} / {total}{rows.length>0&&` · 完整 ${rows.filter(r=>r.status==='succeeded').length} · 部分 ${rows.filter(r=>r.status==='partial').length} · 失败 ${rows.filter(r=>r.status==='failed').length}`}</small></>}</div>})}{!shown.length&&<Empty compact title="没有后台任务" description="启动账号验证、采集或发布后，进度会显示在这里。"/>}</div>;}
+ export function DateText({value,zone,options}) {return <time dateTime={value||undefined}>{displayDate(value,zone,options)}</time>;}
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/tests/browser-state.test.cjs Muse_Publish_V7/tests/browser-state.test.cjs
+--- old_base/Muse_Publish_V7/tests/browser-state.test.cjs	2026-11-27 23:41:48.000000000 +0000
++++ Muse_Publish_V7/tests/browser-state.test.cjs	2026-11-28 08:17:26.873515192 +0000
+@@ -171,3 +171,24 @@
+   const {taskId} = service.open('acct'); await wait(); await service.closeAccount('acct'); release(fake.context);
+   const task = await service.waitForTask(taskId); assert.equal(task.status, 'canceled'); assert.equal(fake.stats().closed, true);
+ });
++
++test('visible publishing task reports each real action without exposing its content', async t => {
++  const fake = driver({scans: [{articles: []}, {articles: [{authorLinks: ['https://facebook.com/111/'], links: [postLink], body: 'Exact caption'}]}]});
++  const {service} = await setup(t,{fake,store:storeFor({jobs:[newJob()]})});
++  const task = await service.waitForTask(service.prepare('j1',{submit:true}).taskId);
++  assert.equal(task.status,'succeeded');
++  const labels = task.steps.map(entry=>entry.label);
++  assert.ok(labels.some(x=>x.includes('打开目标专页')),labels.join('|'));
++  assert.ok(labels.some(x=>x.includes('填写引导语')),labels.join('|'));
++  assert.ok(labels.some(x=>x.includes('点击 Facebook 发布')),labels.join('|'));
++  assert.ok(labels.some(x=>x.includes('发布成功')),labels.join('|'));
++  assert.equal(labels.some(x=>x.includes('Exact caption')),false);
++});
++
++test('an already opened account browser can be brought to front without navigating its draft', async t => {
++  const fake=driver();const {service}=await setup(t,{fake});
++  const task=await service.waitForTask(service.open('acct').taskId);
++  assert.equal(task.status,'succeeded');
++  const result=await service.focus('acct');
++  assert.deepEqual(result,{focused:true});
++});
+diff -ruN -x SOURCE_SHA256SUMS.txt -x PATCH_V7_2_TO_V7_2_1.diff -x '*.log' old_base/Muse_Publish_V7/tests/browser-visual-live.test.cjs Muse_Publish_V7/tests/browser-visual-live.test.cjs
+--- old_base/Muse_Publish_V7/tests/browser-visual-live.test.cjs	1970-01-01 00:00:00.000000000 +0000
++++ Muse_Publish_V7/tests/browser-visual-live.test.cjs	2026-11-28 08:17:04.573145255 +0000
+@@ -0,0 +1,51 @@
++'use strict';
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const {DEFAULT_PACE, operationPace, clickMarkerScript, installClickMarker, showVisualStep, visualClick, visualFill} = require('../src/main/browser-visual.cjs');
++
++test('visual action pace is deterministic, bounded, and defaults to readable speed', () => {
++  assert.equal(operationPace(), DEFAULT_PACE);
++  assert.equal(operationPace(360), 360);
++  assert.equal(operationPace(-10), 0);
++  assert.equal(operationPace(5000), 1200);
++  assert.equal(operationPace('broken'), DEFAULT_PACE);
++});
++
++test('visible click moves to the actual element center, shows the step, and performs exactly one real click', async () => {
++  const actions = [], context = {addInitScript: async fn => {actions.push('install'); assert.equal(fn, clickMarkerScript);}};
++  const page = {
++    context: () => context,
++    evaluate: async (_fn, label) => {actions.push(['hint',label]);},
++    mouse: {move: async (x,y,options) => actions.push(['move',x,y,options.steps])},
++  };
++  const target = {
++    scrollIntoViewIfNeeded: async () => actions.push('scroll'),
++    boundingBox: async () => ({x:100,y:60,width:100,height:40}),
++    click: async () => actions.push('click'),
++  };
++  await installClickMarker(context,null,{showClickIndicator:true});
++  await visualClick(page,target,{settings:{showBrowserWindow:true,showClickIndicator:true,operationPaceMs:200},label:'点击发布',sleep:async ms => actions.push(['wait',ms])});
++  assert.deepEqual(actions, ['install',['hint','点击发布'],'scroll',['move',150,80,16],['wait',200],'click']);
++});
++
++test('secret input values are not used as browser action labels or logged by the visual step', async () => {
++  const labels=[], moves=[], context={addInitScript: async () => {}};
++  const page={context:()=>context,evaluate:async (_fn,label)=>{labels.push(label)},mouse:{move:async (...args)=>moves.push(args)}};
++  let captured='';
++  const field={scrollIntoViewIfNeeded:async()=>{},boundingBox:async()=>({x:0,y:0,width:60,height:30}),click:async()=>{},fill:async value=>{captured=value}};
++  await installClickMarker(context,null,{});
++  await visualFill(page,field,'do-not-show-password',{settings:{operationPaceMs:0},label:'填写密码（内容隐藏）'});
++  assert.equal(captured,'do-not-show-password');
++  assert.ok(labels.length>0);
++  assert.ok(labels.every(x=>!x.includes('do-not-show-password')));
++  assert.equal(moves.length,1);
++});
++
++test('disabled or mock-only click indicators do not evaluate page scripts and still submit once', async () => {
++  const page={evaluate:async()=>{throw Error('should not evaluate')},mouse:{move:async()=>{throw Error('should not move')}}};
++  const target={click:async()=>{target.count++},count:0};
++  assert.equal(await installClickMarker({},page,{showClickIndicator:true}),false);
++  await visualClick(page,target,{settings:{showBrowserWindow:false,showClickIndicator:false}});
++  await showVisualStep(page,'test',{showClickIndicator:true});
++  assert.equal(target.count,1);
++});

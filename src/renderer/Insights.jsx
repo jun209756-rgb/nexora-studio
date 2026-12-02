@@ -1,0 +1,491 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useMuse, SectionHead, Card, Button, Empty, Kpi, Icon, BrandMark, Avatar, Badge, Status, Media, Field, Note, Table, IconButton, TaskProgress, DatePicker, DateRangePresets, known, number, postTitle, imageFor, hasCachedThumb } from './ui.jsx';
+import { displayDate, displayDateTime, zonedInput } from './time.mjs';
+import { compareRecords, sortRows } from './sort.mjs';
+import { buildRecordsCopyTSV, computeGrowthAnalytics, isPageOnlyRecord } from './insights-engine.mjs';
+
+export function summarize(records) {
+  const result={count:records.length,complete:0,fields:0,likes:0,comments:0,shares:0,completeTotal:0,total:0};
+  for(const r of records){const full=['likes','comments','shares'].every(k=>known(r[k]));if(full){result.complete++;result.completeTotal+=r.likes+r.comments+r.shares}for(const key of ['likes','comments','shares'])if(known(r[key])){result[key]+=r[key];result.fields++;result.total+=r[key]}}
+  result.mean=result.complete?result.completeTotal/result.complete:null;result.coverage=records.length?Math.round(result.complete/records.length*100):0;return result;
+}
+function aggregateBy(records,key,name){const groups=new Map();for(const r of records){const id=key(r);if(!groups.has(id))groups.set(id,{id,name:name(r),rows:[]});groups.get(id).rows.push(r)}return [...groups.values()].map(x=>({...x,...summarize(x.rows)})).sort((a,b)=>b.total-a.total);}
+function recordCaption(r){const snap=r.contentSnapshot;if(!snap||snap.known===false)return '历史正文未留存';return snap.caption||'素材帖 · 未附加引导语';}
+function recordImage(r){const c=r.contentSnapshot||{};return r.thumbMedia||c.thumbMedia||(c.mime?.startsWith('image/')?c.mediaId:'');}
+function GroupBars({items}){const max=Math.max(1,...items.map(x=>x.total));return <div className="bar-list">{items.slice(0,6).map((x,i)=><div key={x.id} className="bar-row"><span className="bar-rank">{String(i+1).padStart(2,'0')}</span><div><div className="row"><strong>{x.name}</strong><span className="spacer"/><b>{x.fields?number(x.total):'—'}</b></div><div className="bar-track"><i style={{width:`${x.fields?Math.max(2,x.total/max*100):0}%`}}/></div><small>{x.count} 条发布 · {x.complete} 条三项完整</small></div></div>)}</div>;}
+
+function isPageRecord(record, state) {
+  return isPageOnlyRecord(record, state);
+}
+
+// 轻量安全的 Markdown 渲染器（支持 ## / ### 标题、表格、有序/无序列表、加粗与行内代码，不引入 dangerouslySetInnerHTML）
+function renderInlineMd(text) {
+  const parts = String(text || '').split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((seg, idx) => {
+    if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) {
+      return <strong key={idx}>{seg.slice(2, -2)}</strong>;
+    }
+    if (seg.startsWith('`') && seg.endsWith('`') && seg.length > 2) {
+      return <code key={idx} className="md-inline-code">{seg.slice(1, -1)}</code>;
+    }
+    return <React.Fragment key={idx}>{seg}</React.Fragment>;
+  });
+}
+
+function MarkdownReport({text}) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  const blocks = [];
+  let i = 0;
+  while (i < lines.length) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (!trimmed) { i++; continue; }
+    // Markdown 表格
+    if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|?[\s:-]+\|/.test(lines[i + 1].trim())) {
+      const parseRow = ln => ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const headers = parseRow(raw);
+      i += 2;
+      const body = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        body.push(parseRow(lines[i]));
+        i++;
+      }
+      blocks.push({type: 'table', headers, body});
+      continue;
+    }
+    // 分割线
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      blocks.push({type: 'hr'});
+      i++;
+      continue;
+    }
+    // 标题
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      blocks.push({type: 'heading', level: hMatch[1].length, text: hMatch[2]});
+      i++;
+      continue;
+    }
+    // 列表
+    if (/^[-*•]\s+/.test(trimmed) || /^\d+[.、)]\s+/.test(trimmed)) {
+      const ordered = /^\d+[.、)]\s+/.test(trimmed);
+      const items = [];
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        if (ordered && /^\d+[.、)]\s+/.test(cur)) {
+          items.push(cur.replace(/^\d+[.、)]\s+/, ''));
+          i++;
+        } else if (!ordered && /^[-*•]\s+/.test(cur)) {
+          items.push(cur.replace(/^[-*•]\s+/, ''));
+          i++;
+        } else break;
+      }
+      blocks.push({type: ordered ? 'ol' : 'ul', items});
+      continue;
+    }
+    // 引用块
+    if (trimmed.startsWith('>')) {
+      const qLines = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        qLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i++;
+      }
+      blocks.push({type: 'quote', text: qLines.join(' ')});
+      continue;
+    }
+    blocks.push({type: 'p', text: raw});
+    i++;
+  }
+  return <div className="report-body md-report">
+    {blocks.map((b, idx) => {
+      if (b.type === 'hr') return <hr key={idx} className="md-hr"/>;
+      if (b.type === 'heading') {
+        const cls = b.level <= 2 ? 'md-h2' : 'md-h3';
+        return <h3 key={idx} className={cls}>{renderInlineMd(b.text)}</h3>;
+      }
+      if (b.type === 'table') {
+        return <div key={idx} className="md-table-wrap">
+          <table className="md-table">
+            <thead><tr>{b.headers.map((h, ci) => <th key={ci}>{renderInlineMd(h)}</th>)}</tr></thead>
+            <tbody>{b.body.map((row, ri) => <tr key={ri}>{row.map((cell, ci) => <td key={ci}>{renderInlineMd(cell)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>;
+      }
+      if (b.type === 'ul') return <ul key={idx} className="md-list">{b.items.map((it, li) => <li key={li}>{renderInlineMd(it)}</li>)}</ul>;
+      if (b.type === 'ol') return <ol key={idx} className="md-list">{b.items.map((it, li) => <li key={li}>{renderInlineMd(it)}</li>)}</ol>;
+      if (b.type === 'quote') return <blockquote key={idx} className="md-quote">{renderInlineMd(b.text)}</blockquote>;
+      return <p key={idx}>{renderInlineMd(b.text)}</p>;
+    })}
+  </div>;
+}
+
+const AI_STRATEGY_PRESETS = [
+  {
+    id: 'full',
+    label: '🔥 完整增长作战方案',
+    prompt: '请基于当前真实发布记录与预计算统计矩阵，全面拆解：1）哪些专页去哪些小组发最能跑量（按主力放量/潜力测试/暂缓观察排兵布阵）；2）什么时间发最容易起量（给出主力黄金时段表）；3）发什么形式、什么话题、什么视觉与文案元素（如祈福/提问/口令/Emoji/纯图/视频/彩帖）最能跑；4）给我未来 7 天可直接照着排帖的作战清单。',
+  },
+  {
+    id: 'matrix',
+    label: '🎯 专页×小组排兵布阵',
+    prompt: '重点分析每个专页分别在哪些小组表现最好、哪些小组表现最差。对比成员数、已采集样本数与场均点赞/评论/分享，给每个专页列出“优先放量小组名单”“小流量测试名单”“建议暂缓小组名单”以及调优理由。',
+  },
+  {
+    id: 'elements',
+    label: '✨ 爆款话题与元素拆解',
+    prompt: '深度对比高互动帖文与低互动帖文：拆解到底发什么话题、什么情绪切入点、什么文案长度与互动钩子（如提问、口令回复、祝福、Emoji）、什么素材形式（图文/纯图/视频/Reels/彩帖）最能跑，并给出 8 个下一批可直接复制套用的高潜力选题方向。',
+  },
+  {
+    id: 'timing',
+    label: '⏰ 黄金时段与节奏诊断',
+    prompt: '按当前工作区时区，分析不同小时段与星期的发帖表现差异，指出主力黄金发布窗口、次优补量时段与低效时段，并结合各专页当前发帖频次给出防限流且最大化自然流量的排帖时间节奏建议。',
+  },
+  {
+    id: 'plan7d',
+    label: '📅 未来 7 天排帖计划',
+    prompt: '直接帮我制定一份未来 7 天可执行排帖计划：明确每天每个专页建议发到哪些小组、在什么黄金时段发、采用什么内容形态与爆款元素，并提醒哪些组合样本不足需要继续采集验证。',
+  },
+];
+
+export function Overview({navigate,openModal}) {
+  const{state,info}=useMuse();const pageRecords=state.records.filter(r=>isPageRecord(r,state));const stats=summarize(pageRecords);const pending=state.jobs.filter(j=>['queued','armed','paused'].includes(j.status));const upcoming=pending.slice().sort((a,b)=>new Date(a.time)-new Date(b.time)).slice(0,5);const grouped=aggregateBy(pageRecords.filter(r=>r.target!=='@page'),r=>r.target,r=>state.groups.find(g=>g.id===r.target)?.name||r.target);
+  return <><SectionHead eyebrow="INTELLIGENT SOCIAL MEDIA WORKSPACE" title="工作区概览" description="AI 智能运营工作台 · 智能发布 · 自动调度 · 素材管理 · 数据洞察。" actions={<Button variant="primary" icon="plus" onClick={()=>navigate('library')}>开始排帖</Button>}/><div className="overview-hero"><div className="hero-copy"><Badge tone="blue">NEXORA STUDIO · V{__MUSE_VERSION__}</Badge><h2>AI 智能运营工作台，<br/>让发布与洞察更高效。</h2><p>智能发布 · 自动调度 · 素材管理 · 数据洞察，<br/>让专页和小组的日常运营更有条理。</p><div className="row"><Button variant="primary" icon="upload" onClick={()=>openModal({type:'import',kind:'posts'})}>导入内容</Button><Button variant="ghost" icon="arrow" onClick={()=>navigate('pools')}>设置专页小组池</Button></div></div><div className="hero-graphic" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="hero-tile tile-a"><Icon name="page" size={29}/><span>专页身份</span></div><div className="hero-tile tile-b"><Icon name="library" size={30}/><span>内容素材</span></div><div className="hero-tile tile-c"><Icon name="groups" size={30}/><span>小组发布</span></div><div className="hero-center"><BrandMark size={48}/><span>NEXORA</span></div><div className="hero-pill"><span className="green-dot"/>本地保存 · 随时整理</div></div></div><div className="kpi-grid"><Kpi label="内容素材" value={number(state.posts.length)} sub={`${state.posts.filter(hasCachedThumb).length} 条已有缩略图`} icon="library" color="blue"/><Kpi label="专页与小组" value={number(state.pages.length)} sub={`管理 ${state.groups.length} 个小组`} icon="page" color="purple"/><Kpi label="待发布排帖" value={number(pending.length)} sub={`${state.jobs.filter(j=>j.status==='armed').length} 条已启动`} icon="calendar" color="orange"/><Kpi label="已知互动" value={stats.fields?number(stats.total):'—'} sub={`${stats.complete} / ${stats.count} 条三项数据完整`} icon="chart" color="green"/></div><div className="two-col"><Card title="接下来的排帖" description={`计划时间 · ${state.settings.timezone}`} actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('schedule')}>全部排帖</Button>}>{upcoming.length?<div className="upcoming-list">{upcoming.map(j=><div className="upcoming-item" key={j.id}><div className="upcoming-date"><Icon name="clock"/><strong>{displayDate(j.time,state.settings.timezone)}</strong></div><div className="upcoming-copy"><strong className="clamp1">{j.caption||'素材帖 · 无引导语'}</strong><small>{state.pages.find(p=>p.id===j.page)?.name||j.page} · {j.target==='@page'?'专页主页':state.groups.find(g=>g.id===j.target)?.name||j.target}</small></div><Status value={j.status}/></div>)}</div>:<Empty compact icon="calendar" title="还没有安排下一次发布" description="选择几条内容，为它们安排好专页和小组。" action={<Button variant="small" onClick={()=>navigate('library')}>前往帖文库</Button>}/>}</Card><Card title="小组互动概览" description="按已知点赞、评论和分享合计排列" actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('analytics')}>查看分析</Button>}>{grouped.some(g=>g.fields)?<GroupBars items={grouped}/>:<Empty compact icon="chart" title="让真实数据告诉你方向" description="回填发布链接，再用指定账号采集互动数据。" action={<Button variant="small" onClick={()=>navigate('records')}>前往发布记录与采集</Button>}/>}</Card></div>{!state.pages.length&&<div className="onboarding-strip"><Icon name="shield" size={24}/><div><strong>从旧版迁移？</strong><p>在配置中心导入备份或数据库，原文件会保留。</p></div><span className="spacer"/><Button onClick={()=>navigate('config')}>打开配置中心</Button></div>}</>;
+}
+
+function inPeriod(published,period,zone){if(period==='all')return true;if(!published)return false;if(period==='today'){let d,n;try{d=new Date(published).toLocaleDateString('en-CA',{timeZone:zone});n=new Date().toLocaleDateString('en-CA',{timeZone:zone})}catch{return false}return d===n}return new Date(published).getTime()>=Date.now()-Number(period)*86400000;}
+
+export function RecordsView({collect=false,query='',openModal,navigate}) {
+  const{state,tasks,run,notify,perform}=useMuse();const[page,setPage]=useState('');const[scope,setScope]=useState('current');const[collector,setCollector]=useState(state.settings.collector||'');const[period,setPeriod]=useState('all');const[sort,setSort]=useState('published-desc');
+  // V8.1.11 (P2-6): 帖文缩略图尺寸 小 80 / 中 120 / 大 160，默认中图，选择记在本地。
+  const THUMB_SIZES={small:80,medium:120,large:160};
+  const[thumbSize,setThumbSize]=useState(()=>{try{const v=localStorage.getItem('muse-publish-thumb-size');return THUMB_SIZES[v]?v:'medium'}catch{return 'medium'}});
+  useEffect(()=>{try{localStorage.setItem('muse-publish-thumb-size',thumbSize)}catch{}},[thumbSize]);
+  // V8.1.12 B 路：独立采集测试改走账号浏览器（collect:test-single，
+  // 账号必选，只测一条，不写入发布记录）。
+  const[testUrl,setTestUrl]=useState('');const[testResult,setTestResult]=useState(null);const[testing,setTesting]=useState(false);
+  async function runSingleTest(){const url=testUrl.trim();if(!url){notify('请先输入一条帖文链接。','error');return;}if(!collector){notify('请先选择用于采集的 Facebook 账号。','error');return;}setTesting(true);try{const result=await perform('collect:test-single',{url,accountId:collector});setTestResult(result||{status:'failed',error:'未收到测试结果。'});}catch(e){setTestResult({url,status:'failed',error:e.message||'测试失败。'});}finally{setTesting(false)}}
+  const thumbPx=THUMB_SIZES[thumbSize];
+  useEffect(()=>setCollector(state.settings.collector||''),[state.settings.collector]);
+  const pageRecords=state.records.filter(r=>isPageRecord(r,state));
+  const rows=sortRows(pageRecords.filter(r=>!page||r.page===page).filter(r=>inPeriod(r.published,period,state.settings.timezone)).filter(r=>[r.link,recordCaption(r),state.pages.find(p=>p.id===r.page)?.name,state.groups.find(g=>g.id===r.target)?.name].join(' ').toLowerCase().includes(query.toLowerCase())),(a,b)=>compareRecords(a,b,sort));const stats=summarize(rows);const selected=scope==='all'?pageRecords:scope==='pending'?pageRecords.filter(r=>!['likes','comments','shares'].every(k=>known(r[k]))):rows;const collectionTasks=tasks.filter(t=>['metrics','collect'].includes(t.type));const activeCollectTask=collectionTasks.find(t=>['running','queued'].includes(t.status));const collecting=!!activeCollectTask;
+  const start=ids=>{if(!collector){notify('请先选择用于采集的 Facebook 账号。','error');return;}run('collect:start',{accountId:collector,recordIds:ids,options:{range:period}},'已启动账号浏览器采集（仅采集专页发帖）')};
+  const forceStopCollect=()=>{if(!activeCollectTask)return;run('tasks:cancel',{id:activeCollectTask.id||activeCollectTask.taskId,force:true},'已强制暂停采集任务');};
+  // V8.1.34: 一键复制采集结果（9 列：帖文缩略图、引导语、专页头像、专页名字、发布时间、点赞、评论、分享、帖文链接）
+  const copyRecordsResult=(onlyCollected=false)=>{
+    const targetRows=onlyCollected?rows.filter(r=>['likes','comments','shares'].some(k=>known(r[k]))):rows;
+    if(!targetRows.length){notify(onlyCollected?'当前筛选结果中没有已采集互动的记录':'当前列表没有可复制的发布记录','warn');return;}
+    const {tsv,rowCount}=buildRecordsCopyTSV(targetRows,state,{timezone:state.settings.timezone,formatTime:iso=>displayDateTime(iso,state.settings.timezone)});
+    run('clipboard:copy',{text:tsv},`已一键复制 ${rowCount} 条采集结果（含 =IMAGE() 缩略图与专页头像，可直接粘贴进 Google 表格 / Excel）`);
+  };
+  return <><SectionHead eyebrow="RECORDS & DATA COLLECTION" title="发布记录与采集" description="仅展示并采集专页实际发布记录（个人账号养号发帖不纳入此处采集），用所选账号浏览器一键更新点赞、评论、分享与缩略图。" actions={<><Button icon="copy" disabled={!rows.length} onClick={()=>copyRecordsResult(false)}>一键复制采集结果（{rows.length} 条）</Button><Button icon="download" onClick={()=>run('records:export')}>导出发布记录</Button><Button icon="link" variant="primary" onClick={()=>openModal({type:'record'})}>回填发布链接</Button></>}/><section className="collection-console"><div className="collection-heading"><span><Icon name="refresh" size={28}/></span><div><div className="eyebrow">ACCOUNT BROWSER · PAGE POSTS ONLY</div><h2>专页发帖浏览器采集，一键更新互动</h2><p>只采集专页发帖，不采集个人账号养号发帖；缺失数值保留为未知，不会写成 0。</p></div></div><div className="collection-controls"><Field label="① 选择采集账号（必选）"><select aria-label="选择采集账号" value={collector} disabled={collecting} onChange={e=>{setCollector(e.target.value);run('settings:save',{patch:{collector:e.target.value}})}}><option value="" disabled>请选择采集账号</option>{state.accounts.map(a=><option value={a.id} key={a.id}>{a.name}{(a.cooldown===true||a.status==='account_restricted')?'（受限冷却中）':''}</option>)}</select></Field><Field label="② 选择采集范围"><select value={scope} disabled={collecting} onChange={e=>setScope(e.target.value)}><option value="current">当前筛选 · {rows.length} 条</option><option value="all">全部专页发布记录 · {pageRecords.length} 条</option><option value="pending">全部待采集 / 待补齐</option></select></Field><div className="row nowrap">{collecting?<Button icon="stop" variant="danger-solid" onClick={forceStopCollect}>强制暂停采集</Button>:<Button icon="play" variant="primary" disabled={!selected.length||!collector} onClick={()=>start(selected.map(r=>r.id))}>{`③ 一键采集 ${selected.length} 条`}</Button>}</div></div><div className="row"><small>用所选账号的已登录浏览器逐条打开专页帖文并读取互动（自动排除个人号养号发帖）；浏览器已关闭时会自动重新打开并登录。采集范围按上方“筛选发布时间”执行（今天 / 最近 7 天 / 最近 15 天）。</small><span className="spacer"/><Button variant="small ghost" disabled={!collector} onClick={()=>run('accounts:login',{id:collector},'已启动账号验证')}>验证这个账号</Button><Button variant="small ghost" onClick={()=>navigate('accounts')}>账号管理</Button></div>{collectionTasks.length>0&&<TaskProgress tasks={collectionTasks} compact/>}</section><section className="collection-console"><div className="collection-heading"><span><Icon name="search" size={28}/></span><div><div className="eyebrow">SINGLE POST TEST</div><h2>独立采集测试</h2><p>输入单条专页帖文链接，只测这一条，不写入发布记录。用上方①选择的采集账号的浏览器读取。</p></div></div><div className="collection-controls"><Field label="帖文链接"><input type="url" placeholder="https://www.facebook.com/…/posts/…" value={testUrl} disabled={testing} onChange={e=>setTestUrl(e.target.value)}/></Field><Button icon="play" variant="primary" disabled={testing||!testUrl.trim()} onClick={runSingleTest}>{testing?'正在测试…':'测试采集'}</Button></div>{testResult&&<div className="stack"><div className="row"><strong>{testResult.status==='ok'?'测试成功':'测试失败'}</strong><span className="spacer"/><small>{testResult.url}</small></div><div className="kpi-grid three">{[['采集模块',testResult.diagnostics?.module||testResult.module||'—'],['HTTP 状态码',testResult.diagnostics?.httpStatus??'—'],['最终页面',testResult.finalUrl||testResult.diagnostics?.finalUrl||'—'],['重定向',testResult.diagnostics?.redirected?`是 → ${testResult.finalUrl||testResult.diagnostics?.finalUrl||''}`:'否'],['匹配方式',testResult.matchMethod||'—'],['实际采集耗时',testResult.diagnostics?.durationMs!=null?`${testResult.diagnostics.durationMs} ms`:'—']].map(([k,v])=><div className="mini-kpi" key={k}><span>{k}</span><strong className="clamp2">{String(v)}</strong></div>)}</div><div className="kpi-grid three">{[['点赞',testResult.likes],['评论',testResult.comments],['分享',testResult.shares]].map(([k,v])=><div className="mini-kpi" key={k}><span>{k}</span><strong>{v==null?'—':number(v)}</strong></div>)}</div><small>数据解析：来源 {testResult.source||'—'} · 类型 {testResult.kind||'—'} · 帖文 ID 匹配 {(testResult.matchedId??testResult.matched_id)?'是':'否'} · 发布时间 {(testResult.postTime||testResult.post_time)||'未取到'}（{(testResult.timeSource||testResult.time_source)||'未取到'}）{testResult.error&&` · 失败原因：${testResult.error}`}</small></div>}</section><div className="kpi-grid small-kpis"><div className="mini-kpi"><span>当前列表</span><strong>{stats.count}<small>条链接</small></strong></div><div className="mini-kpi"><span>三项完整</span><strong>{stats.complete}<small>条</small></strong></div><div className="mini-kpi"><span>待补数据</span><strong>{stats.count-stats.complete}<small>条</small></strong></div><div className="mini-kpi"><span>完整覆盖率</span><strong>{stats.count?stats.coverage+'%':'—'}</strong></div></div><Card><div className="toolbar pad"><select aria-label="筛选发布记录专页" value={page} onChange={e=>setPage(e.target.value)}><option value="">全部专页</option>{state.pages.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select><select aria-label="筛选发布时间" value={period} onChange={e=>setPeriod(e.target.value)}><option value="all">所有发布时间</option><option value="today">今天</option><option value="7">最近 7 天</option><option value="15">最近 15 天</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option></select><select aria-label="排序" value={sort} onChange={e=>setSort(e.target.value)}><option value="published-desc">发布时间最新在前</option><option value="published-asc">发布时间最早在前</option><option value="likes-desc">点赞多在前</option><option value="likes-asc">点赞少在前</option><option value="comments-desc">评论多在前</option><option value="comments-asc">评论少在前</option><option value="shares-desc">分享多在前</option><option value="shares-asc">分享少在前</option><option value="total-desc">总互动多在前</option><option value="total-asc">总互动少在前</option><option value="captured-desc">数据更新最新在前</option><option value="captured-asc">数据更新最早在前</option></select><span className="spacer"/><Button icon="copy" variant="small" disabled={!rows.length} title="复制：帖文缩略图(=IMAGE)、引导语、专页头像(=IMAGE)、专页名字、发布时间、点赞、评论、分享、帖文链接" onClick={()=>copyRecordsResult(false)}>复制表格 ({rows.length})</Button><Button icon="copy" variant="small ghost" disabled={!rows.some(r=>['likes','comments','shares'].some(k=>known(r[k])))} onClick={()=>copyRecordsResult(true)}>仅复制已采集</Button><span className="row nowrap"><small>缩略图尺寸</small>{[['small','小'],['medium','中'],['large','大']].map(([v,label])=><Button key={v} variant={thumbSize===v?'small':'small ghost'} onClick={()=>setThumbSize(v)}>{label}</Button>)}</span></div><Note>统计口径：点赞 = 全部表情反应合计（Facebook reaction_count），不是单独的 Like 数量；此处仅统计并采集专页发布记录，个人号养号发帖不会出现在此列表。点“复制表格”可一键复制「帖文缩略图 / 引导语 / 专页头像 / 专页名字 / 发布时间 / 点赞 / 评论 / 分享 / 帖文链接」（图片已自动包裹 =IMAGE() 函数，可直接粘贴到 Google 表格）。</Note><Table headers={['帖文','发布专页','发布位置','发布时间','点赞','评论','分享','最近采集时间','采集状态','查看真实帖文','操作']} empty={!rows.length&&<Empty icon="records" title="还没有发布记录" description="发布后粘贴真实帖文链接，记录和任务状态会自动更新。" action={<Button onClick={()=>openModal({type:'record'})}>回填一条链接</Button>}/>}>
+    {rows.map(r=><tr key={r.id}><td><button className="asset-cell" title="点击查看完整原始图片" onClick={()=>openModal({type:'recordDetail',record:r})}><Media id={recordImage(r)} style={{width:thumbPx,height:thumbPx}}/><span><strong className="clamp2">{recordCaption(r)}</strong><small>{displayDate(r.published,state.settings.timezone)}</small></span></button></td><td><div className="row"><Avatar entity={state.pages.find(p=>p.id===r.page)} size={32}/><strong>{state.pages.find(p=>p.id===r.page)?.name||r.page}</strong></div></td><td><small>{r.target==='@page'?'专页主页':state.groups.find(g=>g.id===r.target)?.name||r.target}</small></td><td><small>{displayDate(r.published,state.settings.timezone)}</small></td>{['likes','comments','shares'].map(k=><td className="metric" key={k}>{r.metricApproximate?.[k]?'≈ ':''}{number(r[k])}</td>)}<td><small>{displayDate(r.captured,state.settings.timezone)}</small></td><td><small>{({succeeded:'已采集',partial:'部分可读',failed:'采集失败',needs_user:'等待登录'})[r.collectStatus]||(r.captured?'已采集':'未采集')}</small>{r.collectionMessage&&<small className="inline-error clamp2" title={r.collectionMessage}>{r.collectionMessage}</small>}</td><td><button className="text-link break-all clamp2" onClick={()=>run('external:open',{url:r.link})}>{r.link}</button></td><td><div className="row nowrap"><IconButton icon="refresh" label="重新采集本条（账号浏览器采集）" disabled={collecting||!collector} onClick={()=>start([r.id])}/><IconButton icon="eye" label="查看详情和互动历史" onClick={()=>openModal({type:'recordDetail',record:r})}/><IconButton icon="edit" label="人工修正互动" onClick={()=>openModal({type:'metrics',record:r})}/></div></td></tr>)}
+    </Table></Card></>;
+}
+
+export function RecordDetails({record,openModal}) {const{state,run}=useMuse();const c=record.contentSnapshot;return <div className="stack"><div className="detail-meta"><Badge tone="green">已保存发布链接</Badge><span>{displayDate(record.published,state.settings.timezone)}</span><span>{state.pages.find(p=>p.id===record.page)?.name||record.page} → {record.target==='@page'?'专页主页':state.groups.find(g=>g.id===record.target)?.name||record.target}</span></div><div className="post-detail-layout"><button type="button" className="post-preview-photo" title="点击在 Facebook 打开原帖，查看完整原始图片或播放视频" onClick={()=>run('external:open',{url:record.link})}><Media id={recordImage(record)} style={{width:'100%',maxWidth:640}}/></button><div><h3>{c?.known===false||!c?'历史正文未知':'当次发布的内容快照'}</h3><div className="caption-block">{recordCaption(record)}</div>{c?.zh&&<><h4>中文参考</h4><p>{c.zh}</p></>}{c?.promo&&<><h4>当次发布的推广链接</h4><p className="break-all">{c.promo}</p></>}<div className="row wrap"><Button icon="globe" variant="small" onClick={()=>run('external:open',{url:record.link})}>打开实际帖子（查看原图 / 播放视频）</Button><Button icon="copy" variant="small" onClick={()=>run('clipboard:copy',{text:record.link},'链接已复制')}>复制链接</Button><Button variant="small ghost" onClick={()=>openModal({type:'record',record})}>修改链接</Button></div></div></div>{(!c||c.known===false)&&<Note tone="warning">这条旧记录没有可靠的历史正文，不会把帖文库当前的文案当成曾经发布的内容。</Note>}<div className="kpi-grid three">{[['likes','点赞'],['comments','评论'],['shares','分享']].map(([k,name])=><div className="mini-kpi" key={k}><span>{name}</span><strong>{record.metricApproximate?.[k]?'≈ ':''}{number(record[k])}</strong></div>)}</div><Note>统计口径：点赞 = 全部表情反应合计（Facebook reaction_count），不是单独的 Like 数量。</Note><h3>互动历史</h3><Table headers={['采集时间','点赞','评论','分享','来源']} empty={!record.history?.length&&<Empty compact title="尚无历史采集记录"/>}>{(record.history||[]).slice().reverse().slice(0,30).map((h,i)=><tr key={i}><td>{displayDate(h.time||h.captured,state.settings.timezone)}</td><td>{number(h.likes??h.reactions)}</td><td>{number(h.comments)}</td><td>{number(h.shares)}</td><td>{h.source||'账号采集'}</td></tr>)}</Table></div>;}
+
+export function AnalyticsView({navigate}) {
+  const{state,run}=useMuse();
+  const[page,setPage]=useState('');
+  const[from,setFrom]=useState('');
+  const[to,setTo]=useState('');
+  const[tab,setTab]=useState('matrix'); // matrix | timing | elements | top
+
+  const analytics=useMemo(()=>computeGrowthAnalytics(state,{pageId:page,from,to}),[state,page,from,to]);
+  const summary=analytics.summary;
+  const maxHourScore=Math.max(1,...analytics.hourSlots.map(h=>h.weightedScore||0));
+  const tierTone=tier=>tier==='hot'?'green':tier==='potential'?'blue':tier==='weak'?'orange':'';
+
+  return <>
+    <SectionHead
+      eyebrow="GROWTH DECISION INTELLIGENCE"
+      title="数据分析与发帖方向驾驶舱"
+      description="围绕“哪些专页去哪些小组发 · 什么时间发 · 发什么形式/话题/元素最能跑”做全维度量化拆解，仅统计专页真实发帖。"
+      actions={<>
+        <Button icon="calendar" onClick={()=>navigate('library')}>去帖文库按方向排帖</Button>
+        <Button icon="spark" variant="primary" onClick={()=>navigate('ai')}>生成 AI 7 维作战报告</Button>
+      </>}
+    />
+    <div className="toolbar analytics-filters">
+      <Field label="专页"><select value={page} onChange={e=>setPage(e.target.value)}><option value="">全部专页</option>{state.pages.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></Field>
+      <Field label="开始日期"><DatePicker value={from} onChange={setFrom} timezone={state.settings.timezone} placeholder="选择开始日期" max={to} ariaLabel="开始日期"/></Field>
+      <Field label="结束日期"><DatePicker value={to} onChange={setTo} timezone={state.settings.timezone} placeholder="选择结束日期" min={from} ariaLabel="结束日期"/></Field>
+      <DateRangePresets timezone={state.settings.timezone} from={from} to={to} onChange={(f,t)=>{setFrom(f);setTo(t);}}/>
+      <span className="spacer"/>
+      <small>{state.settings.timezone}</small>
+    </div>
+
+    <div className="kpi-grid">
+      <Kpi label="专页发布样本" value={summary.postCount} sub={`${analytics.pageGroupMatrix.length} 个专页×小组组合`} icon="records" color="blue"/>
+      <Kpi label="已知互动合计" value={summary.collectedCount?number(summary.totalEngagement):'—'} sub={`赞 ${number(summary.totalLikes)} · 评 ${number(summary.totalComments)} · 享 ${number(summary.totalShares)}`} icon="chart" color="green"/>
+      <Kpi label="场均综合跑量分" value={known(summary.weightedScore)?number(summary.weightedScore):'—'} sub="赞×1 + 评×2 + 享×3（仅计已采集样本）" icon="spark" color="purple"/>
+      <Kpi label="已采集覆盖率" value={summary.postCount?`${Math.round(summary.collectedCount/summary.postCount*100)}%`:'—'} sub={`${summary.completeCount} 条三项完整 · ${summary.postCount-summary.collectedCount} 条待采`} icon="refresh" color="orange"/>
+    </div>
+
+    {/* 决策级发帖方向速览 */}
+    <section className="growth-brief-grid">
+      <div className="growth-brief-card">
+        <div className="growth-brief-head"><Badge tone="green">🔥 主力放量方向</Badge><small>哪些专页去哪些小组发</small></div>
+        {analytics.actionSummary.hotCombos.length
+          ? <div className="growth-chip-list">{analytics.actionSummary.hotCombos.slice(0,4).map(c=><div key={c.key} className="growth-chip"><strong>{c.pageName} → {c.targetName}</strong><small>跑量分 {c.weightedScore} · 均赞 {c.avgLikes??'—'} · 均评 {c.avgComments??'—'} · 均享 {c.avgShares??'—'}（{c.collectedCount} 条已采）</small></div>)}</div>
+          : <p className="muted">采集更多互动数据后自动标出高跑量专页×小组组合。</p>}
+      </div>
+      <div className="growth-brief-card">
+        <div className="growth-brief-head"><Badge tone="blue">⏰ 黄金发帖时段</Badge><small>什么时间发（{analytics.timezone}）</small></div>
+        {analytics.goldenHours.length
+          ? <div className="growth-chip-list">{analytics.goldenHours.map(h=><div key={h.hour} className="growth-chip"><strong>{h.label}</strong><small>场均跑量分 {h.weightedScore} · 场均互动 {h.avgEngagement}（{h.collectedCount} 条已采）</small></div>)}</div>
+          : <p className="muted">尚无足够已采集时段样本，采集后自动识别黄金小时段。</p>}
+      </div>
+      <div className="growth-brief-card">
+        <div className="growth-brief-head"><Badge tone="purple">✨ 爆款形态与元素</Badge><small>发什么形式 / 什么元素最能跑</small></div>
+        {(analytics.actionSummary.bestModes.length||analytics.actionSummary.bestElements.length)
+          ? <div className="growth-chip-list">
+              {analytics.actionSummary.bestModes.slice(0,2).map(m=><div key={m.key} className="growth-chip"><strong>形态：{m.label}</strong><small>跑量分 {m.weightedScore}{m.liftPct!=null?`（较均值 ${m.liftPct>=0?'+':''}${m.liftPct}%）`:''} · {m.collectedCount} 条已采</small></div>)}
+              {analytics.actionSummary.bestElements.slice(0,3).map(e=><div key={e.key} className="growth-chip"><strong>元素：{e.label}</strong><small>跑量分 {e.weightedScore}{e.liftPct!=null?`（较均值 ${e.liftPct>=0?'+':''}${e.liftPct}%）`:''} · {e.collectedCount} 条已采</small></div>)}
+            </div>
+          : <p className="muted">采集互动数据后自动对比不同内容形态与元素的跑量表现。</p>}
+      </div>
+    </section>
+
+    <Note>{summary.collectedCount<5?'当前已采集样本少于 5 条，结论适合作为早期线索；建议先在「发布记录与采集」批量采集后再定主力放量方向。':'综合跑量分 = 场均点赞×1 + 场均评论×2 + 场均分享×3（评论与分享更驱动自然扩散）；未采集记录保留为空，绝不当 0 拉低均值。同时可在「一键排帖」中直接启用 AI 方向智能排帖。'}</Note>
+
+    <div className="segmented analytics-tabs">
+      <button type="button" className={tab==='matrix'?'active':''} onClick={()=>setTab('matrix')}>专页 × 小组排兵布阵 ({analytics.pageGroupMatrix.length})</button>
+      <button type="button" className={tab==='timing'?'active':''} onClick={()=>setTab('timing')}>黄金发帖时段 & 星期</button>
+      <button type="button" className={tab==='elements'?'active':''} onClick={()=>setTab('elements')}>内容形态 · 元素 · 话题词</button>
+      <button type="button" className={tab==='top'?'active':''} onClick={()=>setTab('top')}>高互动爆款帖复盘 ({analytics.topPosts.length})</button>
+    </div>
+
+    {tab==='matrix'&&<Card title="专页 × 小组投放分级矩阵" description="直接回答“哪些专页去哪些小组发”——按场均综合跑量分排序，自动分档并标注行动建议" className="space-top">
+      <Table
+        headers={['分级建议','专页','目标位置 / 小组','成员数','发布 / 已采','均赞','均评','均享','综合跑量分','决策依据','代表帖文']}
+        empty={!analytics.pageGroupMatrix.length&&<Empty compact icon="chart" title="暂无专页发布数据" description="先完成专页发布并采集互动数据，这里会自动生成排兵布阵表。"/>}
+      >
+        {analytics.pageGroupMatrix.map(c=><tr key={c.key}>
+          <td><Badge tone={tierTone(c.tier)}>{c.tierLabel}</Badge></td>
+          <td><strong>{c.pageName}</strong></td>
+          <td><strong>{c.targetName}</strong></td>
+          <td>{c.memberCount!=null?number(c.memberCount):'—'}</td>
+          <td>{c.postCount} / {c.collectedCount}</td>
+          <td>{c.avgLikes!=null?number(c.avgLikes):'—'}</td>
+          <td>{c.avgComments!=null?number(c.avgComments):'—'}</td>
+          <td>{c.avgShares!=null?number(c.avgShares):'—'}</td>
+          <td><strong>{c.weightedScore!=null?number(c.weightedScore):'—'}</strong></td>
+          <td><small>{c.reason}</small></td>
+          <td>{c.bestLink?<Button variant="small ghost" icon="globe" onClick={()=>run('external:open',{url:c.bestLink})}>查看</Button>:'—'}</td>
+        </tr>)}
+      </Table>
+    </Card>}
+
+    {tab==='timing'&&<div className="two-col space-top">
+      <Card title={`24 小时发帖表现热度（${analytics.timezone}）`} description="蓝色高亮柱为当前识别出的黄金高互动时段，可直接用于 AI 智能排帖">
+        <div className="hour-heat-list">
+          {analytics.hourSlots.filter(h=>h.postCount>0).length
+            ? analytics.hourSlots.filter(h=>h.postCount>0).map(h=><div key={h.hour} className={`hour-heat-row ${h.isGolden?'golden':''}`}>
+                <span className="hour-heat-label">{h.label}</span>
+                <div className="hour-heat-track"><i style={{width:`${h.weightedScore?Math.max(5,Math.round(h.weightedScore/maxHourScore*100)):0}%`}}/></div>
+                <span className="hour-heat-stat"><strong>{h.weightedScore!=null?`跑量分 ${h.weightedScore}`:'待采'}</strong><small>{h.postCount} 帖（已采 {h.collectedCount}）</small></span>
+                {h.isGolden&&<Badge tone="green">黄金时段</Badge>}
+              </div>)
+            : <Empty compact icon="clock" title="暂无时段数据" description="发布并采集数据后将自动生成 24 小时热度图。"/>}
+        </div>
+      </Card>
+      <Card title="星期表现对比" description="按工作区时区统计周一至周日场均互动与跑量分">
+        <Table headers={['星期','发帖数','已采集','场均互动','综合跑量分']}>
+          {analytics.weekdaySlots.map(w=><tr key={w.weekday}>
+            <td><strong>{w.label}</strong></td>
+            <td>{w.postCount}</td>
+            <td>{w.collectedCount}</td>
+            <td>{w.avgEngagement!=null?number(w.avgEngagement):'—'}</td>
+            <td><strong>{w.weightedScore!=null?number(w.weightedScore):'—'}</strong></td>
+          </tr>)}
+        </Table>
+      </Card>
+    </div>}
+
+    {tab==='elements'&&<div className="stack space-top">
+      <div className="two-col">
+        <Card title="内容形态跑量榜（发什么形式）" description="对比 Reels / 视频 / 图文 / 纯图 / 彩帖 / 合成图 等不同形态表现">
+          <Table headers={['内容形态','发帖 / 已采','均赞 / 均评 / 均享','跑量分','较均值']}>
+            {analytics.modeMatrix.map(m=><tr key={m.key}>
+              <td><strong>{m.label}</strong></td>
+              <td>{m.postCount} / {m.collectedCount}</td>
+              <td><small>{m.avgLikes??'—'} / {m.avgComments??'—'} / {m.avgShares??'—'}</small></td>
+              <td><strong>{m.weightedScore!=null?number(m.weightedScore):'—'}</strong></td>
+              <td>{m.liftPct!=null?<Badge tone={m.liftPct>=10?'green':m.liftPct<=-15?'orange':''}>{m.liftPct>=0?'+':''}{m.liftPct}%</Badge>:'—'}</td>
+            </tr>)}
+          </Table>
+        </Card>
+        <Card title="文案长度区间对比" description="判断无引导语纯素材、短文案、中文案还是长文案更吃香">
+          <Table headers={['文案长度','发帖 / 已采','场均互动','综合跑量分']}>
+            {analytics.captionBuckets.map(b=><tr key={b.key}>
+              <td><strong>{b.label}</strong></td>
+              <td>{b.postCount} / {b.collectedCount}</td>
+              <td>{b.avgEngagement!=null?number(b.avgEngagement):'—'}</td>
+              <td><strong>{b.weightedScore!=null?number(b.weightedScore):'—'}</strong></td>
+            </tr>)}
+          </Table>
+        </Card>
+      </div>
+      <div className="two-col">
+        <Card title="爆款元素胜率榜（什么元素最能跑）" description="自动识别互动口令、祈福祝福、家庭共鸣、Emoji、#话题、推广链接、视频/图片等元素">
+          <Table headers={['内容 / 视觉元素','发帖 / 已采','场均互动','综合跑量分','较均值']}>
+            {analytics.elementMatrix.map(e=><tr key={e.key}>
+              <td><strong>{e.label}</strong></td>
+              <td>{e.postCount} / {e.collectedCount}</td>
+              <td>{e.avgEngagement!=null?number(e.avgEngagement):'—'}</td>
+              <td><strong>{e.weightedScore!=null?number(e.weightedScore):'—'}</strong></td>
+              <td>{e.liftPct!=null?<Badge tone={e.liftPct>=10?'green':e.liftPct<=-15?'orange':''}>{e.liftPct>=0?'+':''}{e.liftPct}%</Badge>:'—'}</td>
+            </tr>)}
+          </Table>
+        </Card>
+        <Card title="高跑量话题词 / AI 标签榜（发什么话题）" description="汇总帖文 AI 标签、分组、中文参考与外文高频词的真实互动表现">
+          <Table
+            headers={['话题 / 标签','发帖 / 已采','场均互动','跑量分','示例']}
+            empty={!analytics.topicRankings.length&&<Empty compact icon="spark" title="暂无可提取话题" description="在帖文库补充中文参考或点击“AI 标签”后，这里会自动汇总话题表现。"/>}
+          >
+            {analytics.topicRankings.slice(0,12).map(t=><tr key={t.key}>
+              <td><strong>{t.label}</strong></td>
+              <td>{t.postCount} / {t.collectedCount}</td>
+              <td>{t.avgEngagement!=null?number(t.avgEngagement):'—'}</td>
+              <td><strong>{t.weightedScore!=null?number(t.weightedScore):'—'}</strong></td>
+              <td>{t.sampleLinks?.[0]?<Button variant="small ghost" icon="globe" onClick={()=>run('external:open',{url:t.sampleLinks[0]})}>看帖</Button>:'—'}</td>
+            </tr>)}
+          </Table>
+        </Card>
+      </div>
+    </div>}
+
+    {tab==='top'&&<Card title="高互动爆款帖文复盘榜" description="按综合跑量分从高到低排列，直观对照“什么专页+小组+时间+元素”跑出了流量" className="space-top">
+      <Table
+        headers={['#','专页 → 位置','发布时间','形态 & 命中元素','文案 / 中文参考','赞 / 评 / 享','跑量分','原帖']}
+        empty={!analytics.topPosts.length&&<Empty compact icon="chart" title="暂无已采集的帖文" description="先到「发布记录与采集」采集互动数据即可查看爆款拆解。"/>}
+      >
+        {analytics.topPosts.map((p,i)=><tr key={p.id}>
+          <td><Badge tone={i<3?'green':'blue'}>#{i+1}</Badge></td>
+          <td><strong>{p.pageName}</strong><small>{p.targetName}</small></td>
+          <td><small>{p.publishedLocal} ({p.weekdayLocal})</small></td>
+          <td><div className="row wrap"><Badge>{p.modeLabel}</Badge>{p.elements.slice(0,2).map(el=><Badge key={el} tone="blue">{el}</Badge>)}</div></td>
+          <td><strong className="clamp2">{p.caption||p.zh||'纯素材无文案'}</strong>{p.zh&&p.caption&&<small className="clamp1">{p.zh}</small>}</td>
+          <td><small>{p.likes??'—'} / {p.comments??'—'} / {p.shares??'—'}</small></td>
+          <td><strong>{number(p.weightedScore)}</strong></td>
+          <td>{p.link?<Button variant="small ghost" icon="globe" onClick={()=>run('external:open',{url:p.link})}>打开</Button>:'—'}</td>
+        </tr>)}
+      </Table>
+    </Card>}
+  </>;
+}
+
+export function AIView({navigate}) {
+  const{state,secretStatus,perform,run,notify}=useMuse();
+  const[provider,setProvider]=useState(()=>secretStatus.keys?.gemini?'gemini':Number(secretStatus.keys?.groq||0)>0?'groq':'gemini');
+  const[page,setPage]=useState('');
+  const[question,setQuestion]=useState(AI_STRATEGY_PRESETS[0].prompt);
+  const[selectedReport,setReport]=useState('');
+  const[working,setWorking]=useState(false);
+
+  const rows=state.records.filter(r=>isPageRecord(r,state)).filter(r=>!page||r.page===page);
+  const stats=summarize(rows);
+  const reports=state.analyses.slice().sort((a,b)=>new Date(b.created)-new Date(a.created));
+  const report=reports.find(x=>x.id===selectedReport)||reports[0];
+  const ready=provider==='gemini'?!!secretStatus.keys?.gemini:Number(secretStatus.keys?.groq||0)>0;
+
+  async function analyze(){
+    setWorking(true);
+    try{
+      const result=await perform('ai:analyze',{provider,question,recordIds:rows.map(r=>r.id)});
+      if(result?.id)setReport(result.id);
+      notify('AI 深度增长作战报告已生成并保存，后续一键排帖可直接接入该方向');
+    }catch(e){notify(e.message,'error')}
+    finally{setWorking(false)}
+  }
+
+  const dp=report?.directionProfile||null;
+
+  return <>
+    <SectionHead
+      eyebrow="AI GROWTH STRATEGIST"
+      title="AI 内容增长作战室"
+      description="结合量化统计矩阵与你的 Gemini / Groq 密钥，深度拆解专页×小组排兵布阵、黄金时段、爆款元素与 7 天计划；分析结果自动联动「一键排帖」。"
+      actions={<>
+        <Button icon="calendar" onClick={()=>navigate('library')}>按分析方向去排帖</Button>
+        <Button icon="settings" onClick={()=>navigate('config')}>配置模型与密钥</Button>
+      </>}
+    />
+    <div className="ai-layout">
+      <div className="stack">
+        <Card title="发起深度增长分析">
+          <div className="pad stack">
+            <Field label="分析引擎（调用你已保存的密钥）">
+              <select value={provider} onChange={e=>setProvider(e.target.value)}>
+                <option value="gemini">Google Gemini（多模态强推理）</option>
+                <option value="groq">Groq（高速推理）</option>
+              </select>
+            </Field>
+            <div className="row">
+              <Badge tone={ready?'green':'orange'}>{ready?'密钥已就绪':'尚未配置密钥'}</Badge>
+              <small>{provider==='groq'?`已保存 ${Number(secretStatus.keys?.groq||0)} 把 Groq Key`:(state.settings.geminiModel||'自动匹配可用 Gemini 模型')}</small>
+            </div>
+            <Field label="分析专页范围">
+              <select value={page} onChange={e=>setPage(e.target.value)}>
+                <option value="">全部专页（全局排兵布阵）</option>
+                {state.pages.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}
+              </select>
+            </Field>
+            <div className="analysis-sample">
+              <strong>{rows.length}</strong>
+              <span>条专页发布记录<br/><small>{stats.complete} 条三项完整 · {rows.filter(r=>['likes','comments','shares'].some(k=>known(r[k]))).length} 条已有互动数据</small></span>
+            </div>
+            <Field label="一键选择作战分析维度">
+              <div className="ai-preset-pills">
+                {AI_STRATEGY_PRESETS.map(p=><button key={p.id} type="button" className={`v8111-quick-pill ${question===p.prompt?'active':''}`} onClick={()=>setQuestion(p.prompt)}>{p.label}</button>)}
+              </div>
+            </Field>
+            <Field label="自定义分析重点">
+              <textarea rows={5} value={question} onChange={e=>setQuestion(e.target.value)}/>
+            </Field>
+            <Button icon="spark" variant="primary full" disabled={!ready||!rows.length||!question.trim()||working} onClick={analyze}>
+              {working?'正在结合统计矩阵深度分析，请稍候…':'生成 7 维增长作战报告'}
+            </Button>
+            <small>系统会先在本地算出专页×小组跑量矩阵、黄金时段、内容元素胜率，再连同专页帖文快照发给所选模型；账号密码、二步验证与个人养号帖文绝不发送。</small>
+          </div>
+        </Card>
+        {reports.length>0&&<Card title={`历史分析档案（${reports.length} 份）`}>
+          <div className="report-list">
+            {reports.map(r=><button key={r.id} className={report?.id===r.id?'selected':''} onClick={()=>setReport(r.id)}>
+              <Icon name="spark"/>
+              <span>
+                <strong>{r.provider==='groq'?'Groq':'Gemini'} · {r.sampleCount||0} 条样本{r.directionProfile?' · 已提取排帖方向':''}</strong>
+                <small>{displayDate(r.created,state.settings.timezone)}</small>
+              </span>
+              <Icon name="chevron" size={14}/>
+            </button>)}
+          </div>
+        </Card>}
+      </div>
+
+      <Card
+        className="ai-report"
+        title={report?'AI 增长作战分析报告':'等待生成第一份增长作战报告'}
+        description={report?`${report.provider==='groq'?'Groq':'Gemini'} · ${report.model||''} · 样本 ${report.sampleCount||0} 条 · ${displayDate(report.created,state.settings.timezone)}`:undefined}
+        actions={report&&<div className="row">
+          <Button variant="small primary" icon="calendar" onClick={()=>navigate('library')}>按此方向一键排帖</Button>
+          <Button variant="small ghost" icon="copy" onClick={()=>run('clipboard:copy',{text:String(report.text||'')},'完整报告已复制')}>复制报告</Button>
+        </div>}
+      >
+        {report?<>
+          {dp&&<div className="ai-direction-banner">
+            <div className="row wrap">
+              <Badge tone="green">已同步至「AI 方向一键排帖」</Badge>
+              {dp.preferredHours?.length>0&&<Badge tone="blue">黄金时段：{dp.preferredHours.slice(0,4).map(h=>`${String(h).padStart(2,'0')}:00`).join(' / ')}</Badge>}
+              {dp.winningElements?.slice(0,3).map(el=><Badge key={el} tone="purple">{el}</Badge>)}
+            </div>
+            {dp.summary&&<p className="ai-direction-summary">{dp.summary}</p>}
+          </div>}
+          <MarkdownReport text={report.text}/>
+          <div className="report-foot">本报告已保存至本地档案；下次在「帖文库 → 一键排帖」开启 AI 方向排帖时，将自动参考本报告的专页×小组权重、黄金时段与爆款话题元素。</div>
+        </>:<Empty icon="spark" title="专页×小组排兵布阵 · 黄金时段 · 爆款元素 · 7天计划" description="在左侧点“生成 7 维增长作战报告”，模型将结合你的真实采集数据直接给出可落地的下一步发帖方向，并自动同步给一键排帖使用。"/>}
+      </Card>
+    </div>
+  </>;
+}

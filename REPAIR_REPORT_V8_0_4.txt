@@ -1,0 +1,19 @@
+Muse Publish V8.0.4 视频排帖修复与源码交付
+日期：2026-11-28
+项目：E:\Muse_Publish_V8_0_1_Fixed_Source\Muse_Publish_V7
+
+用户 V8.0.3 错误终端记录：发帖身份已确认，步骤进入“自动填写引导语与正文”，随后 locator.pressSequentially 在 7000 毫秒超时。只读检查该排帖发现保存的素材是 video/mp4，正文长 306 字符，尚无 submissionAttemptedAt。按默认约 56 毫秒逐字输入，正文至少需要约 17 秒，必定超过 7 秒；因此程序根本未运行到视频上传。
+
+本次修改：
+1. src/main/browser-visual.cjs：超过 80 字的正文使用浏览器编辑器的 fill 并设置 30 秒操作超时，避免逐字输入卡住；短内容仍可见逐字输入。原有提交前完整正文核对继续生效。
+2. src/renderer/styles.css：发帖工作台帖文选择区扩大宽度与高度，放大缩略图和文字，方便选择视频和检查文案。
+3. tests/browser-visual-live.test.cjs：增加长正文填写回归。
+4. tests/v802-browser-live.test.cjs：真实 Edge 本地拦截页面验证长正文、video/mp4 附件控件触发及只提交一次；测试不向 Facebook 发送请求。
+5. scripts/renderer-smoke.cjs：界面自检检查帖文面板尺寸并留存实际截图。
+6. package.json、package-lock.json、START_HERE.txt：版本更新至 8.0.4。
+
+最终测试证据：reports/v804-tests.log、v804-build.log、v804-pe-resources.json、v804-smoke.log、v804-ui-check.json 与 v804-post-picker.png。测试在隔离数据目录进行，不改动用户原排帖与视频文件。旧版安装包和此前 Git 提交均保留。
+
+交付：release/MusePublish-Setup-8.0.4.exe 为安装包；release/MusePublish-Source-8.0.4.zip 为完整维护源码、资源、构建脚本、测试与文档，排除 node_modules、编译产物、安装包、用户数据库、浏览器会话和凭据。ZIP 内的清单逐项校验 SHA256。
+
+线上限制：本次已在真实 Edge 的本地测试页面完成正文填写、模拟视频附件选择和单次提交验证；没有在用户 Facebook 账号上确认真实视频上传、审核及帖子链接。发布结果不明时仍禁止自动重发。用户安装后应使用当前暂停排帖尝试，并通过错误终端提供新日志与真实帖子链接状态。

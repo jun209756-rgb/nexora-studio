@@ -1,0 +1,18 @@
+V8.0.6 repair report
+Input: V8.0.5 full source and user-provided V8.0.5 diagnostic export.
+Observed in log: submit click at 18:39:33 UTC, unresolved result at 18:40:18 UTC. The screenshot suggests a recent post appeared; it does not expose the exact post ID. No live Facebook testing was performed.
+
+Changes:
+- Browser DOM link identification: semantic article roots and a limited feed-unit fallback, plain author header anchor, additional story-message marker, header-scoped post links. Exclude nested article and caption URLs from candidate permalink evidence.
+- Support single group multi_permalinks URLs, group posts/permalink URLs, and configured Page vanity URLs. Do not accept multiple IDs in multi_permalinks.
+- Explicit success-notification or unique exact author/caption/new permalink matching. Pending approval and ambiguity remain unresolved. No inference from an image-only post without explicit link evidence.
+- Add sampled timestamped recognition counts and machine-readable reason codes to diagnostics. No raw caption logged. Keep screenshot on unresolved results where supported.
+- Add queued, user-confirmed read-only recovery of an already-open existing post detail URL. Must be a submitted needs_review job and exactly one distinct matching destination post URL. Reject wrong group, other linked records, ambiguous tabs and unsupported photo/video-only URLs. Never resubmit. Save job status, actual link, record snapshot, and source together. Publication timestamp is submission attempt time (approximate actual publication time).
+- No automated pre-publication human-behavior simulation; existing manual Page/group preview remains available.
+- Version 8.0.6, existing database schema and installer configuration preserved.
+
+Validation:
+reports/v806-focused-tests.log: 21 passed, 0 failed.
+reports/v806-full-tests.log: 146 passed, 27 failures caused by missing dependencies (sql.js, fflate), 4 optional skips.
+reports/v806-dom-test.log: separate optional local Chromium test failed to obtain expected dump-dom output. Actual DOM behavior and Facebook compatibility remain unverified.
+Main/scripts JavaScript syntax and modified JSX syntax validated. Full dependency installation, Windows EXE build, live Facebook publication, and original user browser state were not tested.

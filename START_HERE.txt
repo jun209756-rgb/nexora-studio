@@ -1,0 +1,12 @@
+Muse Publish V8.0.9 - media-only verification and recoverable candidate links
+Incremental update of V8.0.8; same application ID, storage schema and credentials.
+
+1. Back up the existing workspace; close Muse and managed browsers.
+2. Extract the source on Windows x64 and run build_windows.bat. The pinned npm dependencies are required.
+3. Successful build produces release\MusePublish-Setup-8.0.9.exe. This archive is source, not an installer.
+4. Confirm the diagnostic terminal starts with V8.0.9; historical V8.0.7 logs remain in the report.
+5. Do not resubmit already submitted jobs. In the job details, open the target group using the original account, keep the post visible, and use the existing read-open-post-link action. When no unique detail tab exists, the program can now retain visible candidate links without creating posts. Open a candidate, verify its author, image and group, then select the manual confirmation action to prefill the link. A candidate is never a publication record until confirmed.
+6. New single-image jobs may auto-confirm only if a new target permalink, exact author ID/slug, a recent timestamp associated with the permalink, and conservative local/remote image comparison agree. Unsupported layouts, competing links, pending approval, failed image decoding/download and mismatches remain unconfirmed. No automatic resubmission.
+7. New logs contain normalized author-route types, new post IDs, candidate links and image-check reasons. They omit raw media URLs, tracking query values, credentials, and captions. Inspect any diagnostic screenshot before sharing.
+
+Validation: 54/54 focused Node tests pass; 160 full suite pass, 27 blocked by missing sql.js or fflate, 4 skipped. Changed JavaScript syntax and two JSX parses pass. Build check blocked by missing fflate. Real Facebook, native Electron image decoding and Windows installer not verified.

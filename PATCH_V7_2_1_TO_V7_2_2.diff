@@ -1,0 +1,627 @@
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/BUILD_GUIDE.md /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/BUILD_GUIDE.md
+--- /mnt/data/v73_work/Muse_Publish_V7/BUILD_GUIDE.md	2026-11-28 08:42:33.479560026 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/BUILD_GUIDE.md	2026-11-28 08:47:59.748973447 +0000
+@@ -5,12 +5,12 @@
+ 完整解压源码 ZIP，双击项目根目录的 **`build_windows.bat`**。构建成功后，安装文件位于：
+ 
+ ```text
+-Muse_Publish_V7\release\MusePublish-Setup-7.2.1.exe
++Muse_Publish_V7\release\MusePublish-Setup-7.2.2.exe
+ ```
+ 
+ 用这个 `Setup` 文件安装，安装完成后从桌面或开始菜单打开 **Muse Publish V7**。`release\win-unpacked\MusePublish.exe` 是构建时的免安装目录程序，必须和旁边的资源一起使用，不能只拿出一个 EXE。
+ 
+-本次交付是源码构建包。当前环境不等同于你的 Windows 电脑，因此不声称安装器已经在你的机器验证过。脚本会在本机生成安装器，并把打包出来的软件实际启动一次；最终是否通过，以你的 `build_all.log` 和脚本结果为准。
++本次交付是原 V7.2.1 工程修改后的 V7.2.2 源码构建包。当前环境不等同于你的 Windows 电脑，因此不声称安装器已经在你的机器验证过。脚本会在本机生成安装器，并把打包出来的软件实际启动一次；最终是否通过，以你的 `build_all.log` 和脚本结果为准。
+ 
+ ## 1. 准备工作
+ 
+@@ -136,7 +136,7 @@
+ 
+ ### 安装器在哪里？
+ 
+-看项目目录的 `release\MusePublish-Setup-7.2.1.exe`。如果 BAT 显示失败，先检查 `build_all.log`，不要把旧文件夹里残留的 EXE 当成本次成功的新包。第 7 步失败时安装器可能已经存在，但脚本不会把未经本机启动检查通过的产物报告为成功。
++看项目目录的 `release\MusePublish-Setup-7.2.2.exe`。如果 BAT 显示失败，先检查 `build_all.log`，不要把旧文件夹里残留的 EXE 当成本次成功的新包。第 7 步失败时安装器可能已经存在，但脚本不会把未经本机启动检查通过的产物报告为成功。
+ 
+ ### 一双击就退出或黑屏
+ 
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/README.md /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/README.md
+--- /mnt/data/v73_work/Muse_Publish_V7/README.md	2026-11-28 08:42:33.734736997 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/README.md	2026-11-28 08:47:59.748848769 +0000
+@@ -1,6 +1,8 @@
++> **V7.2.2 排帖真实执行修复**：在原 V7.2.1 完整源码上修复已登录状态误判、待核查帖文阻塞后续任务、空白浏览器标签页和人工确认模式误解；添加“立即执行”以及明确转换旧人工任务的按钮。详见 [UPGRADE_V7_2_1_TO_V7_2_2.md](UPGRADE_V7_2_1_TO_V7_2_2.md)。原有 Google、AI、SQLite 与备份功能不变。
++
+ > **V7.2.1 可见操作增强**：本版直接基于原 V7.2 修改；浏览器点击白点、操作实时步骤和查看浏览器窗口的说明见 [`UPGRADE_V7_2_TO_V7_2_1.md`](UPGRADE_V7_2_TO_V7_2_1.md)。原有 Google、AI、SQLite 等模块均保留。
+ 
+-# Muse Publish · Facebook 发帖管家 V7.2.1
++# Muse Publish · Facebook 发帖管家 V7.2.2
+ 
+ 这是一个可在 Windows 上构建安装包的本地桌面项目，用于管理多个 Facebook 专页、小组、账号、素材、排帖和互动记录。主界面在 Electron 软件窗口中运行，普通数据写入本机 SQLite，账号凭据由操作系统加密保存。
+ 
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/START_HERE.txt /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/START_HERE.txt
+--- /mnt/data/v73_work/Muse_Publish_V7/START_HERE.txt	2026-11-28 08:18:13.906254433 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/START_HERE.txt	2026-11-28 08:48:10.910478500 +0000
+@@ -1,16 +1,16 @@
+-Muse Publish V7.2.1 — 原版 V7.2 可见操作增强
++Muse Publish V7.2.2 — 原版 V7.2.1 排帖执行修复
+ 
+-新增：显示浏览器中的自动点击白点、操作步骤记录、账号窗口置顶，以及操作节奏设置。原版数据与所有 Google / AI 功能保留。
++修复：塞尔维亚西里尔文账号登录状态识别、待核查草稿阻塞、about:blank、启动与立即执行区分。可见浏览器及点击提示点保留，Google / AI / SQLite 原功能保留。
+ 
+ Muse Publish V7.2.0 | 基于你提供的原始 V7 完整源码原地升级
+ 
+ 1. 请先在旧版“配置中心”导出工作区完整备份，并退出所有账号浏览器。
+-2. 解压整个 V7.2.1 ZIP，不能只提取一个 BAT 或 index.html。
++2. 解压整个 V7.2.2 ZIP，不能只提取一个 BAT 或 index.html。
+ 3. Windows 10/11 x64：双击 build_windows.bat。首次编译需要联网安装 Node/Electron 和构建组件。
+-4. 出现 BUILD SUCCEEDED 后，打开 release/MusePublish-Setup-7.2.1.exe 安装。
++4. 出现 BUILD SUCCEEDED 后，打开 release/MusePublish-Setup-7.2.2.exe 安装。
+ 5. 从桌面快捷方式运行。你的数据仍在 %LOCALAPPDATA%\MusePublishV7\data，不会自动删除或转换。
+ 6. “配置中心 → 工作区设置”中可开启真实浏览器弹窗、白色点击提示点、发布前预览与自动登录。
+-7. 新排帖默认自动模式；旧排帖的 mode 不更改。任务仍须在“专页排帖”中明确点击启动，到点才执行。
++7. 新排帖默认自动；旧人工任务可手动改为自动。点“启动定时”到点执行，点“立即执行”现在开始。待核查任务不会重投。
+ 8. 登录账号时，软件用已在本机加密保存的账号凭据尝试登录和 TOTP 验证；遇到短信、设备批准或 CAPTCHA 会暂停。
+ 9. 专页头像按数字 ID 获取，需要在“配置中心 → 密钥与连接”设置有权限的 Token；无权限不会伪造头像。
+ 10. 如打包失败，将 build_all.log 发给我。若软件运行报错，用配置中心“导出诊断文件”。
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/UPGRADE_V7_2_1_TO_V7_2_2.md /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/UPGRADE_V7_2_1_TO_V7_2_2.md
+--- /mnt/data/v73_work/Muse_Publish_V7/UPGRADE_V7_2_1_TO_V7_2_2.md	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/UPGRADE_V7_2_1_TO_V7_2_2.md	2026-11-28 08:47:59.749205677 +0000
+@@ -0,0 +1,35 @@
++# Muse Publish V7.2.1 → V7.2.2：排帖执行及登录状态修复
++
++## 这次基于什么修改
++- 基线为以前交付的 **V7.2.1** 完整 Electron/React/Node/SQLite 工程，不是独立重做的简化版。
++- 保持 `appId = com.musepublish.desktop.v7`、工作区状态版本 `7`、数据目录 `%LOCALAPPDATA%\MusePublishV7`，没有主动迁移或清空原 SQLite。
++- 原 Google Sheets/Drive、上下合成图、背景图库、头像、Gemini/Groq、采集、备份模块保留。
++
++## 这次从用户截图定位的根因
++1. 原 `inspectLogin` 只支持有限的英文/中文账号 aria-label；塞尔维亚西里尔文界面的真实已登录会话可能被误判。现在要求 `c_user` 与可见 Facebook 导航和页面区域相互印证，不能仅凭 Cookie 判定。账号 ID 不符仍拒绝。
++2. 原 `scheduler.tick` 在同一账号有 `awaiting_review`/`needs_review` 时，会**静默跳过**之后所有排帖。现在旧帖子仍保持待核查、不会重投；不同帖子会在独立标签页继续，不覆盖旧草稿。
++3. 原 `getPage` 选择第一个标签页，可能停在 `about:blank`。现在优先选择已打开的 Facebook 标签页，任务执行时置前。
++4. 原“启动”按钮仅启用定时排帖，时间未到不会动；旧排帖有 `review` 模式也不会自动点击提交。现在分别有 **启动定时** / **立即执行（仅自动任务）**，旧人工任务另有 **改为自动发布** 的显式确认。
++5. 重用浏览器会话时，如果之前已经核对过登录个人账号，切换 Page 身份后会检查可见会话与**专页编辑器身份**，不再错误地拿 Page 身份下的 Cookie 再同个人 ID 比较。
++6. 塞尔维亚西里尔文的部分菜单/创建帖子/发布按钮标签已扩充；未可靠确认目标专页、正文、附件或发布结果时仍停止。
++7. 在无法派单或登录状态未确认时明确保留原因与进度，不把“已启动”当作“已发布”。
++
++## 使用方式（重要）
++- 升级前先在旧版配置中心导出备份，关闭旧版及其账号浏览器，再安装新版。原数据目录不变。
++- 旧版已经**尝试点击发布**、状态是“待核查”的帖文不能再次点击启动。请到 Facebook 确认并回填真实链接，避免重复发帖。
++- 旧版状态为“人工确认”的排帖不会在升级时擅自变成自动发布。需要自动提交的，点对应任务的 **改为自动发布**，并确认；可以再点 **立即执行**。
++- “启动定时”只等到计划时间才操作；“立即执行”明确将计划时间设为当前时间，并开始排队执行。多个任务顺序处理。
++- 可见浏览器/点击提示点在配置中心开启，实际步骤可以在任务进度和浏览器顶部看到。账号已登录时，验证会直接通过，不必重复填写密码。
++- 如果 Facebook 使用的**当前专页身份**与排帖目标不一致，无法确认切换就会暂停。软件不会往错误专页发布。
++
++## 重要事实限制
++- Facebook 专页可通过获得正确权限的官方 Page Feed API 发布；当前 V7.2.2 主要沿用原有 Playwright 可见浏览器流程，没有伪称接通官方 Page API 自动发布。
++- Meta 于 2024 年移除 `publish_to_groups` / Groups API，第三方不存在可靠通用的官方小组自动发帖接口。浏览器页面结构、审核和身份权限各异；自动化代码不能保证所有小组持续无人值守发布，也不能保证不触发平台限制。
++- 不使用人机验证绕过、隐藏自动化或随机化行为来规避平台检测。
++- 本环境未登录用户的真实 Facebook 账号、未实际发布帖子；没有在 Windows 本机生成或验收安装 EXE。
++
++## 测试
++- 新增 `tests/v722-execution.test.cjs`，包含塞尔维亚西里尔文登录界面、错误账号、过期 Cookie、后台待核查不阻塞其他排帖、已有 FB 标签页优先、立即执行模式。
++- 浏览器状态与调度器相关 **33 项测试通过，0 失败**；补充浏览器 DOM、协议与时间解析测试 **22 项，21 通过，1 项可选浏览器测试跳过**。
++- 完整测试集的 SQLite/打包测试在当前环境缺少 npm 依赖时无法执行，`npm ci` 下载未完成，不代表 Windows 实际构建已通过。
++- 需在 Windows 用 `build_windows.bat` 下载依赖、打包并执行启动自检；失败请发 `build_all.log`。建议先只用一个有权限的专页和一条测试帖子验证。
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/VALIDATION.md /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/VALIDATION.md
+--- /mnt/data/v73_work/Muse_Publish_V7/VALIDATION.md	2026-11-28 08:42:33.642553913 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/VALIDATION.md	2026-11-28 08:47:59.749302894 +0000
+@@ -1,3 +1,11 @@
++## V7.2.2 修复验证（2026-11-28）
++
++- `node --check` 修改的 `browser.cjs`, `scheduler.cjs`, `browser-selectors.cjs` 和 `main.cjs`：通过。
++- `node --test tests/v722-execution.test.cjs tests/scheduler.test.cjs tests/browser-state.test.cjs`：33 项通过、0 项失败。
++- `node --test tests/browser-dom.test.cjs tests/browser-selectors.test.cjs tests/browser-visual-live.test.cjs tests/protocol.test.cjs src/renderer/time.test.mjs`：22 项中 21 项通过、1 项浏览器可选测试跳过。
++- 完整 SQLite 和 Electron 测试需安装锁定依赖；本环境 npm 下载未完成，未在此构建 Windows EXE，未连接真实 Facebook 登录或发帖。
++- V7.2.1 的其他验证记录保留如下，不能直接推定新版端到端验收：
++
+ ## V7.2.1 本轮验证
+ 
+ - 39 项相关 Node.js 测试通过，包含实际操作按钮只触发一次、可视化鼠标定位、操作步骤不泄漏密码文本、账号窗口焦点、自动发帖流程与原有 V7.2 业务规则。
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/build_windows.bat /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/build_windows.bat
+--- /mnt/data/v73_work/Muse_Publish_V7/build_windows.bat	2026-11-28 08:18:13.906392632 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/build_windows.bat	2026-11-28 08:47:59.747817565 +0000
+@@ -1,7 +1,7 @@
+ @echo off
+ setlocal EnableExtensions DisableDelayedExpansion
+ chcp 65001 >nul
+-title Muse Publish V7.2.1 - Build Windows Installer
++title Muse Publish V7.2.2 - Build Windows Installer
+ pushd "%~dp0"
+ if errorlevel 1 goto folder_error
+ set "MUSE_PROJECT_ROOT=%CD%"
+@@ -64,7 +64,7 @@
+ echo.
+ echo BUILD SUCCEEDED.
+ echo Installer folder: "%MUSE_PROJECT_ROOT%\release"
+-echo Install file: MusePublish-Setup-7.2.1.exe
++echo Install file: MusePublish-Setup-7.2.2.exe
+ echo Build log: "%MUSE_BUILD_LOG%"
+ echo The full developer tests are separate: test_all.bat
+ start "" explorer.exe "%MUSE_PROJECT_ROOT%\release"
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/package-lock.json /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/package-lock.json
+--- /mnt/data/v73_work/Muse_Publish_V7/package-lock.json	2026-11-28 08:16:35.972074348 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/package-lock.json	2026-11-28 08:45:46.096753667 +0000
+@@ -1,12 +1,12 @@
+ {
+   "name": "muse-publish-desktop",
+-  "version": "7.2.1",
++  "version": "7.2.2",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "muse-publish-desktop",
+-      "version": "7.2.1",
++      "version": "7.2.2",
+       "dependencies": {
+         "fflate": "0.8.3",
+         "playwright-core": "1.65.1",
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/package.json /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/package.json
+--- /mnt/data/v73_work/Muse_Publish_V7/package.json	2026-11-28 08:16:35.970937344 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/package.json	2026-11-28 08:44:48.454285181 +0000
+@@ -1,6 +1,6 @@
+ {
+   "name": "muse-publish-desktop",
+-  "version": "7.2.1",
++  "version": "7.2.2",
+   "description": "Facebook 专页与小组发布工作区 · 本地桌面版",
+   "author": "Muse Publish",
+   "private": true,
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/main/backups.cjs /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/backups.cjs
+--- /mnt/data/v73_work/Muse_Publish_V7/src/main/backups.cjs	2026-11-28 08:18:13.906742609 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/backups.cjs	2026-11-28 08:48:34.625460200 +0000
+@@ -120,7 +120,7 @@
+   const assertIdle=()=>{const s=store.read();if(isBusy()||s.jobs.some(j=>j.status==='running')||s.accounts.some(a=>a.status==='logging_in'))throw new Error('请等待登录、采集或发布任务结束后再恢复备份。');};
+   async function exportTo(destination,{includeMedia=false,includeSecrets=false,password=''}={}){
+     const filename=path.resolve(destination);if(filename===path.resolve(store.filename)||filename.startsWith(mediaDir+path.sep)||filename.startsWith(path.join(root,'profiles')+path.sep))throw new Error('备份不能覆盖正在使用的数据文件。');
+-    const state=store.read(),manifest={format:'MusePublishBackup',version:1,appVersion:'7.2.1',created:new Date().toISOString(),encryptedCredentials:!!includeSecrets,includesMedia:!!includeMedia,browserProfiles:false,media:[],missingMedia:[]};
++    const state=store.read(),manifest={format:'MusePublishBackup',version:1,appVersion:'7.2.2',created:new Date().toISOString(),encryptedCredentials:!!includeSecrets,includesMedia:!!includeMedia,browserProfiles:false,media:[],missingMedia:[]};
+     const entries=[{name:'workspace.json',bytes:Buffer.from(JSON.stringify(state))}];
+     if(includeSecrets){if(!vault)throw new Error('加密凭据库不可用。');entries.push({name:'credentials.enc',bytes:encryptCredentials(vault.readAll(),password)});}
+     let total=entries.reduce((sum,e)=>sum+e.bytes.length,0);
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/main/browser-selectors.cjs /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/browser-selectors.cjs
+--- /mnt/data/v73_work/Muse_Publish_V7/src/main/browser-selectors.cjs	2026-11-28 08:10:04.000000000 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/browser-selectors.cjs	2026-11-28 08:44:48.453224192 +0000
+@@ -10,8 +10,8 @@
+   captcha: 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],input[name="captcha_response"],img[src*="captcha"]',
+   authenticated: '[role="button"][aria-label="Your profile"],[role="button"][aria-label="Your account"],[role="button"][aria-label="Account"],[role="button"][aria-label="你的个人主页"],[role="button"][aria-label="你的個人檔案"],[role="button"][aria-label="你的账号"],[aria-label="Messenger"],[aria-label="Notifications"],[aria-label="通知"],a[href*="/logout.php"]',
+   editor: '[role="dialog"] [contenteditable="true"][role="textbox"],[role="dialog"] [contenteditable="true"][data-lexical-editor="true"]',
+-  createNames: /^(?:Create post|Write something(?:\.\.\.)?|What.s on your mind(?:,.*)?|建立帖子|创建帖子|创建帖文|建立貼文|發佈貼文|写点什么.*|寫些什麼.*|有什么新鲜事.*|有什麼新鮮事.*|Kreiraj objavu|Направи објаву|Създай публикация|Δημιουργία δημοσίευσης)$/i,
+-  submitNames: /^(?:Post|Publish|发布|發佈|发表|發表|Objavi|Објави|Публикуване|Δημοσίευση)$/i,
++  createNames: /^(?:Create post|Write something(?:\.\.\.)?|What.s on your mind(?:,.*)?|建立帖子|创建帖子|创建帖文|建立貼文|發佈貼文|写点什么.*|寫些什麼.*|有什么新鲜事.*|有什麼新鮮事.*|Kreiraj objavu|Направи објаву|Напиши нешто|Шта вам је на уму|Објави нешто|Креирај објаву|Създай публикация|Δημιουργία δημοσίευσης)$/i,
++  submitNames: /^(?:Post|Publish|发布|發佈|发表|發表|Objavi|Објави|Објавити|Публикуване|Δημοσίευση)$/i,
+   loginNames: /^(?:Log in|Login|登录|登入|登錄|Prijavi se|Пријави се|Вход|Σύνδεση)$/i,
+   confirmNames: /^(?:Continue|Submit|Confirm|Next|Verify|继续|繼續|提交|确认|確認|下一步|验证|驗證|Nastavi|Потврди|Настави|Продължаване|Συνέχεια)$/i,
+ });
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/main/browser.cjs /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/browser.cjs
+--- /mnt/data/v73_work/Muse_Publish_V7/src/main/browser.cjs	2026-11-28 08:16:14.040663699 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/browser.cjs	2026-11-28 08:47:06.564564353 +0000
+@@ -40,11 +40,12 @@
+ 
+ // The state machine is shared by the real driver and regression tests. Password
+ // and OTP submissions are each attempted at most once; checkpoints stop here.
+-async function loginSequence({inspect, submitPassword, submitOtp, credentials, username, wait = delay, canceled = () => false, maxPolls = 120, clock = Date.now}) {
++async function loginSequence({inspect, submitPassword, submitOtp, credentials, username, wait = delay, canceled = () => false, maxPolls = 120, clock = Date.now, progress = async () => {}}) {
+   let passwordSent = false, otpSent = false, afterPassword = 0, afterOtp = 0;
+   for (let n = 0; n < maxPolls; n++) {
+     if (canceled()) throw new TaskCanceled();
+     const state = await inspect();
++    if (n === 0 || (n > 0 && n % 12 === 0)) await progress(state.state, state.message || '');
+     if (state.state === 'authenticated') return {status: 'succeeded', verified: true, identityMatched: state.identityMatched ?? null, message: state.message || '账号已验证'};
+     if (['needs_user', 'wrong_account'].includes(state.state)) return {status: 'needs_user', verified: false, message: state.message};
+     if (state.state === 'login' && !passwordSent) {
+@@ -65,7 +66,7 @@
+     }
+     await wait(750);
+   }
+-  return {status: 'needs_user', verified: false, message: '尚未可靠确认登录，账号窗口已保留，请处理提示后重新验证。'};
++  return {status: 'needs_user', verified: false, message: '登录检查超过等待时间，未可靠确认 Facebook 账号主页；请打开可见浏览器核对是否已登录及账号 ID。'};
+ }
+ 
+ function profilePath(dataDir, id) {
+@@ -123,11 +124,21 @@
+   if (usernameField || passwordField) return {state: 'login', usernameField, passwordField};
+   const cookies = await context.cookies('https://www.facebook.com/');
+   const id = cookies.find(c => c.name === 'c_user')?.value || '';
+-  if (id && await firstVisible(page, SELECTORS.authenticated) && !/\/login|\/checkpoint/.test(url)) {
++  // Session verification must work across Facebook interface languages.
++  // A c_user cookie alone can be stale; require independent UI evidence.
++  let loggedInSurface = false;
++  if (id && !/\/login|\/checkpoint|\/two_step_verification/.test(url)) {
++    const nav = await firstVisible(page, '[role="navigation"],nav');
++    const main = await firstVisible(page, '[role="main"],main,[role="feed"]');
++    const destination = await firstVisible(page,
++      'a[href^="/groups/"],a[href^="/friends/"],a[href^="/watch/"],a[href^="/marketplace/"],a[href*="facebook.com/groups/"],a[href*="facebook.com/friends/"]');
++    loggedInSurface = !!(nav && main && destination);
++  }
++  if (id && (loggedInSurface || await firstVisible(page, SELECTORS.authenticated)) && !/\/login|\/checkpoint/.test(url)) {
+     if (expected && id !== String(expected)) return {state: 'wrong_account', message: '浏览器登录账号与配置的 Facebook 账号 ID 不一致，请切换正确账号。'};
+     return {state: 'authenticated', identityMatched: expected ? true : null, message: expected ? '登录成功，账号 ID 已核对' : '已检测到登录后界面；未配置账号 ID，未核对具体身份'};
+   }
+-  return {state: 'unknown'};
++  return {state: 'unknown', message: id ? '检测到 Facebook 登录 Cookie，但无法确认页面已进入账号主页；请在真实浏览器查看当前页。' : '尚未检测到有效的 Facebook 登录会话。'};
+ }
+ 
+ function createBrowserService({store, vault, dataDir, media, emit = () => {}, launchContext, sleep = delay, clock = Date.now}) {
+@@ -189,7 +200,17 @@
+     context.on('close', () => { if (contexts.get(id) === context) contexts.delete(id); });
+     contexts.set(id, context); return context;
+   }
+-  async function getPage(context) { const page = context.pages()[0] || await context.newPage(); if (state().settings.showBrowserWindow !== false) await page.bringToFront(); return page; }
++  async function getPage(context, {fresh = false} = {}) {
++    // Playwright persistent contexts often start with an about:blank tab.
++    // Do not keep working in that tab when Facebook is already open elsewhere.
++    const pages = context.pages().filter(p => !p.isClosed?.());
++    const page = fresh ? await context.newPage() :
++      pages.slice().reverse().find(p => officialFacebookURL(p.url())) ||
++      pages.slice().reverse().find(p => p.url() !== 'about:blank') ||
++      pages[0] || await context.newPage();
++    if (state().settings.showBrowserWindow !== false) await page.bringToFront();
++    return page;
++  }
+   async function clickLoginAction(page, selectors, expression, label = '点击登录按钮') {
+     ensureOfficial(page);
+     for (const selector of selectors) { const item = await firstVisible(page, selector); if (item) { await click(page, item, label); return true; } }
+@@ -201,7 +222,7 @@
+     const credentials = await vault.getAccount(id);
+     const preserveDraft = hasDraft(id);
+     const context = await contextFor(id, {allowDraft: true});
+-    const page = preserveDraft ? await context.newPage() : await getPage(context);
++    const page = await getPage(context, {fresh: preserveDraft});
+     if (state().settings.showBrowserWindow !== false) await page.bringToFront();
+     await step(task, page, '打开可见浏览器，检查 Facebook 登录状态');
+     if (!officialFacebookURL(page.url())) await page.goto('https://www.facebook.com/', {waitUntil: 'domcontentloaded', timeout: 45000});
+@@ -209,6 +230,7 @@
+     const result = await loginSequence({credentials, username: a.email || credentials.username || '', clock, wait: sleep,
+       canceled: () => stopped || task.cancelRequested,
+       inspect: () => inspectLogin(page, context, a.fbid || ''),
++      progress: async (kind, message) => { if (kind === 'unknown') await step(task, page, message || '正在等待 Facebook 登录页面确认'); },
+       submitPassword: async (username, password, view) => {
+         ensureOfficial(page);
+         if (view.usernameField) { await step(task, page, '正在填写登录账号'); await fill(page, view.usernameField, username, '填写登录账号'); }
+@@ -229,12 +251,14 @@
+ 
+   async function collectRecords(task, ids) {
+     const a = account(task.accountId);
++    let verifiedPersonalAccount = false;
+     if (state().settings.autoLoginOnTask !== false) {
+       change(task, {message: '正在核对采集账号登录状态'});
+       const result = await loginOne(task, a.id);
+       if (!result.verified) {change(task, {status: 'needs_user', message: result.message || '请先验证采集账号'});return;}
++      verifiedPersonalAccount = true;
+     }
+-    const context = await contextFor(a.id), page = await getPage(context);
++    const context = await contextFor(a.id, {allowDraft: true}), page = await getPage(context, {fresh: hasDraft(a.id)});
+     let good = 0, partial = 0, failed = 0;
+     for (const id of ids) {
+       checkCanceled(task); const original = state().records.find(r => r.id === id);
+@@ -248,7 +272,7 @@
+       try {
+         await page.goto(original.link, {waitUntil: 'domcontentloaded', timeout: 45000});
+         checkCanceled(task); await sleep(1200);
+-        const authenticated = await inspectLogin(page, context, a.fbid || '');
++        const authenticated = await inspectLogin(page, context, verifiedPersonalAccount ? '' : (a.fbid || ''));
+         if (authenticated.state !== 'authenticated') {
+           const message = authenticated.message || '账号会话尚未通过验证，请先在账号管理中登录验证。';
+           updateAccount(a.id, {status: 'needs_user', message, verified: false});
+@@ -349,7 +373,7 @@
+     if (current.find(c => c.name === 'i_user')?.value === String(expected.id)) return {verified: true, method: 'active-page-cookie'};
+     if (state().settings.autoSelectPageIdentity === false) return {verified: false, method: 'disabled'};
+     ensureOfficial(page);
+-    const menu = await firstVisible(page, '[aria-label="Account"],[aria-label="Your account"],[aria-label="你的账号"],[aria-label="你的帳號"],[aria-label="账户"],[aria-label="帳號"]');
++    const menu = await firstVisible(page, '[aria-label="Account"],[aria-label="Your account"],[aria-label="你的账号"],[aria-label="你的帳號"],[aria-label="账户"],[aria-label="帳號"],[aria-label="Налог"],[aria-label="Ваш налог"],[aria-label="Профил"],[aria-label="Твој профил"],[aria-label="Профил и означавање"]');
+     if (!menu) return {verified: false, method: 'menu-unavailable'};
+     if (task) await step(task, page, '打开 Facebook 身份选择菜单');
+     await click(page, menu, '打开身份菜单'); await sleep(350);
+@@ -381,12 +405,19 @@
+     job = jobResources(id).job;
+     const caption = (job.caption || '') + (job.promo ? '\n' + job.promo : '');
+     if (!caption.trim() && !file) throw new UserActionError('帖文正文和素材均为空，已阻止发布。', 'failed');
++    let verifiedPersonalAccount = false;
+     if (state().settings.autoLoginOnTask !== false) {
+       change(task, {message: '发帖前核对登录账号和二步验证'});
+       const result = await loginOne(task, a.id);
+       if (!result.verified) throw new UserActionError(result.message || '发布账号尚未验证。');
++      verifiedPersonalAccount = true;
+     }
+-    const context = await contextFor(a.id, {excludingJob: id}), page = await getPage(context);
++    // An unrelated pending review cannot silently starve every later job.
++    // Preserve its draft in its own tab, and use another tab for this job.
++    const keepOtherDraft = hasDraft(a.id, id);
++    const context = await contextFor(a.id, {allowDraft: true, excludingJob: id});
++    const page = await getPage(context, {fresh: keepOtherDraft});
++    if (keepOtherDraft) await step(task, page, '另有帖文待核查：已打开独立标签页，不会覆盖旧草稿');
+     // IDs, rather than an editable display URL, determine where a job publishes.
+     const targetURL = group ? 'https://www.facebook.com/groups/' + encodeURIComponent(group.id) : 'https://www.facebook.com/' + encodeURIComponent(pageEntity.id);
+     if (!officialFacebookURL(targetURL)) throw new UserActionError('专页或小组网址无效。', 'failed');
+@@ -401,7 +432,7 @@
+       change(task, {message: '发布前预览：已打开目标页面，正在核对内容和发布身份'});
+       checkCanceled(task);
+     }
+-    const authenticated = await inspectLogin(page, context, a.fbid || '');
++    const authenticated = await inspectLogin(page, context, verifiedPersonalAccount ? '' : (a.fbid || ''));
+     if (authenticated.state !== 'authenticated') throw new UserActionError(authenticated.message || '发布账号尚未验证，请先完成账号登录。');
+     const before = await page.evaluate(articleScan), beforeLinks = [...before.articles.flatMap(a => a.links), ...(before.confirmationLinks || [])];
+     await step(task, page, '检查是否以正确专页身份创建帖文');
+@@ -507,7 +538,7 @@
+         // account. Use another tab instead of navigating the draft away.
+         const preserveDraft = hasDraft(task.accountId);
+         const context = await contextFor(task.accountId, {allowDraft: true});
+-        const page = preserveDraft ? await context.newPage() : await getPage(context);
++        const page = await getPage(context, {fresh: preserveDraft});
+         if (state().settings.showBrowserWindow !== false) await page.bringToFront();
+         await page.goto(task.url, {waitUntil: 'domcontentloaded', timeout: 45000}); ensureOfficial(page);
+         change(task, {status: 'succeeded', completed: 1, message: preserveDraft ? '已打开新的账号标签页，原待核查草稿保持不变' : '账号窗口已打开；未执行发布'});
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/main/main.cjs /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/main.cjs
+--- /mnt/data/v73_work/Muse_Publish_V7/src/main/main.cjs	2026-11-28 08:18:13.906549408 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/main.cjs	2026-11-28 08:48:55.065340534 +0000
+@@ -67,7 +67,7 @@
+ async function exportDiagnostics(){
+   const filename=await saveDialog(path.join(app.getPath('downloads'),'MusePublish-diagnostics-'+dateStamp()+'.json'),['json']);if(!filename)return{canceled:true};
+   const health=store?.health();
+-  const report={format:'MusePublishDiagnostics',version:app.getVersion(),created:new Date().toISOString(),runtime:{platform:process.platform,arch:process.arch,os:os.release(),electron:process.versions.electron,node:process.versions.node},storage:health?{ok:health.ok,revision:health.revision,databaseBytes:health.databaseBytes,counts:health.counts}:null,credentials:{available:vault?.available()||false,locked:vault?.locked||false},resources:{renderer:fs.existsSync(path.join(app.getAppPath(),'dist','renderer','index.html')),sqliteWasm:fs.existsSync(require.resolve('sql.js/dist/sql-wasm.wasm')),catalog:fs.existsSync(path.join(app.getAppPath(),'assets','background_catalog.json'))},tasks:allTasks().map(t=>({type:t.type,status:t.status,total:t.total,completed:t.completed})),events:logger.recent(),note:'不包含数据库内容、账号密码、二步验证密钥、API Key、浏览器 Cookie 或图片视频。'};
++  const report={format:'MusePublishDiagnostics',version:app.getVersion(),created:new Date().toISOString(),runtime:{platform:process.platform,arch:process.arch,os:os.release(),electron:process.versions.electron,node:process.versions.node},storage:health?{ok:health.ok,revision:health.revision,databaseBytes:health.databaseBytes,counts:health.counts}:null,credentials:{available:vault?.available()||false,locked:vault?.locked||false},resources:{renderer:fs.existsSync(path.join(app.getAppPath(),'dist','renderer','index.html')),sqliteWasm:fs.existsSync(require.resolve('sql.js/dist/sql-wasm.wasm')),catalog:fs.existsSync(path.join(app.getAppPath(),'assets','background_catalog.json'))},tasks:allTasks().map(t=>({type:t.type,status:t.status,total:t.total,completed:t.completed,message:logger.clean(t.message||'').slice(0,200),steps:(t.steps||[]).slice(-8).map(x=>({at:x.at,label:logger.clean(x.label||'').slice(0,130)}))})),events:logger.recent(),note:'不包含数据库内容、账号密码、二步验证密钥、API Key、浏览器 Cookie 或图片视频。'};
+   atomicWriteFile(filename,Buffer.from(JSON.stringify(report,null,2)));return{path:filename};
+ }
+ function rendererState(){
+@@ -125,6 +125,7 @@
+     case 'jobs:create':return domain.createJobs(p);
+     case 'jobs:update':return domain.updateJob(p.id,p.patch);
+     case 'jobs:run':return scheduler.start(p.ids);
++    case 'jobs:run-now':return scheduler.startNow(p.ids);
+     case 'jobs:stop':return scheduler.pause(p.ids);
+     case 'jobs:prepare':return browser.prepare(p.id,{submit:false});
+     case 'records:save':return domain.saveRecord(p.record);
+@@ -191,7 +192,7 @@
+ });
+ 
+ async function createWindow(){
+-  const win=new BrowserWindow({title:'Muse Publish · Facebook 发帖管家 V7.2.1',width:1460,height:960,minWidth:1000,minHeight:700,show:false,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,devTools:!app.isPackaged||smoke}});
++  const win=new BrowserWindow({title:'Muse Publish · Facebook 发帖管家 V7.2.2',width:1460,height:960,minWidth:1000,minHeight:700,show:false,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,devTools:!app.isPackaged||smoke}});
+   mainWindow=win;
+   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+   win.webContents.on('will-navigate',(event,url)=>{if(url!=='muse://app/index.html')event.preventDefault();});
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/main/scheduler.cjs /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/scheduler.cjs
+--- /mnt/data/v73_work/Muse_Publish_V7/src/main/scheduler.cjs	2026-11-27 23:32:24.000000000 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/main/scheduler.cjs	2026-11-28 08:47:23.673017579 +0000
+@@ -11,7 +11,7 @@
+   } });
+ 
+   const scheduler = {
+-    start(ids) {
++    start(ids, {immediate = false} = {}) {
+       if (closed) throw Error('排帖调度器已关闭。');
+       const wanted = [...new Set(ids || [])]; if (!wanted.length) throw Error('请选择要启动的排帖。');
+       const s = store.read(), selected = wanted.map(id => s.jobs.find(j => j.id === id));
+@@ -24,9 +24,14 @@
+         if (s.records.some(r => r.page === j.page && r.post === j.post && r.target === j.target)) throw Error('所选排帖中包含已经发布的组合。');
+         if (j.submissionAttemptedAt) throw Error('这个任务曾进入发布提交阶段，请先核查真实链接，不允许直接重试。');
+       }
+-      store.update('启动排帖', state => { for (const j of state.jobs) if (wanted.includes(j.id)) { j.status = 'armed'; j.armedAt = new Date(now()).toISOString(); j.error = ''; } });
++      store.update('启动排帖', state => { for (const j of state.jobs) if (wanted.includes(j.id)) { j.status = 'armed'; j.armedAt = new Date(now()).toISOString(); if (immediate) j.time = j.armedAt; j.error = ''; } });
+       emit({type: 'scheduler'}); queueMicrotask(() => scheduler.tick()); return {started: wanted.length};
+     },
++    startNow(ids) {
++      const all = store.read().jobs.filter(j => (ids || []).includes(j.id));
++      if (all.some(j => j.mode !== 'automatic')) throw Error('立即执行只适用于自动发布任务；请先明确修改旧人工确认任务。');
++      return scheduler.start(ids, {immediate: true});
++    },
+     pause(ids) {
+       const wanted = new Set(ids || []);
+       for (const task of browser.listTasks()) if (task.type === 'publish' && wanted.has(task.jobId) && ['queued', 'running'].includes(task.status)) browser.cancel(task.id || task.taskId);
+@@ -39,17 +44,20 @@
+       if (closed || ticking) return;
+       ticking = true;
+       try {
+-        if (browser.listTasks().some(t => ['queued', 'running'].includes(t.status))) return;
++        if (browser.listTasks().some(t => ['queued', 'running'].includes(t.status))) { emit({type: 'scheduler', waiting: '另一个浏览器操作仍在运行，下一条任务已排队等待。'}); return; }
+         const s = store.read(), due = s.jobs.filter(j => j.status === 'armed' && Date.parse(j.time) <= now()).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+         if (!due.length) return;
+         // The previous task's draft/uncertain result is resolved before this
+         // account is navigated anywhere else.
+-        const job = due.find(j => !s.jobs.some(other => other.account === j.account && ['awaiting_review', 'needs_review'].includes(other.status)));
++        const job = due[0];
++        // A previous job with an unknown submission is never retried, but it
++        // cannot block a DIFFERENT post indefinitely. The browser driver will
++        // open a separate tab so that previous drafts remain untouched.
+         if (!job) return;
+         try { browser.prepare(job.id, {submit: job.mode === 'automatic'}); }
+         catch (err) {
+-          store.update('排帖准备未完成', state => { const row = state.jobs.find(j => j.id === job.id); if (row?.status === 'armed') { row.status = 'failed'; row.error = '任务未能启动，请检查账号、素材和绑定后重试。'; } });
+-          emit({type: 'scheduler', error: '任务未能启动，请检查运行日志。'});
++          store.update('排帖准备未完成', state => { const row = state.jobs.find(j => j.id === job.id); if (row?.status === 'armed') { row.status = 'failed'; row.error = String(err?.message || '任务未能启动，请检查账号、素材和绑定').slice(0, 280); } });
++          emit({type: 'scheduler', error: '任务启动失败：' + String(err?.message || '请查看运行日志').slice(0, 160)});
+         }
+       } finally { ticking = false; }
+     },
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/renderer/App.jsx /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/renderer/App.jsx
+--- /mnt/data/v73_work/Muse_Publish_V7/src/renderer/App.jsx	2026-11-28 08:16:35.970692936 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/renderer/App.jsx	2026-11-28 08:48:34.625323774 +0000
+@@ -73,7 +73,7 @@
+   }
+   return <div className={`app-shell ${collapsed?'sidebar-collapsed':''}`}>
+     <aside className="sidebar"><div className="brand-block"><button className="brand-button" onClick={()=>navigate('overview')} aria-label="返回 Muse Publish 工作区概览"><div className="app-logo">M</div><span className="brand-type"><strong>Muse<span>Publish</span></strong><small>FACEBOOK 工作空间</small></span></button></div><nav className="side-nav" aria-label="主导航">{groups.map(group=><div className="nav-group" key={group.title}><div className="nav-group-title">{group.title}</div>{group.items.map(([id,icon,title])=><button key={id} className={`nav-item ${route===id?'active':''}`} aria-current={route===id?'page':undefined} title={title} onClick={()=>navigate(id)}><Icon name={icon} size={19}/><span>{title}</span>{id==='schedule'&&state.jobs.some(j=>j.status==='needs_review')?<i className="nav-dot orange"/>:id==='library'&&state.posts.length>0?<em>{state.posts.length}</em>:id==='ai'?<em className="ai-new">AI</em>:null}</button>)}</div>)}</nav><div className="sidebar-foot"><div className="workspace-avatar"><Icon name="lock" size={18}/></div><div><strong>我的本机工作区</strong><small><span className={`connection-dot ${startupError?'error':''}`}/>{info.desktop?'SQLite · 本地保存':'界面预览'}</small></div><button className="collapse-button" aria-label={collapsed?'展开侧栏':'收起侧栏'} onClick={()=>setCollapsed(!collapsed)}><Icon name="chevron" size={16}/></button></div></aside>
+-    <div className="app-main"><header className="topbar"><div className="breadcrumb"><span>我的工作区</span><Icon name="chevron" size={13}/><strong>{activeTitle}</strong></div><span className="spacer"/><div className="global-search"><Icon name="search" size={16}/><input ref={searchRef} aria-label="搜索当前页面" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!searchable.includes(route))setRoute('library')}} placeholder={searchable.includes(route)?'搜索当前页面':'搜索内容，按 Enter'}/><kbd>⌘ K</kbd></div><button className={`task-button ${activeTasks.length?'busy':''}`} onClick={()=>setTaskPanel(true)} title="查看后台任务"><Icon name="clock" size={18}/><span>{activeTasks.length?`${activeTasks.length} 个任务`:'任务中心'}</span>{activeTasks.length>0&&<i/>}</button><div className="top-divider"/><span className="version-badge">V7.2.1</span></header>
++    <div className="app-main"><header className="topbar"><div className="breadcrumb"><span>我的工作区</span><Icon name="chevron" size={13}/><strong>{activeTitle}</strong></div><span className="spacer"/><div className="global-search"><Icon name="search" size={16}/><input ref={searchRef} aria-label="搜索当前页面" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!searchable.includes(route))setRoute('library')}} placeholder={searchable.includes(route)?'搜索当前页面':'搜索内容，按 Enter'}/><kbd>⌘ K</kbd></div><button className={`task-button ${activeTasks.length?'busy':''}`} onClick={()=>setTaskPanel(true)} title="查看后台任务"><Icon name="clock" size={18}/><span>{activeTasks.length?`${activeTasks.length} 个任务`:'任务中心'}</span>{activeTasks.length>0&&<i/>}</button><div className="top-divider"/><span className="version-badge">V7.2.2</span></header>
+     <main className="main-scroll" id="main-content"><div className="main-content">{!info.desktop&&<div className="preview-note"><Icon name="eye" size={17}/><span>这是浏览器界面预览。请通过桌面程序打开，以使用本地保存、账号登录、发布和采集。</span></div>}{startupError&&<Note tone="warning">工作区刷新失败：{startupError}。请检查运行日志或重新刷新。</Note>}{view}<footer className="content-foot"><span>Muse Publish<span className="foot-dot">·</span>让发布更有条理</span><span>{pending?'正在处理操作…':info.desktop?'数据存于本机工作区':'前端预览'}<span className="foot-dot">·</span>{state.settings.timezone}</span></footer></div></main></div>
+     <ModalRouter key={modal?`${modal.type}-${modal.entity?.id||modal.job?.id||modal.record?.id||modal.post?.id||modal.mode||modal.kind||'new'}`:'closed'} modal={modal} setModal={setModal}/>{taskPanel&&<Modal title="任务中心" description="这里显示账号、素材、发布与数据采集任务的真实进度。" onClose={()=>setTaskPanel(false)} wide><TaskProgress tasks={tasks}/></Modal>}
+   </div>;
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/renderer/Insights.jsx /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/renderer/Insights.jsx
+--- /mnt/data/v73_work/Muse_Publish_V7/src/renderer/Insights.jsx	2026-11-28 08:18:13.906957283 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/renderer/Insights.jsx	2026-11-28 08:48:34.625033707 +0000
+@@ -14,7 +14,7 @@
+ 
+ export function Overview({navigate,openModal}) {
+   const{state,info}=useMuse();const stats=summarize(state.records);const pending=state.jobs.filter(j=>['queued','armed','paused'].includes(j.status));const upcoming=pending.slice().sort((a,b)=>new Date(a.time)-new Date(b.time)).slice(0,5);const grouped=aggregateBy(state.records.filter(r=>r.target!=='@page'),r=>r.target,r=>state.groups.find(g=>g.id===r.target)?.name||r.target);
+-  return <><SectionHead eyebrow="YOUR PUBLISHING SPACE" title="工作区概览" description="内容、身份、时间与结果，在同一个地方。" actions={<Button variant="primary" icon="plus" onClick={()=>navigate('desk')}>开始排帖</Button>}/><div className="overview-hero"><div className="hero-copy"><Badge tone="blue">MUSE PUBLISH · V7.2.1</Badge><h2>每一次发布，<br/>都有清晰的去向。</h2><p>从素材准备到互动复盘，<br/>让专页和小组的日常运营更有条理。</p><div className="row"><Button variant="primary" icon="upload" onClick={()=>openModal({type:'import',kind:'posts'})}>导入内容</Button><Button variant="ghost" icon="arrow" onClick={()=>navigate('pools')}>设置专页小组池</Button></div></div><div className="hero-graphic" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="hero-tile tile-a"><Icon name="page" size={29}/><span>专页身份</span></div><div className="hero-tile tile-b"><Icon name="library" size={30}/><span>内容素材</span></div><div className="hero-tile tile-c"><Icon name="groups" size={30}/><span>小组发布</span></div><div className="hero-center">M<span>publish</span></div><div className="hero-pill"><span className="green-dot"/>本地保存 · 随时整理</div></div></div><div className="kpi-grid"><Kpi label="内容素材" value={number(state.posts.length)} sub={`${state.posts.filter(hasCachedThumb).length} 条已有缩略图`} icon="library" color="blue"/><Kpi label="专页与小组" value={number(state.pages.length)} sub={`管理 ${state.groups.length} 个小组`} icon="page" color="purple"/><Kpi label="待发布排帖" value={number(pending.length)} sub={`${state.jobs.filter(j=>j.status==='armed').length} 条已启动`} icon="calendar" color="orange"/><Kpi label="已知互动" value={stats.fields?number(stats.total):'—'} sub={`${stats.complete} / ${stats.count} 条三项数据完整`} icon="chart" color="green"/></div><div className="two-col"><Card title="接下来的排帖" description={`计划时间 · ${state.settings.timezone}`} actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('schedule')}>全部排帖</Button>}>{upcoming.length?<div className="upcoming-list">{upcoming.map(j=><div className="upcoming-item" key={j.id}><div className="upcoming-date"><Icon name="clock"/><strong>{displayDate(j.time,state.settings.timezone)}</strong></div><div className="upcoming-copy"><strong className="clamp1">{j.caption||'素材帖 · 无引导语'}</strong><small>{state.pages.find(p=>p.id===j.page)?.name||j.page} · {j.target==='@page'?'专页主页':state.groups.find(g=>g.id===j.target)?.name||j.target}</small></div><Status value={j.status}/></div>)}</div>:<Empty compact icon="calendar" title="还没有安排下一次发布" description="选择几条内容，为它们安排好专页和小组。" action={<Button variant="small" onClick={()=>navigate('desk')}>前往工作台</Button>}/>}</Card><Card title="小组互动概览" description="按已知点赞、评论和分享合计排列" actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('analytics')}>查看分析</Button>}>{grouped.some(g=>g.fields)?<GroupBars items={grouped}/>:<Empty compact icon="chart" title="让真实数据告诉你方向" description="回填发布链接，再用指定账号采集互动数据。" action={<Button variant="small" onClick={()=>navigate('collect')}>前往数据采集</Button>}/>}</Card></div>{!state.pages.length&&<div className="onboarding-strip"><Icon name="shield" size={24}/><div><strong>从旧版迁移？</strong><p>在配置中心导入 V6 备份或数据库，原文件会保留。</p></div><span className="spacer"/><Button onClick={()=>navigate('config')}>打开配置中心</Button></div>}</>;
++  return <><SectionHead eyebrow="YOUR PUBLISHING SPACE" title="工作区概览" description="内容、身份、时间与结果，在同一个地方。" actions={<Button variant="primary" icon="plus" onClick={()=>navigate('desk')}>开始排帖</Button>}/><div className="overview-hero"><div className="hero-copy"><Badge tone="blue">MUSE PUBLISH · V7.2.2</Badge><h2>每一次发布，<br/>都有清晰的去向。</h2><p>从素材准备到互动复盘，<br/>让专页和小组的日常运营更有条理。</p><div className="row"><Button variant="primary" icon="upload" onClick={()=>openModal({type:'import',kind:'posts'})}>导入内容</Button><Button variant="ghost" icon="arrow" onClick={()=>navigate('pools')}>设置专页小组池</Button></div></div><div className="hero-graphic" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="hero-tile tile-a"><Icon name="page" size={29}/><span>专页身份</span></div><div className="hero-tile tile-b"><Icon name="library" size={30}/><span>内容素材</span></div><div className="hero-tile tile-c"><Icon name="groups" size={30}/><span>小组发布</span></div><div className="hero-center">M<span>publish</span></div><div className="hero-pill"><span className="green-dot"/>本地保存 · 随时整理</div></div></div><div className="kpi-grid"><Kpi label="内容素材" value={number(state.posts.length)} sub={`${state.posts.filter(hasCachedThumb).length} 条已有缩略图`} icon="library" color="blue"/><Kpi label="专页与小组" value={number(state.pages.length)} sub={`管理 ${state.groups.length} 个小组`} icon="page" color="purple"/><Kpi label="待发布排帖" value={number(pending.length)} sub={`${state.jobs.filter(j=>j.status==='armed').length} 条已启动`} icon="calendar" color="orange"/><Kpi label="已知互动" value={stats.fields?number(stats.total):'—'} sub={`${stats.complete} / ${stats.count} 条三项数据完整`} icon="chart" color="green"/></div><div className="two-col"><Card title="接下来的排帖" description={`计划时间 · ${state.settings.timezone}`} actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('schedule')}>全部排帖</Button>}>{upcoming.length?<div className="upcoming-list">{upcoming.map(j=><div className="upcoming-item" key={j.id}><div className="upcoming-date"><Icon name="clock"/><strong>{displayDate(j.time,state.settings.timezone)}</strong></div><div className="upcoming-copy"><strong className="clamp1">{j.caption||'素材帖 · 无引导语'}</strong><small>{state.pages.find(p=>p.id===j.page)?.name||j.page} · {j.target==='@page'?'专页主页':state.groups.find(g=>g.id===j.target)?.name||j.target}</small></div><Status value={j.status}/></div>)}</div>:<Empty compact icon="calendar" title="还没有安排下一次发布" description="选择几条内容，为它们安排好专页和小组。" action={<Button variant="small" onClick={()=>navigate('desk')}>前往工作台</Button>}/>}</Card><Card title="小组互动概览" description="按已知点赞、评论和分享合计排列" actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('analytics')}>查看分析</Button>}>{grouped.some(g=>g.fields)?<GroupBars items={grouped}/>:<Empty compact icon="chart" title="让真实数据告诉你方向" description="回填发布链接，再用指定账号采集互动数据。" action={<Button variant="small" onClick={()=>navigate('collect')}>前往数据采集</Button>}/>}</Card></div>{!state.pages.length&&<div className="onboarding-strip"><Icon name="shield" size={24}/><div><strong>从旧版迁移？</strong><p>在配置中心导入 V6 备份或数据库，原文件会保留。</p></div><span className="spacer"/><Button onClick={()=>navigate('config')}>打开配置中心</Button></div>}</>;
+ }
+ 
+ export function RecordsView({collect=false,query='',openModal,navigate}) {
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/renderer/Publishing.jsx /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/renderer/Publishing.jsx
+--- /mnt/data/v73_work/Muse_Publish_V7/src/renderer/Publishing.jsx	2026-11-28 08:07:38.000000000 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/renderer/Publishing.jsx	2026-11-28 08:47:23.674169936 +0000
+@@ -20,9 +20,9 @@
+ 
+ function ScheduleTime({value,zone}) {const date=new Date(value);if(!Number.isFinite(date.getTime()))return <span>—</span>;let day,month,clock;try{day=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,day:'2-digit'}).format(date);month=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,month:'short'}).format(date);clock=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date)}catch{return <span>{value}</span>}return <div className="schedule-time"><div><span>{month}</span><strong>{day.replace('日','')}</strong></div><b>{clock}</b></div>;}
+ export function ScheduleView({query='',openModal,navigate}) {
+-  const{state,run}=useMuse();const[page,setPage]=useState('');const[status,setStatus]=useState('active');const[selected,setSelected]=useState([]);const rows=state.jobs.filter(j=>!page||j.page===page).filter(j=>status==='all'||(status==='active'?activeStatuses.includes(j.status):j.status===status)).filter(j=>[j.caption,j.post,state.pages.find(p=>p.id===j.page)?.name,state.groups.find(g=>g.id===j.target)?.name].join(' ').toLowerCase().includes(query.toLowerCase())).sort((a,b)=>new Date(a.time)-new Date(b.time));const startable=rows.filter(j=>['queued','paused','failed'].includes(j.status)&&!requiresLinkCheck(j)&&(selected.length?selected.includes(j.id):true));const stoppable=rows.filter(j=>['queued','armed','running'].includes(j.status)&&(selected.length?selected.includes(j.id):true));
+-  return <><SectionHead eyebrow="PUBLISHING CALENDAR" title="专页排帖" description={`所有时间按 ${state.settings.timezone} 显示。选择任务后启动，软件保持运行时执行。`} actions={<Button variant="primary" icon="plus" onClick={()=>navigate('desk')}>安排新帖文</Button>}/><div className="kpi-grid small-kpis">{[['queued','待启动'],['armed','等待到时执行'],['needs_review','需要核查'],['posted','已发布']].map(([id,label])=><div className="mini-kpi" key={id}><span>{label}</span><strong>{state.jobs.filter(j=>j.status===id).length}</strong></div>)}</div><Card><div className="toolbar pad"><select aria-label="筛选排帖专页" value={page} onChange={e=>{setPage(e.target.value);setSelected([])}}><option value="">全部专页</option>{state.pages.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><select aria-label="筛选排帖状态" value={status} onChange={e=>{setStatus(e.target.value);setSelected([])}}><option value="active">未完成任务</option><option value="all">所有任务</option>{['queued','armed','paused','awaiting_review','needs_review','posted','failed','canceled'].map(s=><option key={s} value={s}>{humanStatus(s)}</option>)}</select><span className="spacer"/><Button icon="pause" variant="small" disabled={!stoppable.length} onClick={()=>run('jobs:stop',{ids:stoppable.map(j=>j.id)},'已请求暂停所选任务')}>暂停{selected.length?'所选':'列表任务'}</Button><Button icon="play" variant="primary small" disabled={!startable.length} onClick={()=>run('jobs:run',{ids:startable.map(j=>j.id)},`已启动 ${startable.length} 条任务`)}>启动 {startable.length} 条任务</Button></div><Table headers={[<input type="checkbox" aria-label="选择当前任务列表" checked={!!rows.length&&rows.every(j=>selected.includes(j.id))} onChange={e=>setSelected(e.target.checked?rows.map(j=>j.id):[])}/>, '计划时间','内容快照','专页 / 发布位置','账号与方式','状态','操作']} empty={!rows.length&&<Empty icon="calendar" title="这个范围还没有排帖" description="在发帖工作台选择内容和小组，即可安排到这里。" action={<Button onClick={()=>navigate('desk')}>前往发帖工作台</Button>}/>}>
+-      {rows.map(job=>{const pageItem=state.pages.find(p=>p.id===job.page),group=state.groups.find(g=>g.id===job.target),account=state.accounts.find(a=>a.id===job.account);return <tr key={job.id}><td><input type="checkbox" aria-label="选择此任务" checked={selected.includes(job.id)} onChange={()=>setSelected(toggleList(selected,job.id))}/></td><td><ScheduleTime value={job.time} zone={state.settings.timezone}/></td><td><button className="asset-cell" onClick={()=>openModal({type:'job',job})}><Media id={job.assetThumbMedia||job.assetComposite||(job.assetMime?.startsWith('image/')?job.assetMedia:'')}/><span><strong className="clamp2">{job.caption||'无引导语的素材帖'}</strong><small>{job.post}</small></span></button></td><td><strong>{pageItem?.name||job.page}</strong><small>{job.target==='@page'?'专页主页':group?.name||job.target}</small></td><td>{account?.name||'未绑定账号'}<small>{job.mode==='automatic'?'校验身份后自动提交':'浏览器准备 / 人工确认'}</small></td><td><Status value={job.status}/>{job.error&&<small className="inline-error clamp2" title={job.error}>{job.error}</small>}</td><td><div className="row nowrap">{['queued','armed','paused','failed'].includes(job.status)&&!requiresLinkCheck(job)&&<IconButton icon="edit" label="修改计划时间" onClick={()=>openModal({type:'jobtime',job})}/>}<IconButton icon="eye" label="查看任务内容" onClick={()=>openModal({type:'job',job})}/>{job.status!=='canceled'&&<IconButton icon="link" label="回填实际发布链接" onClick={()=>openModal({type:'record',job})}/>}<IconButton icon="close" label="取消排帖" disabled={['posted','running','canceled'].includes(job.status)} onClick={()=>{if(window.confirm(requiresLinkCheck(job)?'请先到 Facebook 核对是否已经发布。取消只停止软件任务，不会删除或撤回 Facebook 帖子。确认放弃这条任务？取消后旧任务不能重启。':'取消这条排帖？旧任务不能重启；需要时可回工作台重新安排。'))run('jobs:update',{id:job.id,patch:{status:'canceled'}},'排帖已取消')}}/></div></td></tr>})}
++  const{state,run}=useMuse();const[page,setPage]=useState('');const[status,setStatus]=useState('active');const[selected,setSelected]=useState([]);const rows=state.jobs.filter(j=>!page||j.page===page).filter(j=>status==='all'||(status==='active'?activeStatuses.includes(j.status):j.status===status)).filter(j=>[j.caption,j.post,state.pages.find(p=>p.id===j.page)?.name,state.groups.find(g=>g.id===j.target)?.name].join(' ').toLowerCase().includes(query.toLowerCase())).sort((a,b)=>new Date(a.time)-new Date(b.time));const startable=rows.filter(j=>['queued','paused','failed'].includes(j.status)&&!requiresLinkCheck(j)&&(selected.length?selected.includes(j.id):true));const stoppable=rows.filter(j=>['queued','armed','running'].includes(j.status)&&(selected.length?selected.includes(j.id):true));const reviewStartable=startable.filter(j=>j.mode!=='automatic');const readyNow=startable.filter(j=>j.mode==='automatic');
++  return <><SectionHead eyebrow="PUBLISHING CALENDAR" title="专页排帖" description={`所有时间按 ${state.settings.timezone} 显示。选择任务后启动，软件保持运行时执行。`} actions={<Button variant="primary" icon="plus" onClick={()=>navigate('desk')}>安排新帖文</Button>}/><div className="kpi-grid small-kpis">{[['queued','待启动'],['armed','等待到时执行'],['needs_review','需要核查'],['posted','已发布']].map(([id,label])=><div className="mini-kpi" key={id}><span>{label}</span><strong>{state.jobs.filter(j=>j.status===id).length}</strong></div>)}</div><Card><div className="toolbar pad"><select aria-label="筛选排帖专页" value={page} onChange={e=>{setPage(e.target.value);setSelected([])}}><option value="">全部专页</option>{state.pages.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><select aria-label="筛选排帖状态" value={status} onChange={e=>{setStatus(e.target.value);setSelected([])}}><option value="active">未完成任务</option><option value="all">所有任务</option>{['queued','armed','paused','awaiting_review','needs_review','posted','failed','canceled'].map(s=><option key={s} value={s}>{humanStatus(s)}</option>)}</select><span className="spacer"/><Button icon="pause" variant="small" disabled={!stoppable.length} onClick={()=>run('jobs:stop',{ids:stoppable.map(j=>j.id)},'已请求暂停所选任务')}>暂停{selected.length?'所选':'列表任务'}</Button><Button icon="play" variant="small ghost" disabled={!startable.length} onClick={()=>{if(reviewStartable.length&&!window.confirm(`选中 ${reviewStartable.length} 条旧任务仍是“人工确认”模式，启动后不会自动点击发布。请先在任务操作中改为自动发布。仍要以原模式启动吗？`))return;run('jobs:run',{ids:startable.map(j=>j.id)},`已启动 ${startable.length} 条定时任务`)}}>启动定时 {startable.length} 条</Button><Button icon="play" variant="primary small" disabled={!readyNow.length} onClick={()=>{if(!window.confirm(`将 ${readyNow.length} 条自动发布任务的计划时间设为现在，并立即开始浏览器发布流程？请确保账号已登录且专页身份正确。`))return;run('jobs:run-now',{ids:readyNow.map(j=>j.id)},`已开始立即执行 ${readyNow.length} 条自动发布任务`)}}>立即执行 {readyNow.length} 条</Button></div><Table headers={[<input type="checkbox" aria-label="选择当前任务列表" checked={!!rows.length&&rows.every(j=>selected.includes(j.id))} onChange={e=>setSelected(e.target.checked?rows.map(j=>j.id):[])}/>, '计划时间','内容快照','专页 / 发布位置','账号与方式','状态','操作']} empty={!rows.length&&<Empty icon="calendar" title="这个范围还没有排帖" description="在发帖工作台选择内容和小组，即可安排到这里。" action={<Button onClick={()=>navigate('desk')}>前往发帖工作台</Button>}/>}>
++      {rows.map(job=>{const pageItem=state.pages.find(p=>p.id===job.page),group=state.groups.find(g=>g.id===job.target),account=state.accounts.find(a=>a.id===job.account);return <tr key={job.id}><td><input type="checkbox" aria-label="选择此任务" checked={selected.includes(job.id)} onChange={()=>setSelected(toggleList(selected,job.id))}/></td><td><ScheduleTime value={job.time} zone={state.settings.timezone}/></td><td><button className="asset-cell" onClick={()=>openModal({type:'job',job})}><Media id={job.assetThumbMedia||job.assetComposite||(job.assetMime?.startsWith('image/')?job.assetMedia:'')}/><span><strong className="clamp2">{job.caption||'无引导语的素材帖'}</strong><small>{job.post}</small></span></button></td><td><strong>{pageItem?.name||job.page}</strong><small>{job.target==='@page'?'专页主页':group?.name||job.target}</small></td><td>{account?.name||'未绑定账号'}<small>{job.mode==='automatic'?'校验身份后自动提交':'浏览器准备 / 人工确认'}</small></td><td><Status value={job.status}/>{job.status==='armed'&&<small className="muted">{Date.parse(job.time)>Date.now()?'等待计划时间':'时间已到，等待浏览器任务执行'}</small>}{job.error&&<small className="inline-error clamp2" title={job.error}>{job.error}</small>}</td><td><div className="row nowrap">{['queued','armed','paused','failed'].includes(job.status)&&!requiresLinkCheck(job)&&<IconButton icon="edit" label="修改计划时间" onClick={()=>openModal({type:'jobtime',job})}/>}<IconButton icon="eye" label="查看任务内容" onClick={()=>openModal({type:'job',job})}/>{job.mode==='review'&&['queued','paused','failed','armed'].includes(job.status)&&!requiresLinkCheck(job)&&<Button variant="small ghost" title="明确改为自动发布后才会点击发布按钮" onClick={()=>{if(window.confirm('确认将这条旧人工确认排帖改为“自动发布”？到达计划时间且身份核对成功后，软件会实际点击 Facebook 发布按钮。'))run('jobs:update',{id:job.id,patch:{mode:'automatic'}},'已将这条排帖改为自动发布')}}>改为自动发布</Button>}{job.status!=='canceled'&&<IconButton icon="link" label="回填实际发布链接" onClick={()=>openModal({type:'record',job})}/>}<IconButton icon="close" label="取消排帖" disabled={['posted','running','canceled'].includes(job.status)} onClick={()=>{if(window.confirm(requiresLinkCheck(job)?'请先到 Facebook 核对是否已经发布。取消只停止软件任务，不会删除或撤回 Facebook 帖子。确认放弃这条任务？取消后旧任务不能重启。':'取消这条排帖？旧任务不能重启；需要时可回工作台重新安排。'))run('jobs:update',{id:job.id,patch:{status:'canceled'}},'排帖已取消')}}/></div></td></tr>})}
+     </Table></Card></>;
+ }
+ 
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/src/renderer/ui.jsx /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/renderer/ui.jsx
+--- /mnt/data/v73_work/Muse_Publish_V7/src/renderer/ui.jsx	2026-11-28 08:16:35.970824013 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/src/renderer/ui.jsx	2026-11-28 08:48:34.625205877 +0000
+@@ -23,7 +23,7 @@
+ 
+ export function MuseProvider({ children }) {
+   const [state, setState] = useState(blank);
+-  const [info, setInfo] = useState({ version:'7.2.1', desktop:!!window.muse });
++  const [info, setInfo] = useState({ version:'7.2.2', desktop:!!window.muse });
+   const [secretStatus, setSecrets] = useState({ accounts:{}, keys:{} });
+   const [tasks, setTasks] = useState([]);
+   const [loading, setLoading] = useState(true);
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/tests/browser-state.test.cjs /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/tests/browser-state.test.cjs
+--- /mnt/data/v73_work/Muse_Publish_V7/tests/browser-state.test.cjs	2026-11-28 08:17:26.873515192 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/tests/browser-state.test.cjs	2026-11-28 08:47:31.283663341 +0000
+@@ -192,3 +192,14 @@
+   const result=await service.focus('acct');
+   assert.deepEqual(result,{focused:true});
+ });
++
++test('a separate new tab is requested for another post while an earlier draft awaits review', async t => {
++  const fake = driver(); let opened = 0;
++  const originalNewPage = fake.context.newPage;
++  fake.context.newPage = async () => { opened++; return originalNewPage(); };
++  const old = newJob({id: 'old-review', post: 'other-post', status: 'awaiting_review', mode: 'review'});
++  const {service, store} = await setup(t, {fake, store: storeFor({jobs: [newJob(), old]})});
++  await service.waitForTask(service.prepare('j1', {submit: true}).taskId);
++  assert.ok(opened >= 2, `expected isolated login and compose tabs; got ${opened}`);
++  assert.equal(store.read().jobs.find(j => j.id === 'old-review').status, 'awaiting_review');
++});
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/tests/scheduler.test.cjs /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/tests/scheduler.test.cjs
+--- /mnt/data/v73_work/Muse_Publish_V7/tests/scheduler.test.cjs	2026-11-27 23:36:02.000000000 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/tests/scheduler.test.cjs	2026-11-28 08:47:23.674264218 +0000
+@@ -43,9 +43,9 @@
+   }
+ });
+ 
+-test('active browser work and unresolved drafts prevent dispatch for that account', async () => {
++test('active browser work prevents overlap, but another post under review does not starve distinct jobs', async () => {
+   const a = make([job()]); a.tasks.push({status: 'running', type: 'collect'}); a.scheduler.start(['j1']); await a.scheduler.tick(); assert.equal(a.calls.length, 0); a.scheduler.close();
+-  const b = make([job(), job({id: 'j2', post: 'p2', status: 'awaiting_review'})]); b.scheduler.start(['j1']); await b.scheduler.tick(); assert.equal(b.calls.length, 0); b.scheduler.close();
++  const b = make([job(), job({id: 'j2', post: 'p2', status: 'awaiting_review'})]); b.scheduler.start(['j1']); await b.scheduler.tick(); assert.deepEqual(b.calls, [{id:'j1',submit:true}]); b.scheduler.close();
+ });
+ 
+ test('pause cancels active work, and closing prevents any new dispatch', async () => {
+@@ -53,3 +53,20 @@
+   assert.equal(tasks[0].status, 'canceled'); assert.equal(store.read().jobs[0].status, 'paused');
+   scheduler.close(); await scheduler.tick(); assert.equal(calls.length, 1); assert.throws(() => scheduler.start(['j1']), /关闭/);
+ });
++
++
++test('explicit run-now changes due time atomically and dispatches an automatic task', async () => {
++  const future = new Date(timestamp + 3600e3).toISOString();
++  const {scheduler, store, calls} = make([job({time: future})]);
++  scheduler.startNow(['j1']); await scheduler.tick();
++  assert.deepEqual(calls,[{id:'j1',submit:true}]);
++  assert.equal(store.read().jobs[0].time,new Date(timestamp).toISOString());
++  scheduler.close();
++});
++
++test('run-now rejects legacy manual-review tasks without changing them', () => {
++  const {scheduler, store} = make([job({mode:'review'})]);
++  assert.throws(()=>scheduler.startNow(['j1']),/自动发布/);
++  assert.equal(store.read().jobs[0].status,'queued');
++  scheduler.close();
++});
+diff -urN '--exclude=SOURCE_SHA256SUMS.txt' '--exclude=PATCH_V7_2_1_TO_V7_2_2.diff' /mnt/data/v73_work/Muse_Publish_V7/tests/v722-execution.test.cjs /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/tests/v722-execution.test.cjs
+--- /mnt/data/v73_work/Muse_Publish_V7/tests/v722-execution.test.cjs	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/Muse_Publish_V7_2_2_Work/Muse_Publish_V7/tests/v722-execution.test.cjs	2026-11-28 08:45:46.245922378 +0000
+@@ -0,0 +1,81 @@
++'use strict';
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const {EventEmitter} = require('node:events');
++const {inspectLogin, createBrowserService} = require('../src/main/browser.cjs');
++const {SELECTORS} = require('../src/main/browser-selectors.cjs');
++const {createScheduler} = require('../src/main/scheduler.cjs');
++
++function locator(visible = false) {
++  return {count: async () => visible ? 1 : 0, nth() {return this;}, isVisible: async () => visible};
++}
++function makeLoginPage({cookie = '501', localized = true, authenticated = false, url = 'https://www.facebook.com/' } = {}) {
++  const page = {
++    url: () => url,
++    locator: selector => selector === 'body'
++      ? {innerText: async () => 'Демо Страница Тест · Најновије објаве'}
++      : selector === SELECTORS.authenticated ? locator(authenticated)
++      : selector === '[role="navigation"],nav' ? locator(localized)
++      : selector === '[role="main"],main,[role="feed"]' ? locator(localized)
++      : selector.startsWith('a[href^="/groups/"]') ? locator(localized) : locator(false),
++  };
++  const context = {cookies: async () => cookie ? [{name: 'c_user', value: cookie}] : []};
++  return {page, context};
++}
++
++test('Serbian Cyrillic logged-in shell with matching c_user is accepted without English labels', async () => {
++  const {page, context} = makeLoginPage();
++  const result = await inspectLogin(page, context, '501');
++  assert.equal(result.state, 'authenticated');
++  assert.equal(result.identityMatched, true);
++});
++
++test('different FB account ID is never silently treated as authorized', async () => {
++  const {page, context} = makeLoginPage({cookie: '999'});
++  const result = await inspectLogin(page, context, '501');
++  assert.equal(result.state, 'wrong_account');
++});
++
++test('stale cookie without a signed-in UI does not count as verified', async () => {
++  const {page, context} = makeLoginPage({localized: false});
++  assert.equal((await inspectLogin(page, context, '501')).state, 'unknown');
++});
++
++test('a different due post runs even when another job needs review; old job never auto-retries', async () => {
++  const now = Date.parse('2026-11-28T09:00:00Z');
++  const jobs = [
++    {id:'uncertain',page:'p1',post:'post1',account:'acct',target:'@page',status:'needs_review',submissionAttemptedAt:'2026-11-28T08:50:00Z',time:'2026-11-28T08:50:00Z'},
++    {id:'new',page:'p1',post:'post2',account:'acct',target:'@page',status:'queued',mode:'automatic',time:'2026-11-28T08:55:00Z'},
++  ];
++  let state = {jobs, bindings:[{page:'p1',account:'acct'}],pools:[],records:[]};
++  const store = {read:()=>structuredClone(state),update:(_label,fn)=>{state=structuredClone(state);fn(state);}};
++  const requests = [];
++  const browser = {listTasks:()=>[],prepare:(id,args)=>{requests.push({id,...args});store.update('',s=>{s.jobs.find(j=>j.id===id).status='running';});},cancel:()=>{}};
++  const scheduler = createScheduler({store,browser,now:()=>now,autoTick:false});
++  scheduler.start(['new']); await scheduler.tick();
++  assert.deepEqual(requests,[{id:'new',submit:true}]);
++  assert.equal(store.read().jobs.find(j=>j.id==='uncertain').status,'needs_review');
++  scheduler.close();
++});
++
++test('persistent browser chooses the last signed-in Facebook tab rather than about:blank', async (t) => {
++  const context = new EventEmitter();
++  const visits = [];
++  const fakePage = (origin) => ({url:()=>origin, bringToFront:async()=>{visits.push(origin);},goto:async()=>{},
++    locator:()=>locator(false),getByRole:()=>locator(false),
++    evaluate:async()=>{},isClosed:()=>false});
++  const blank = fakePage('about:blank');
++  const fb = fakePage('https://www.facebook.com/');
++  Object.assign(context,{pages:()=>[blank,fb],newPage:async()=>fakePage('about:blank'),setDefaultTimeout:()=>{},close:async()=>{context.emit('close');}});
++  const data = {accounts:[{id:'a',email:'sample@example.invalid',fbid:'501'}],pages:[],groups:[],posts:[],jobs:[],records:[],bindings:[],pools:[],settings:{showBrowserWindow:true}};
++  const store = {read:()=>structuredClone(data),update:(_name,fn)=>fn(data)};
++  const {mkdtempSync,rmSync} = require('node:fs');
++  const {tmpdir} = require('node:os');
++  const {join} = require('node:path');
++  const folder = mkdtempSync(join(tmpdir(),'muse-722-'));
++  const service = createBrowserService({store,vault:{getAccount:async()=>({}),redact:s=>s},dataDir:folder,media:{},launchContext:async()=>context,sleep:async()=>{}});
++  t.after(async()=>{await service.close();rmSync(folder,{recursive:true,force:true});});
++  const task = await service.waitForTask(service.open('a').taskId);
++  assert.equal(task.status,'succeeded');
++  assert.equal(visits.at(-1),'https://www.facebook.com/');
++});

@@ -1,0 +1,865 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { useMuse, SectionHead, Button, Card, Empty, Media, Avatar, Badge, Status, Icon, IconButton, Field, Note, Table, Selection, Modal, postTitle, imageFor, TaskProgress, humanStatus, mediaURL, requiresLinkCheck, hasMaterial, hasCachedMedia, hasCachedThumb, identityLabel, DateTimePicker, DatePicker, DateRangePresets, JobCountdown, PostPreview, publishModeLabel, resolvePublishModeForView, isBackgroundMode, isLegacyCompositePost, postDisplayThumb, groupsForKind, groupCountsForKind, SmartGroupSelect } from './ui.jsx';
+import { zonedInput, zonedISO, displayDate, displayDateTime, zonedDate, expandSchedule, deriveJobCountdown, expectedStartMs } from './time.mjs';
+import { runNowPlan, startPlan, cleanupPlan, cleanupSelectedPlan, archivePlan, rowActions, summarizeStartResult, ROW_DELETABLE_STATUSES } from './counts.mjs';
+import { resolveBoundAccounts, isCurrentPageIdentity, positionStatus, matchGroup, activeIdentityAvatarEntity } from './binding.mjs';
+
+// Avatar load failures are reported once per entity+URL to the persisted
+// diagnostics log (the same channel the error terminal reads), so a broken
+// avatar is visible in the log instead of silently showing a placeholder.
+const reportedAvatarFailures = new Set();
+function reportAvatarFailure(kind, entity, url) {
+  const key = kind + ':' + (entity?.id || '') + ':' + (url || '');
+  if (reportedAvatarFailures.has(key)) return;
+  reportedAvatarFailures.add(key);
+  try { window.muse?.call('diagnostics:report', {message: `${kind}头像加载失败：${entity?.name || entity?.id || ''}（${entity?.id || ''}）· ${url || '无头像链接'}`}).catch(() => {}); } catch {}
+}
+const positionBadge = {published: ['green', '已发布'], scheduled: ['orange', '已排帖 · 待发布'], running: ['blue', '发布中'], review: ['orange', '待核查'], failed: ['red', '发布失败'], free: ['', '可排帖']};
+import { comparePosts, libraryCounts, sortRows, filterByImportedDate } from './sort.mjs';
+import { formatMemberCount, compareGroups, groupStats, classifyPostCategory, libraryCategoryCounts, videoMetaForPost, readSavedGroupFilter, saveGroupFilter, resolveEffectiveGroupFilter, LIBRARY_PUBLISH_FILTERS, libraryPublishFilterCounts, filterPostsByPublishStatus } from './groups-library.mjs';
+import { planBulkRandomSchedule, clampBulkCount } from './bulk-schedule.mjs';
+import { buildDirectionProfileFromState } from './insights-engine.mjs';
+import { deriveWaitReason, deriveJobBlockers, deriveSchedulerStatus, previewLegacyActivation } from './scheduler-panel.mjs';
+import { ColorBgAssist, isColorBgJob } from './ColorBgAssist.jsx';
+
+function formatReasonTimes(text, zone) {
+  if (!text) return '';
+  return String(text).replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, iso => displayDateTime(iso, zone));
+}
+
+function toggleList(list,id) { return list.includes(id)?list.filter(x=>x!==id):[...list,id]; }
+// V8.1.11 C1 路: 快捷排帖时间 (P1-4)。分钟选项 = 现在 + 分钟数;
+// 今天/明天指定时间按配置时区墙钟算, 今天已过则顺延明天。
+// 与 domain.cjs 的 computeQuickStartTime 同一口径 (单测以 domain 为准)。
+const QUICK_MINUTES=[{id:'now',label:'立即执行',minutes:0},{id:'3',label:'3分钟后',minutes:3},{id:'5',label:'5分钟后',minutes:5},{id:'10',label:'10分钟后',minutes:10},{id:'15',label:'15分钟后',minutes:15},{id:'20',label:'20分钟后',minutes:20},{id:'30',label:'30分钟后',minutes:30},{id:'45',label:'45分钟后',minutes:45},{id:'60',label:'1小时后',minutes:60},{id:'120',label:'2小时后',minutes:120},{id:'180',label:'3小时后',minutes:180},{id:'240',label:'4小时后',minutes:240},{id:'300',label:'5小时后',minutes:300},{id:'360',label:'6小时后',minutes:360},{id:'420',label:'7小时后',minutes:420},{id:'480',label:'8小时后',minutes:480}];
+function quickStartISO(optionId,nowMs,zone,timeOfDay){
+  const opt=QUICK_MINUTES.find(o=>o.id===optionId);
+  if(opt)return new Date(nowMs+opt.minutes*60000).toISOString();
+  if(optionId==='today'||optionId==='tomorrow'){
+    if(!/^\d{2}:\d{2}$/.test(timeOfDay||''))return '';
+    const today=zonedDate(new Date(nowMs).toISOString(),zone);
+    let iso='';
+    try{iso=zonedISO(today+'T'+timeOfDay,zone);}catch{return '';}
+    // V8.1.23: 按时区日历加一天（夏令时切换当天也准确）。
+    const nextDay=()=>{try{const noon=zonedISO(today+'T12:00',zone);const tomorrow=zonedDate(new Date(Date.parse(noon)+86400000).toISOString(),zone);return zonedISO(tomorrow+'T'+timeOfDay,zone);}catch{return new Date(Date.parse(iso)+86400000).toISOString();}};
+    if(optionId==='tomorrow')iso=nextDay();
+    else if(Date.parse(iso)<=nowMs)iso=nextDay();
+    return iso;
+  }
+  return '';
+}
+// V8.1.11 C1 路: 排帖页批量清理口径 (与 domain.cjs classifyJobCleanup
+// 同规则, 渲染侧复刻, 仅用于按钮计数与计划; 后端是权威校验)。
+// hasRecord: 该位置已有发布记录 (记录保留防重发标记)。
+function v8111CleanupClass(job, hasRecord) {
+  if (!job || typeof job !== 'object') return 'skip';
+  if (job.status === 'running' || job.status === 'rechecking') return 'skip';
+  if (job.status === 'posted') return 'archive';
+  if (job.submissionAttemptedAt) return hasRecord ? 'delete' : 'skip';
+  if (job.status === 'needs_review' || job.status === 'awaiting_review') return 'delete';
+  if (['draft', 'queued', 'armed', 'waiting_interval', 'paused', 'canceled', 'failed'].includes(job.status)) return 'delete';
+  return 'skip';
+}
+const activeStatuses=['draft','queued','armed','waiting_interval','running','awaiting_review','needs_review','paused','failed'];
+
+export function LibraryView({query='',openModal,navigate}) {
+  const {state,run,perform,notify,tasks,confirm}=useMuse();const[selected,setSelected]=useState([]);const[filter,setFilter]=useState('all');const[publishFilter,setPublishFilter]=useState('all');const[groupFilterRaw,setGroupFilterRaw]=useState(()=>readSavedGroupFilter('posts'));const[batchGroup,setBatchGroup]=useState('');const[order,setOrder]=useState('imported-desc');const[dateFrom,setDateFrom]=useState('');const[dateTo,setDateTo]=useState('');const[schedulePost,setSchedulePost]=useState(null);const[bulkScheduleOpen,setBulkScheduleOpen]=useState(false);const[previewPost,setPreviewPost]=useState(null);const[provider,setProvider]=useState('gemini');const[videoPreviewPost,setVideoPreviewPost]=useState(null);const counts=libraryCounts(state);const mediaById=new Map(state.media.map(m=>[m.id,m]));const catCounts=libraryCategoryCounts(state.posts,state.media);const postGroups=groupsForKind(state,'posts');const postGroupCounts=groupCountsForKind(state,'posts');const ungroupedPostsCount=state.posts.filter(p=>!String(p.group||'').trim()).length;const groupFilter=resolveEffectiveGroupFilter(groupFilterRaw,postGroups);const setGroupFilter=v=>{const next=saveGroupFilter('posts',v);setGroupFilterRaw(next);};const baseRows=filterByImportedDate(state.posts.filter(p=>[p.group,p.foreign,p.zh,p.guideNo,p.note,p.id].join(' ').toLowerCase().includes(query.toLowerCase())).filter(p=>groupFilter==='__all__'?true:groupFilter==='__ungrouped__'?!String(p.group||'').trim():String(p.group||'').trim()===groupFilter).filter(p=>filter==='all'?true:filter==='missing'?!hasCachedThumb(p)&&hasMaterial(p):classifyPostCategory(p,mediaById)===filter),dateFrom,dateTo,state.settings.timezone);const publishFilterCounts=libraryPublishFilterCounts(baseRows,state.jobs,state.records);const rows=sortRows(filterPostsByPublishStatus(baseRows,publishFilter,state.jobs,state.records),(a,b)=>comparePosts(a,b,order,counts));const selectedPosts=state.posts.filter(p=>selected.includes(p.id));const target=selectedPosts.length?selectedPosts:rows;const syncing=tasks.some(t=>['media','download','sync'].includes(t.type)&&['queued','running'].includes(t.status));const removable=state.posts.filter(p=>!state.jobs.some(j=>j.post===p.id)&&!state.records.some(r=>r.post===p.id));
+  async function movePostsGroup(ids, groupName) {
+    try {
+      await perform('entities:assign-group', {kind: 'posts', ids, group: groupName}, groupName ? `已将 ${ids.length} 条帖文移至“${groupName}”` : `已将 ${ids.length} 条帖文移至“未分组”`);
+    } catch (e) { notify(e.message, 'error'); }
+  }
+  async function setPostFlags(ids, patch) {
+    try {
+      const label = patch.fbAiLabel !== undefined ? `AI 标签已${patch.fbAiLabel?'开启':'关闭'}` : `WhatsApp 按钮已${patch.whatsappButton?'开启':'关闭'}`;
+      await perform('posts:set-flags', {ids, patch}, ids.length > 1 ? `已为 ${ids.length} 条帖文：${label}` : label);
+    } catch (e) { notify(e.message, 'error'); }
+  }
+  async function quickCreatePostGroup(name) {
+    await perform('groups:manage', {kind: 'posts', action: 'add', name}, `已新建帖文分组“${name}”`);
+  }
+  async function deleteSinglePost(post){
+    if(!(await confirm('确定删除这条帖文吗？',{title:'删除帖文',confirmLabel:'删除',danger:true})))return;
+    try{await perform('entity:delete',{kind:'posts',id:post.id},'帖文已删除');}
+    catch(e){
+      if(/被排帖或发布历史使用/.test(e.message||'')){
+        const forceOk=await confirm(`${e.message}\n\n是否一并清理该帖文及其关联的排帖和发布记录？（正在执行中的任务不会被删除）`,{title:'存在关联记录，是否一并删除？',confirmLabel:'一并删除',danger:true});
+        if(!forceOk)return;
+        try{await perform('entity:delete',{kind:'posts',id:post.id,force:true},'已一并删除帖文及关联记录');}
+        catch(e2){notify(e2.message,'error');}
+        return;
+      }
+      notify(e.message,'error');
+    }
+  }
+  const mediaCountOf = post => {
+    if (Array.isArray(post?.mediaIds) && post.mediaIds.length > 0) return post.mediaIds.length;
+    if (post?.drive) return String(post.drive).replace(/(https?:\/\/)/gi, '\n$1').split(/[\r\n,;，；|\s]+/).filter(Boolean).length;
+    return post?.mediaId ? 1 : 0;
+  };
+  return <><SectionHead eyebrow="CONTENT LIBRARY" title="帖文库" description="把文案和网盘素材整理在一起。同步一次，排帖时自动带上对应文件（支持单单元格多链接发多图，支持 Reels 短视频与自定义封面）。" actions={<><Button icon="folder" onClick={()=>openModal({type:'groupManager',kind:'posts'})}>分组设置</Button><Button icon="upload" onClick={()=>openModal({type:'import',kind:'posts'})}>导入帖文</Button><Button icon="plus" variant="primary" onClick={()=>openModal({type:'post'})}>新建帖文</Button></>}/><div className="library-toolbar"><div className="segmented">{[['all','全部'],['image','图片'],['video','视频 / Reels'],['text','文字帖'],['bg','彩帖'],['missing','待补缩略图']].map(([id,text])=><button key={id} className={filter===id?'active':''} onClick={()=>setFilter(id)}>{text}{id==='missing'?'':` · ${catCounts[id]??0}`}</button>)}</div><span className="spacer"/><Button icon="trash" variant="small ghost" disabled={!removable.length} onClick={async()=>{if(!(await confirm(`将删除 ${removable.length} 条没有任何排帖和发布记录的帖文（素材缓存也会一并清理），无法恢复。确定清理吗？`,{title:'清理未使用帖文',confirmLabel:'确认清理',danger:true})))return;try{const r=await perform('posts:cleanup',{});notify(`已清理 ${r?.deleted||0} 条未使用的帖文`)}catch(e){notify(e.message,'error')}}}>一键清理未使用帖文{removable.length?`（${removable.length} 条）`:''}</Button><Button icon="refresh" disabled={!target.some(hasMaterial)||syncing} onClick={()=>run('media:sync',{ids:target.filter(hasMaterial).map(p=>p.id)},'已启动素材与缩略图同步')}>{syncing?'正在同步…':selected.length?`同步所选 ${selected.length} 条`:'一键同步素材与缩略图'}</Button></div><div className="row wrap library-status-filter" role="group" aria-label="按发布与排帖状态筛选帖文"><span className="date-range-label">发布状态</span><div className="segmented library-publish-segmented">{LIBRARY_PUBLISH_FILTERS.map(({id,label})=><button key={id} type="button" className={publishFilter===id?'active':''} onClick={()=>setPublishFilter(id)}>{label} · {publishFilterCounts[id]??0}</button>)}</div>{publishFilter!=='all'&&<Button variant="small ghost" onClick={()=>setPublishFilter('all')}>重置状态</Button>}</div><div className="row wrap library-date-filter"><span className="date-range-label">帖文分组</span><SmartGroupSelect value={groupFilter} onChange={setGroupFilter} groups={postGroups} counts={postGroupCounts} totalCount={state.posts.length} ungroupedCount={ungroupedPostsCount} includeAll variant="filter" ariaLabel="按分组筛选帖文" onQuickCreate={quickCreatePostGroup} onOpenManager={()=>openModal({type:'groupManager',kind:'posts'})}/><span className="date-range-label">导入日期</span><DatePicker value={dateFrom} onChange={setDateFrom} timezone={state.settings.timezone} placeholder="开始日期" max={dateTo} ariaLabel="导入开始日期"/><span className="date-range-sep">至</span><DatePicker value={dateTo} onChange={setDateTo} timezone={state.settings.timezone} placeholder="结束日期" min={dateFrom} ariaLabel="导入结束日期"/><DateRangePresets timezone={state.settings.timezone} from={dateFrom} to={dateTo} onChange={(f,t)=>{setDateFrom(f);setDateTo(t);}}/><small className="muted">时区：{state.settings.timezone}</small></div>{state.posts.length>0&&<div className="row wrap library-select"><label className="check"><input type="checkbox" checked={!!rows.length&&rows.every(p=>selected.includes(p.id))} onChange={e=>setSelected(e.target.checked?[...new Set([...selected,...rows.map(p=>p.id)])]:selected.filter(id=>!rows.some(p=>p.id===id)))}/>选择当前列表</label><small>{selectedPosts.length?`已选择 ${selectedPosts.length} 条`:`${rows.length} 条帖文`}</small><Button icon="calendar" variant="primary small" disabled={!selectedPosts.length} title={selectedPosts.length?'为所选帖文一键随机排帖（不跳转页面）':'请先勾选至少 1 条帖文'} onClick={()=>setBulkScheduleOpen(true)}>一键排帖{selectedPosts.length?`（${selectedPosts.length} 条）`:''}</Button>{selectedPosts.length>0&&<span className="row nowrap"><SmartGroupSelect value={batchGroup} onChange={setBatchGroup} groups={postGroups} counts={postGroupCounts} includeAll={false} variant="compact" ariaLabel="批量移动到分组" onQuickCreate={quickCreatePostGroup}/><Button icon="folder" variant="small" onClick={()=>movePostsGroup(selected,batchGroup)}>移至分组</Button></span>}{selected.length>0&&<span className="row nowrap post-flag-batch"><Button variant="small" onClick={()=>setPostFlags(selected,{fbAiLabel:true})}>所选开启 AI 标签</Button><Button variant="small ghost" onClick={()=>setPostFlags(selected,{fbAiLabel:false})}>关闭</Button><Button variant="small" onClick={()=>setPostFlags(selected,{whatsappButton:true})}>所选开启 WhatsApp</Button><Button variant="small ghost" onClick={()=>setPostFlags(selected,{whatsappButton:false})}>关闭</Button></span>}<span className="spacer"/><select className="compact-select" aria-label="排序" value={order} onChange={e=>setOrder(e.target.value)}><option value="imported-desc">最新导入在前</option><option value="imported-asc">最早导入在前</option><option value="published-desc">发布时间最新在前</option><option value="published-asc">发布时间最早在前</option><option value="publishedCount-desc">已发布次数多在前</option><option value="publishedCount-asc">已发布次数少在前</option><option value="pending-desc">待发布任务多在前</option><option value="pending-asc">待发布任务少在前</option></select><Button icon="trash" variant="small ghost" disabled={!selected.length} onClick={async()=>{if(!(await confirm(`将永久删除所选 ${selected.length} 条帖文及其关联的排帖和发布记录（正在执行中的任务不会被删除），无法恢复。确定删除吗？`,{title:'删除所选帖文',confirmLabel:'确认删除',danger:true})))return;try{const r=await perform('posts:delete',{ids:selected,force:true});notify(r?.deleted?`已删除 ${r.deleted} 条帖文${r?.kept?`，${r.kept} 条正在执行中已保留`:''}`:'所选帖文正在执行中，请先停止后再删除');if(r?.deleted)setSelected(selected.filter(id=>!(r.deletedIds||[]).includes(id)));}catch(e){notify(e.message,'error')}}}>删除所选{selected.length?`（${selected.length}）`:''}</Button><select className="compact-select" aria-label="AI 标签提供方" value={provider} onChange={e=>setProvider(e.target.value)}><option value="gemini">Gemini</option><option value="groq">Groq</option></select><Button icon="spark" variant="small ghost" disabled={!selected.length} onClick={()=>run('ai:tag',{provider,postIds:selected},'AI 标签已生成')}>为所选生成 AI 标签</Button></div>}{!state.posts.length?<Card><Empty icon="library" title="让每一条内容都有自己的位置" description="导入引导语与 Google Drive 素材链接，然后选择同步素材。软件会自动生成帖文 ID。" action={<Button icon="upload" variant="primary" onClick={()=>openModal({type:'import',kind:'posts'})}>导入第一批帖文</Button>}/></Card>:<div className="post-grid">{rows.map(post=>{const mode=resolvePublishModeForView(post);const legacy=isLegacyCompositePost(post);const isVideoLike=mode==='video'||mode==='reels';const videoMeta=isVideoLike?videoMetaForPost(post,mediaById):null;const photoCount=mediaCountOf(post);const postJobsAll=state.jobs.filter(j=>j.post===post.id&&j.status!=='canceled');const scheduledCount=postJobsAll.length;const pendingCount=postJobsAll.filter(j=>!['posted','failed'].includes(j.status)).length;const postedCount=state.records.filter(r=>r.post===post.id).length;return <Card className={`post-card ${selected.includes(post.id)?'selected':''}`} key={post.id}><div className="post-visual"><Media id={postDisplayThumb(post)} fallback={<div className="post-placeholder"><Icon name={hasMaterial(post)?'image':'records'} size={34}/><span>{hasMaterial(post)?'同步后显示缩略图':'文字帖'}</span></div>}/><label className="card-checkbox" aria-label={`选择 ${postTitle(post)}`}><input type="checkbox" checked={selected.includes(post.id)} onChange={()=>setSelected(toggleList(selected,post.id))}/></label>{isVideoLike&&<span className="post-video-play" aria-label={mode==='reels'?'Reels 短视频':'视频帖文'}><Icon name="play" size={26}/></span>}<span className="post-type">{publishModeLabel(mode)}{photoCount>1?` · ${photoCount} 张图`:''}</span><div className="post-visual-counts">{postedCount>0&&<span className="post-published-count" title={`该帖文已真实发布 ${postedCount} 次`}><Icon name="check" size={13}/>已发 {postedCount} 次</span>}{scheduledCount>0&&<span className="post-scheduled-count" title={`共排帖 ${scheduledCount} 次：进行中 ${pendingCount} 条，已发布 ${postedCount} 次`}><Icon name="calendar" size={12}/>已排 {scheduledCount} 次</span>}</div></div><div className="post-imported">导入时间：{post.importedAt?displayDateTime(post.importedAt,state.settings.timezone):'未记录导入日期'}</div>{videoMeta&&<div className="post-video-meta"><span>视频时长：{videoMeta.durationText}</span><span>文件大小：{videoMeta.sizeText}</span></div>}<div className="post-body"><div className="row wrap"><code>{post.guideNo||post.id.slice(0,16)}</code>{post.group?<Badge tone="blue">{post.group}</Badge>:<Badge tone="gray">未分组</Badge>}{(post.cover||post.coverMedia)&&<Badge tone="purple">{post.coverMedia?'封面已缓存':'含封面'}</Badge>}<span className="spacer"/>{photoCount>1&&<Badge tone="purple">多图 · {photoCount} 张</Badge>}</div><div className="inline-group-row"><small className="muted">分组</small><SmartGroupSelect value={post.group||''} onChange={v=>movePostsGroup([post.id],v)} groups={postGroups} counts={postGroupCounts} includeAll={false} variant="compact" ariaLabel="切换帖文分组" onQuickCreate={quickCreatePostGroup}/></div><div className="post-flag-row"><button type="button" className={`post-flag ${post.fbAiLabel?'on':''}`} aria-pressed={post.fbAiLabel===true} title="发布时在 Facebook 编辑器里开启「AI 标签」" onClick={()=>setPostFlags([post.id],{fbAiLabel:!post.fbAiLabel})}><span className="post-flag-dot"/>AI 标签 · {post.fbAiLabel?'开':'关'}</button><button type="button" className={`post-flag whatsapp ${post.whatsappButton?'on':''}`} aria-pressed={post.whatsappButton===true} title="专页主页发布时添加 WhatsApp 按钮（小组不支持）" onClick={()=>setPostFlags([post.id],{whatsappButton:!post.whatsappButton})}><span className="post-flag-dot"/>WhatsApp 按钮 · {post.whatsappButton?'开':'关'}</button></div><h3 className="clamp3">{post.foreign||'不附加引导语，直接发布素材'}</h3>{post.zh&&<p className="post-translation clamp2">{post.zh}</p>}{post.note&&<small className="muted clamp2">备注：{post.note}</small>}{Array.isArray(post.aiTags)&&post.aiTags.length>0&&<div className="tags">{post.aiTags.slice(0,4).map((x,i)=><Badge key={i}>{String(x)}</Badge>)}</div>}<div className="row post-status"><Badge tone={post.mediaSyncStatus==='failed'?'red':hasCachedMedia(post)?'green':''}>{hasMaterial(post)?(post.mediaSyncStatus==='failed'?'同步失败':!hasCachedMedia(post)?'待同步素材':hasCachedThumb(post)?'素材与缩略图已同步':'已下载 · 待补缩略图'):'无需下载'}</Badge>{legacy?<Badge tone="red">历史拼接图已停用</Badge>:mode==='local_composite'&&post.compositeMedia?<Badge tone="green">本地拼接图（模式⑦）</Badge>:isBackgroundMode(mode)&&post.bgId?<Badge tone="blue">背景样式 {post.bgId}</Badge>:null}<span className="spacer"/><span className={`post-count-highlight ${postedCount>0?'published':''}`} title={`累计真实发布 ${postedCount} 次 · 排帖中 ${pendingCount} 条`}>已发 <strong>{postedCount}</strong> 次{pendingCount>0?<em> · 待发 {pendingCount}</em>:''}</span></div>{post.mediaSyncError&&<p className="inline-error clamp2" title={post.mediaSyncError}>{post.mediaSyncError}</p>}{legacy&&<p className="inline-error clamp2" title={post.compositeLegacyNote||''}>历史拼接图已停用：V8.1.8 的上下拼接图不再用于发布；彩色背景模式只发原始正文＋背景样式 ID＋原始图片。拼接图文件已保留，可在编辑里清除。</p>}{mode==='local_composite'&&!post.compositeMedia&&<p className="inline-error clamp2">模式 ⑦ 还没生成拼接图——排帖会被拦截，请先点“本地拼接”生成，不会静默发原图。</p>}{post.compositeError&&<p className="inline-error clamp2" title={post.compositeError}>{post.compositeError}</p>}{mode==='local_composite'&&post.compositeMedia&&<p className="muted clamp2">已生成模式 ⑦ 拼接图{post.compositeMeta?.width?` · ${post.compositeMeta.width}×${post.compositeMeta.height}`:''}{post.publishCaptionWithComposite===true?' · 发布时正文会再发一遍引导语':' · 正文不重复发引导语'}</p>}{isBackgroundMode(mode)&&<p className="muted clamp2">彩色背景模式：正文逐字照发，背景由 Facebook 按样式 ID {post.bgId} 渲染，原始图片作附件；不需要拼接图。</p>}<div className="post-actions"><Button icon="calendar" variant="primary" onClick={()=>setSchedulePost(post)}>排帖</Button><Button icon="edit" variant="small" onClick={()=>openModal({type:'post',entity:post})}>编辑</Button><Button icon="eye" variant="small" onClick={()=>setPreviewPost(post)}>预览</Button>{mode==='local_composite'&&<Button icon="image" variant="small ghost" onClick={()=>openModal({type:'composite',post})}>本地拼接</Button>}{isVideoLike&&<Button icon="play" variant="small" onClick={()=>setVideoPreviewPost(post)}>视频预览</Button>}<span className="spacer"/>{hasMaterial(post)&&<IconButton icon="refresh" label="同步素材和缩略图" onClick={()=>run('media:sync',{ids:[post.id]},'已启动素材同步')}/>}<IconButton icon="folder" label="打开本地素材文件夹" disabled={!hasCachedMedia(post)} onClick={()=>run('media:reveal',{mediaId:postDisplayThumb(post)||post.mediaId},'已在文件管理器中打开素材位置')}/><IconButton icon="download" label="下载本地素材" disabled={!hasCachedMedia(post)} onClick={()=>run('media:download',{mediaId:post.mediaId||post.compositeMedia})}/><IconButton icon="trash" label="删除帖文" onClick={()=>deleteSinglePost(post)}/></div></div></Card>})}</div>}{state.posts.length>0&&!rows.length&&<Empty title="没有符合条件的帖文" description="调整筛选条件或搜索内容。"/>}{tasks.some(t=>['media','download','sync'].includes(t.type))&&<Card title="素材同步进度" className="space-top"><TaskProgress tasks={tasks.filter(t=>['media','download','sync'].includes(t.type))} compact/></Card>}{schedulePost&&<SchedulePostModal post={schedulePost} onClose={()=>setSchedulePost(null)} navigate={navigate}/>}{bulkScheduleOpen&&selectedPosts.length>0&&<BulkScheduleModal posts={selectedPosts} onClose={()=>setBulkScheduleOpen(false)} onCreated={()=>{setBulkScheduleOpen(false);}} navigate={navigate}/>}{previewPost&&<Modal title="帖文预览" wide onClose={()=>setPreviewPost(null)}><PostPreview post={previewPost}/></Modal>}{videoPreviewPost&&<Modal title="视频预览" wide onClose={()=>setVideoPreviewPost(null)}><div className="stack"><video className="v8111-c2-video" controls preload="metadata" src={mediaURL(videoPreviewPost.mediaId)}>您的浏览器不支持视频播放。</video><small className="muted">视频时长：{videoMetaForPost(videoPreviewPost,mediaById).durationText}（现有媒体记录无时长字段，不编造） · 文件大小：{videoMetaForPost(videoPreviewPost,mediaById).sizeText} · 导入时间：{videoPreviewPost.importedAt?displayDateTime(videoPreviewPost.importedAt,state.settings.timezone):'未记录导入日期'}</small><Note>浏览器原生 video 元素预览本地已同步的视频文件；不是 Facebook 上的实际播放效果。</Note></div></Modal>}</>;
+}
+
+
+// Per-post scheduling: opened from the library card. One post, one Page,
+// one target = one job; several accounts are the same job's fallback
+// chain (first checked posts first, the rest only if it cannot post).
+// Layout is two columns: the post on the left, the Page / accounts /
+// targets on the right, so one glance shows which Page posts to which
+// Group and which positions are already done — no page-flipping.
+export function SchedulePostModal({post,onClose,navigate}) {
+  const {state,perform,notify,run,call}=useMuse();
+  const initialPage=state.pages[0]?.id||'';
+  const [pageId,setPageId]=useState(initialPage);
+  const [targets,setTargets]=useState(()=>initialPage&&positionStatus(post.id,initialPage,'@page',state.jobs,state.records).kind==='free'?['@page']:[]);
+  const [accounts,setAccounts]=useState([]);
+  const [mode,setMode]=useState('automatic');
+  // V8.1.10: 彩色背景发布方式 —— 直接适配自动发布是主路径; 人工
+  // 插件辅助是降级 fallback (任务进等待人工操作, 调度器不派发)。
+  // 执行方式选“浏览器准备”时, 彩色背景任务一律改走人工 (主进程
+  // createJobs 里强制, 见 domain.cjs)。
+  const [colorBgMethod,setColorBgMethod]=useState('color-bg-direct');
+  // V8.1.7: 默认不是草稿 —— 新建即 armed, 到时间自动执行; 只有勾选
+  // “保存为草稿”才进 draft, 须在排帖列表手动启动。
+  const [saveAsDraft,setSaveAsDraft]=useState(false);
+  const fallbackInterval=state.settings.defaultPageIntervalMinutes ?? state.settings.publishIntervalMinutes ?? 15;
+  const [interval,setInterval]=useState(fallbackInterval);
+  const parsedInterval=interval===''||interval===null||interval===undefined?fallbackInterval:Number(interval);
+  const safeInterval=Number.isFinite(parsedInterval)&&parsedInterval>=0?Math.min(1440,Math.trunc(parsedInterval)):fallbackInterval;
+  // V8.1.11 C1 路 (P1-4): 默认开始时间 = 现在 + 配置中心的默认排帖
+  // 延迟时间 (默认 3 分钟, 设置键 defaultScheduleDelayMs); 快捷按钮
+  // 默认选中与该延迟对应的分钟选项 (默认 3 分钟后)。
+  const defaultDelayMs=Number(state.settings.defaultScheduleDelayMs ?? 180000);
+  const defaultDelaySafe=Number.isFinite(defaultDelayMs)&&defaultDelayMs>=0?defaultDelayMs:180000;
+  const [quick,setQuick]=useState(QUICK_MINUTES.find(o=>o.minutes*60000===defaultDelaySafe)?.id||'custom');
+  const [start,setStart]=useState(new Date(Date.now()+defaultDelaySafe).toISOString());
+  const [todayTime,setTodayTime]=useState(zonedInput(new Date(Date.now()+defaultDelaySafe).toISOString(),state.settings.timezone).slice(11,16));
+  const [tomorrowTime,setTomorrowTime]=useState(zonedInput(new Date(Date.now()+defaultDelaySafe).toISOString(),state.settings.timezone).slice(11,16));
+  function pickQuick(id){
+    setQuick(id);
+    if(id==='custom')return;
+    const iso=quickStartISO(id,Date.now(),state.settings.timezone,id==='today'?todayTime:id==='tomorrow'?tomorrowTime:'');
+    if(iso)setStart(iso);
+  }
+  function pickDayTime(id,value){
+    if(id==='today')setTodayTime(value);else setTomorrowTime(value);
+    const iso=quickStartISO(id,Date.now(),state.settings.timezone,value);
+    if(iso)setStart(iso);
+  }
+  // V8.1.5: group search (task 7) — query + quick filters. Selection lives
+  // in `targets` and is never rebuilt from the filtered list, so a group
+  // stays checked when the search changes.
+  const [groupQuery,setGroupQuery]=useState('');
+  const [showSelectedOnly,setShowSelectedOnly]=useState(false);
+  const [showAvailableOnly,setShowAvailableOnly]=useState(false);
+  // V8.1.11 C2 路 (P2-3): 小组列表按人数排序 (默认人数从多到少, 未知排最后)
+  // 与已发布次数统计。
+  const [groupSort,setGroupSort]=useState('member-desc');
+  const stats=groupStats(state);
+  const page=state.pages.find(p=>p.id===pageId);
+  // Bound accounts come from the shared resolver (binding.mjs), not an
+  // inline `===` filter: it matches numeric vs string IDs and drops
+  // dangling references instead of emptying the whole list.
+  const bound=resolveBoundAccounts(pageId,state.bindings,state.accounts);
+  const groupIds=state.pools.filter(p=>p.page===pageId&&p.enabled!==false).map(p=>p.group);
+  const positions=[{id:'@page',name:'专页主页',avatarMedia:page?.avatarMedia},...state.groups.filter(g=>groupIds.includes(g.id))];
+  const statusOf=targetId=>positionStatus(post.id,pageId,targetId,state.jobs,state.records);
+  const available=targets.filter(t=>statusOf(t).kind==='free');
+  const defaultAccounts=bound.length?[(bound.find(a=>a.status==='verified')||bound[0]).id]:[];
+  const chosenAccounts=accounts.length?accounts:defaultAccounts;
+  const firstAccount=bound.find(a=>a.id===chosenAccounts[0]);
+  const canCreate=!!pageId&&targets.length>0&&chosenAccounts.length>0&&available.length>0;
+  const postJobs=state.jobs.filter(j=>j.post===post.id&&j.status!=='canceled');
+  const postRecords=state.records.filter(r=>r.post===post.id);
+  // V8.1.5: start time as ISO + the per-task preview. expandSchedule()
+  // mirrors the main process (createJobs: first + i * interval), so the
+  // preview shows exactly what createJobs will create; the main process
+  // remains the authority. An invalid start yields no preview, never a
+  // guessed time.
+  const startISO=(start&&!Number.isNaN(Date.parse(start)))?new Date(start).toISOString():'';
+  // V8.1.6: try the backend preview (jobs:preview-times, planPageTimes)
+  // first; while that channel is not wired, fall back to the local
+  // start + index * interval expansion and say so — the created jobs
+  // remain authoritative either way.
+  const [backendPreview,setBackendPreview]=useState(null);
+  const availableKey=available.join(',');
+  useEffect(()=>{let alive=true;if(!startISO||!available.length){setBackendPreview(null);return undefined;}call('jobs:preview-times',{pages:available.map(()=>pageId),startAt:startISO,intervalMinutes:safeInterval}).then(r=>{if(!alive)return;const list=Array.isArray(r)?r:r?.times;if(Array.isArray(list)&&list.length)setBackendPreview(list.map(t=>typeof t==='string'?{time:t,autoDelayed:false,autoDelayReason:''}:t));else setBackendPreview(null);}).catch(()=>{if(alive)setBackendPreview(null);});return()=>{alive=false;};},[startISO,safeInterval,availableKey,pageId]);
+  const localPreview=expandSchedule(startISO,safeInterval,available.length).map(t=>({time:t,autoDelayed:false,autoDelayReason:''}));
+  const previewTimes=backendPreview||localPreview;
+  const previewFromBackend=!!backendPreview;
+  // V8.1.11 C1 路: 任务安排文案 (设计稿口径) 与今天已过顺延提示。
+  const firstText=quick==='now'?'立即':(quick==='today'||quick==='tomorrow'||quick==='custom')?(startISO?displayDateTime(startISO,state.settings.timezone):'—'):(QUICK_MINUTES.find(o=>o.id===quick)?.label||'—');
+  const todayRolled=quick==='today'&&!!startISO&&zonedDate(startISO,state.settings.timezone)!==zonedDate(new Date().toISOString(),state.settings.timezone);
+  // V8.1.5: groups only (the @page position is rendered separately above
+  // the search box); the search filters this list, never `targets`.
+  const groupPositions=positions.filter(t=>t.id!=='@page');
+  const visibleGroups=[...groupPositions.filter(t=>matchGroup(t,groupQuery)&&(!showSelectedOnly||targets.includes(t.id))&&(!showAvailableOnly||statusOf(t.id).kind==='free'))].sort((a,b)=>compareGroups(a,b,groupSort,stats));
+  function pickPage(id){setPageId(id);setAccounts([]);setTargets(positionStatus(post.id,id,'@page',state.jobs,state.records).kind==='free'?['@page']:[]);}
+  async function create(){
+    if(!pageId)throw Error('请先选择专页。');
+    if(!targets.length)throw Error('请至少选择一个发布位置。');
+    if(!chosenAccounts.length)throw Error('所选专页还没有绑定账号，请先在“小组池”中绑定。');
+    if(!available.length)throw Error('所选位置都已安排或已发布，无法重复排帖。');
+    if(available.length>500)throw Error('本批最多安排 500 条任务，请缩小选择范围。');
+    if(!startISO)throw Error('请选择有效的开始发布时间。');
+    // V8.1.23: 5 合成图还没生成合成图时，排帖前自动生成，不用再手动点“本地拼接”。
+    if(resolvePublishModeForView(post)==='local_composite'&&!post.compositeMedia){notify('正在自动生成合成图…');await perform('media:generate-composite',{postId:post.id},'');}
+    // V8.1.31: 同一帖文排往多个目标时自动打乱顺序并附加自然随机时间偏移，避免同帖机械连续发布
+    const orderedTargets=available.length>1?[...available].sort(()=>Math.random()-0.5):available;
+    const jobs=await perform('jobs:create',{entries:orderedTargets.map(t=>({post:post.id,page:pageId,target:t,accounts:chosenAccounts})),startAt:startISO,intervalMinutes:safeInterval,mode,draft:saveAsDraft,randomizeTimes:orderedTargets.length>1,colorBgPublishMethod:isBackgroundMode(resolvePublishModeForView(post))?colorBgMethod:'color-bg-direct'});
+    notify(saveAsDraft?`已保存 ${jobs?.length||available.length} 条草稿，可在专页排帖中启动任务。`:`已创建 ${jobs?.length||available.length} 条排帖，到计划时间自动执行（当前留在帖文库）。`);
+    onClose();
+  }
+  // One position row, shared by the @page option and the group list so
+  // both render the same avatar, name, status badge and checkbox.
+  // V8.1.31: 只要该帖文在此小组或专页主页（不论哪个专页）已经排过或发布过，
+  // 彻底隐藏勾选框，改为锁定图标，杜绝人工误勾或跨专页重复排帖。
+  function positionRow(target){
+    const st=statusOf(target.id);const reserved=st.kind!=='free';const checked=!reserved&&targets.includes(target.id);const [tone,baseLabel]=positionBadge[st.kind]||['',''];const label=st.otherPage?(st.kind==='published'?'其他专页已发布 · 禁重':'其他专页已排帖 · 禁重'):(reserved?`${baseLabel} · 不可再排`:baseLabel);
+    return <label key={target.id} className={`target-row ${reserved?'reserved':''} ${checked?'selected':''}`}>{reserved?<span className="target-locked-icon" title="该帖文在此位置已排帖或已发布（全专页禁重）"><Icon name="lock" size={14}/></span>:<input type="checkbox" checked={checked} onChange={()=>setTargets(toggleList(targets,target.id))}/>}<Avatar entity={target} size={34} onImageError={url=>reportAvatarFailure('小组',target,url)}/><span style={{minWidth:0,flex:1}}><strong>{target.name}</strong><small>{target.id==='@page'?(st.otherPage?'同一帖文已由其他专页发过/排过专页主页，每个帖文只能由一个专页发布':'以专页身份发到主页'):target.tag||'专页小组池'}{st.job&&['scheduled','running','review','failed'].includes(st.kind)?` · 计划 ${displayDate(st.job.time,state.settings.timezone)}`:''}{st.job?.error&&st.kind==='failed'?` · ${st.job.error}`:''}</small>{target.id!=='@page'&&<small>{formatMemberCount(target)}｜已发布 {stats.publishedCount.get(target.id)||0} 次{st.otherPage?' · 同一帖文已由其他专页发到/排到此小组，全专页禁止重复发布':st.kind==='published'?' · 本帖文已发布':st.kind==='free'?' · 可以发布':' · 已安排，不可重复排帖'}</small>}{st.record?.link&&<small className="break-all">{st.record.link}</small>}</span><span className="spacer"/>{tone?<Badge tone={tone}>{label}</Badge>:<Badge>{label}</Badge>}{st.record?.link&&<Button variant="small ghost" onClick={e=>{e.preventDefault();run('external:open',{url:st.record.link})}}>打开链接</Button>}</label>;
+  }
+  return <Modal title="安排发布" description={`为“${postTitle(post)}”选择专页、小组和时间。同一帖文在同一专页、同一位置只发一次；多账号是同一条排帖的备用。`} wide onClose={onClose} onSubmit={create} submitLabel={available.length?`创建 ${available.length} 条排帖`:'没有可新建的排帖'} submitVariant="primary" submitStyle={{minHeight:48,padding:'12px 26px',fontSize:14}} submitDisabled={!canCreate} footer={<span><small className="muted">已选 {targets.length} 个位置 · 预计创建 {available.length} 条排帖</small></span>}>
+    <div style={{display:'flex',gap:20,alignItems:'flex-start'}}>
+      <div className="schedule-left" style={{flex:'0 0 340px',minWidth:0}}>
+        <div className="stack">
+          <PostPreview post={post} page={page}/>
+          {isLegacyCompositePost(post)&&<Note tone="warning">历史拼接图已停用：这条帖文带有 V8.1.8 的上下拼接图，排帖时不会用它，只发原始正文＋背景样式 ID＋原始图片。</Note>}
+          {isBackgroundMode(resolvePublishModeForView(post))&&<Note>彩色背景模式：正文逐字照发（{post.foreign||'无正文'}），背景由 Facebook 按样式 ID {post.bgId} 渲染，原始图片作附件。</Note>}
+          {resolvePublishModeForView(post)==='reels'&&<Note>Reels 短视频模式：专页主页任务会自动走 Facebook Reels 发布并上传自定义封面{post.cover||post.coverMedia?'（已配置封面）':'（未配置封面）'}；若同时勾选小组，小组任务将自动按普通视频帖发布。</Note>}
+          {post.zh&&<p style={{whiteSpace:'pre-wrap',wordBreak:'break-word',maxHeight:220,overflow:'auto'}}>{post.zh}</p>}
+          <div className="row wrap"><Badge tone={post.mediaSyncStatus==='failed'?'red':hasCachedMedia(post)?'green':''}>{hasMaterial(post)?(post.mediaSyncStatus==='failed'?'同步失败':!hasCachedMedia(post)?'待同步素材':hasCachedThumb(post)?'素材与缩略图已同步':'已下载 · 待补缩略图'):'无需下载'}</Badge><small>{post.guideNo||post.id.slice(0,16)}</small></div>
+          <div className="post-meta-lines">
+            <small>导入时间：{post.importedAt?displayDateTime(post.importedAt,state.settings.timezone):'未记录导入日期'}</small>
+            <small>已发布次数：{postRecords.length} 次</small>
+            <small>当前排帖数量：{postJobs.filter(j=>!['posted','failed'].includes(j.status)).length} 条进行中（共 {postJobs.length} 条）</small>
+            <small>排帖日期：{startISO?zonedDate(startISO,state.settings.timezone):'—'}</small>
+          </div>
+          {post.mediaSyncError&&<p className="inline-error" title={post.mediaSyncError}>{post.mediaSyncError}</p>}
+          <Field label={`安排发布时间 · ${state.settings.timezone}`}><div className="v8111-quick-pills">{QUICK_MINUTES.map(o=><button key={o.id} type="button" className={`v8111-quick-pill ${quick===o.id?'active':''}`} onClick={()=>pickQuick(o.id)}>{o.label}</button>)}<button type="button" className={`v8111-quick-pill ${quick==='today'?'active':''}`} onClick={()=>pickQuick('today')}>今天指定时间</button><button type="button" className={`v8111-quick-pill ${quick==='tomorrow'?'active':''}`} onClick={()=>pickQuick('tomorrow')}>明天指定时间</button><button type="button" className={`v8111-quick-pill ${quick==='custom'?'active':''}`} onClick={()=>pickQuick('custom')}>自定义</button></div>
+          {(quick==='today'||quick==='tomorrow')&&(()=>{const cur=(quick==='today'?todayTime:tomorrowTime)||'09:00';const [hh,mm]=cur.split(':');return <div className="row v8111-quick-time-row"><span className="date-range-label">{quick==='today'?'今天几点':'明天几点'}</span><div className="sf-time-selects"><select aria-label="小时" value={hh||'09'} onChange={e=>pickDayTime(quick,`${e.target.value}:${mm||'00'}`)}>{Array.from({length:24},(_,i)=>String(i).padStart(2,'0')).map(h=><option key={h} value={h}>{h} 时</option>)}</select><span>:</span><select aria-label="分钟" value={mm||'00'} onChange={e=>pickDayTime(quick,`${hh||'09'}:${e.target.value}`)}>{Array.from({length:60},(_,i)=>String(i).padStart(2,'0')).map(m=><option key={m} value={m}>{m} 分</option>)}</select></div><small className="muted">{quick==='today'?'按所选时区的墙钟时间；今天该时间已过会自动顺延到明天。':'按所选时区的墙钟时间。'}</small></div>;})()}
+          {quick==='custom'&&<DateTimePicker value={start} onChange={v=>setStart(v)} timezone={state.settings.timezone} label="开始发布时间"/>}
+          {quick!=='custom'&&<small className="muted">第一条任务开始时间：{startISO?displayDateTime(startISO,state.settings.timezone):'—'}{todayRolled?'（今天该时间已过，已顺延到明天）':''}</small>}
+          </Field>
+          <div className="v8111-delay-summary"><small>任务安排：第一条任务将在 {firstText} 进入执行队列，后续同专页任务在上一条任务结束 {safeInterval} 分钟后启动。</small><small className="muted">默认排帖延迟时间只决定第一条任务什么时候开始；同专页发布间隔只决定上一条完整任务结束后等多久再开始下一条；两者互不干扰。默认延迟可在配置中心改。</small></div>
+          <Field label="同专页发布间隔（分钟）"><input type="number" min="0" max="1440" step="1" value={interval} onChange={e=>setInterval(e.target.value)}/></Field>
+          <div className="segmented">{[2,5,15,30,60].map(m=><button key={m} type="button" className={safeInterval===m?'active':''} onClick={()=>setInterval(m)}>{m} 分钟</button>)}</div>
+          <small className="muted">同专页发布间隔：上一条完整任务结束后开始计时（本批按 {safeInterval} 分钟排开并执行；配置中心默认 {fallbackInterval} 分钟）。</small>
+          <Field label="预计发布时间预览">{previewTimes.length?<div className="schedule-preview">{previewTimes.map((entry,i)=>{const target=positions.find(p=>p.id===available[i]);return <div key={`${entry.time}-${i}`} className="row"><small>{i+1} · {target?.name||available[i]}{entry.autoDelayed?'（已顺延）':''}</small><span className="spacer"/><small>{displayDateTime(entry.time,state.settings.timezone)}</small></div>})}</div>:<small className="muted">请检查开始时间与间隔。</small>}<small className="muted">{previewFromBackend?'后端预览：已按同专页已有排帖顺延；正式时间以创建的排帖为准。':'本地估算：按“开始时间 + 序号 × 间隔”展开；后端预览通道（jobs:preview-times）未就绪，正式时间以创建的排帖为准。'}</small></Field>
+          {postJobs.some(j=>j.status==='failed')&&<Note tone="warning">本帖文有 {postJobs.filter(j=>j.status==='failed').length} 条失败的排帖（失败位置仍占位、不可重排；需先取消失败任务再重新安排）。</Note>}
+        </div>
+      </div>
+      <div className="stack" style={{flex:'1 1 auto',minWidth:0}}>
+      <Field label="发布专页（点头像即选）"><div className="stack">{state.pages.map(p=>{const boundCount=resolveBoundAccounts(p.id,state.bindings,state.accounts).length;const selected=p.id===pageId;return <button key={p.id} type="button" className={`target-row ${selected?'selected':''}`} style={{width:'100%',textAlign:'left'}} onClick={()=>pickPage(p.id)} aria-pressed={selected}><Avatar entity={p} size={40} onImageError={url=>reportAvatarFailure('专页',p,url)}/><span style={{minWidth:0}}><strong>{p.name}{p.fbName&&p.fbName!==p.name?` · ${p.fbName}`:''}</strong><small>专页 ID · {p.id} · {boundCount?`已绑定 ${boundCount} 个账号`:'未绑定账号'}</small></span><span className="spacer"/>{selected?<Badge tone="blue">当前选择</Badge>:boundCount===0?<Badge>未绑定</Badge>:null}</button>})}{!state.pages.length&&<Note tone="warning">还没有专页，请先在专页管理添加。</Note>}</div></Field>
+      {page&&firstAccount&&<small className="muted">当前实际发布身份：{identityLabel(firstAccount)}{isCurrentPageIdentity(firstAccount,page)?'（已核对是本专页）':'（尚未核对是本专页，请点下方“核对身份”）'}</small>}
+      {!bound.length&&pageId&&<Note tone="warning">这个专页还没有绑定账号。请先在“小组池”中绑定。</Note>}
+      {!bound.length&&pageId&&<div className="row wrap"><Button variant="primary" onClick={()=>{onClose();navigate('pools')}}>去小组池绑定账号</Button><Button onClick={()=>{onClose();navigate('pages')}}>去专页管理查看</Button></div>}
+      {!!bound.length&&<Field label="使用这些 Facebook 账号（按勾选顺序：第一个先发，失败时换下一个；同一帖文只发一次）">{bound.map(a=>{const checked=chosenAccounts.includes(a.id);const boundCount=state.bindings.filter(b=>b.account===a.id).length;const isCurrent=isCurrentPageIdentity(a,page);return <label key={a.id} className="check" style={{alignItems:'center'}}><input type="checkbox" checked={checked} onChange={()=>setAccounts(toggleList(chosenAccounts,a.id))}/><Avatar entity={activeIdentityAvatarEntity(a,state.pages)} size={36} onImageError={url=>reportAvatarFailure('账号',a,url)}/><span style={{minWidth:0,flex:1}}><strong>{a.name}{a.group?` · ${a.group}`:''}</strong><small>{humanStatus(a.status)} · 已绑定 {boundCount} 个专页 · {identityLabel(a)}</small></span>{isCurrent&&<Badge tone="green">当前身份</Badge>}<Button variant="small ghost" onClick={e=>{e.preventDefault();run('accounts:switch-identity',{id:a.id,pageId},'已开始核对所选 Facebook 身份')}}>核对身份</Button></label>})}</Field>}
+      <Field label="发布位置（专页主页）">{positionRow(positions[0])}</Field>
+      <Field label="小组搜索"><div className="row"><input type="search" value={groupQuery} onChange={e=>setGroupQuery(e.target.value)} placeholder="搜索小组名称、小组 ID 或自定义标签…" aria-label="搜索小组"/><Button variant="small ghost" disabled={!groupQuery} onClick={()=>setGroupQuery('')}>清空搜索</Button></div><div className="row wrap" style={{marginTop:8}}><Button variant={showSelectedOnly?'small':'small ghost'} onClick={()=>setShowSelectedOnly(v=>!v)}>仅看已选{showSelectedOnly?' ✓':''}</Button><Button variant={showAvailableOnly?'small':'small ghost'} onClick={()=>setShowAvailableOnly(v=>!v)}>仅看可排帖{showAvailableOnly?' ✓':''}</Button><small className="muted">搜索立即筛选；已勾选的小组不会因筛选丢失。</small></div></Field>
+      <Field label="小组排序"><select value={groupSort} onChange={e=>setGroupSort(e.target.value)}><option value="member-desc">人数从多到少</option><option value="member-asc">人数从少到多</option><option value="name">按名称</option><option value="published-desc">已发布次数多在前</option></select><small className="muted">人数未知排最后。</small></Field>
+      <Field label={`可发布小组（${visibleGroups.length} / ${groupPositions.length}）`}><div className="group-list-scroll">{visibleGroups.map(positionRow)}{!visibleGroups.length&&<p className="muted">{groupPositions.length?'没有符合条件的小组。':'此专页的小组池为空，可在“小组池”中添加小组。'}</p>}</div></Field>
+      <Field label="执行方式"><select value={mode} onChange={e=>setMode(e.target.value)}><option value="review">浏览器准备 · 由我最后确认</option><option value="automatic">自动提交 · 先核对专页身份</option></select></Field>
+      <small>{mode==='automatic'?'任务创建后即已启用，到计划时间自动执行，无需手动启动。身份无法确认或发布结果不明时会暂停，不自动重发。':'打开对应账号浏览器，准备正文和素材；你核对并发布后回填链接。'}</small>
+      {isBackgroundMode(resolvePublishModeForView(post))&&<><Field label="彩色背景发布方式"><select value={colorBgMethod} onChange={e=>setColorBgMethod(e.target.value)}><option value="color-bg-direct">直接适配自动发布（主路径）</option><option value="color-bg-manual">人工插件辅助（降级 fallback）</option></select></Field>
+      <small>{colorBgMethod==='color-bg-direct'?'到时间自动发帖：复现插件的发布数据流（正文＋背景样式 ID＋原始图片一次提交），不拼图。风险：走插件一直在用的内部接口路径，Facebook 可能随时改接口编号、限流或限制账号；失败时立即停下进人工状态，绝不重试。':'任务进“等待人工操作”，到时间也不自动执行；你在插件里发完后登记真实链接。执行方式选“浏览器准备”时，彩色背景任务一律改走人工。'}</small></>}
+      <label className="check"><input type="checkbox" checked={saveAsDraft} onChange={e=>setSaveAsDraft(e.target.checked)}/>保存为草稿（不启用，到时间也不自动执行，需在专页排帖中手动启动）</label>
+      <div className="plan-summary"><div><span>本次新建</span><strong>{available.length}<small>条排帖</small></strong></div><div><span>已安排 / 已发布</span><strong>{targets.length-available.length}<small>条自动排除</small></strong></div></div>
+      </div>
+    </div>
+  </Modal>;
+}
+
+// V8.1.29: 一键排帖弹窗 —— 支持一次勾选多条帖文、1–10 次进度条滑块、多选专页、
+// 随机从勾选的小组 + 可选专页主页（每条帖文专页主页最多 1 次）分配任务、
+// 勾选发帖账号与时间；创建后自动留在帖文库，不跳转到专页排帖。
+export function BulkScheduleModal({posts=[],onClose,onCreated,navigate}) {
+  const {state,secretStatus,perform,notify}=useMuse();
+  const pagesWithAccounts=state.pages.filter(p=>resolveBoundAccounts(p.id,state.bindings,state.accounts).length>0);
+  const initialPageIds=pagesWithAccounts.length?[pagesWithAccounts[0].id]:(state.pages[0]?.id?[state.pages[0].id]:[]);
+  const initialGroupIds=[...new Set(state.pools.filter(p=>initialPageIds.includes(p.page)&&p.enabled!==false).map(p=>p.group))];
+  const initialAccountIds=[...new Set(initialPageIds.flatMap(pid=>resolveBoundAccounts(pid,state.bindings,state.accounts).map(a=>a.id)))];
+
+  const [countPerPost,setCountPerPost]=useState(4);
+  const [selectedPageIds,setSelectedPageIds]=useState(initialPageIds);
+  const [includePageHome,setIncludePageHome]=useState(true);
+  const [selectedGroupIds,setSelectedGroupIds]=useState(initialGroupIds);
+  const [selectedAccountIds,setSelectedAccountIds]=useState(initialAccountIds);
+  const [mode,setMode]=useState('automatic');
+  const [saveAsDraft,setSaveAsDraft]=useState(false);
+  const fallbackInterval=state.settings.defaultPageIntervalMinutes ?? state.settings.publishIntervalMinutes ?? 15;
+  const [interval,setInterval]=useState(fallbackInterval);
+  const parsedInterval=interval===''||interval===null||interval===undefined?fallbackInterval:Number(interval);
+  const safeInterval=Number.isFinite(parsedInterval)&&parsedInterval>=0?Math.min(1440,Math.trunc(parsedInterval)):fallbackInterval;
+  const defaultDelayMs=Number(state.settings.defaultScheduleDelayMs ?? 180000);
+  const defaultDelaySafe=Number.isFinite(defaultDelayMs)&&defaultDelayMs>=0?defaultDelayMs:180000;
+  const [quick,setQuick]=useState(QUICK_MINUTES.find(o=>o.minutes*60000===defaultDelaySafe)?.id||'custom');
+  const [start,setStart]=useState(new Date(Date.now()+defaultDelaySafe).toISOString());
+  const [todayTime,setTodayTime]=useState(zonedInput(new Date(Date.now()+defaultDelaySafe).toISOString(),state.settings.timezone).slice(11,16));
+  const [tomorrowTime,setTomorrowTime]=useState(zonedInput(new Date(Date.now()+defaultDelaySafe).toISOString(),state.settings.timezone).slice(11,16));
+  const [groupQuery,setGroupQuery]=useState('');
+  const [groupSort,setGroupSort]=useState('member-desc');
+  const [seed,setSeed]=useState(1);
+
+  // V8.1.34: AI 方向智能排帖 —— 自动读取历史 AI 分析记录 + 真实互动矩阵，并支持一键让 AI 实时介入本批排帖
+  const baseDirectionProfile=useMemo(()=>buildDirectionProfileFromState(state,{pageIds:selectedPageIds}),[state,selectedPageIds]);
+  const [liveAiProfile,setLiveAiProfile]=useState(null);
+  const [aiStrategy,setAiStrategy]=useState(()=>(baseDirectionProfile.source!=='none'?'ai-guided':'random'));
+  const [useGoldenHours,setUseGoldenHours]=useState(false);
+  const [aiProvider,setAiProvider]=useState(()=>secretStatus?.keys?.gemini?'gemini':Number(secretStatus?.keys?.groq||0)>0?'groq':'gemini');
+  const [aiConsulting,setAiConsulting]=useState(false);
+  const activeDirectionProfile=liveAiProfile||baseDirectionProfile;
+  const hasAnyAiKey=Boolean(secretStatus?.keys?.gemini)||Number(secretStatus?.keys?.groq||0)>0;
+
+  async function consultAiForBatch(){
+    if(!selectedPageIds.length){notify('请先勾选至少一个发布专页','warn');return;}
+    if(!effectiveIncludePageHome&&!activeGroupIds.length){notify('请先勾选至少一个目标小组或专页主页','warn');return;}
+    setAiConsulting(true);
+    try{
+      const result=await perform('ai:recommend-schedule',{
+        provider:aiProvider,
+        postIds:posts.map(p=>p.id),
+        pageIds:selectedPageIds,
+        groupIds:activeGroupIds,
+        includePageHome:effectiveIncludePageHome,
+        countPerPost,
+      });
+      setLiveAiProfile(result);
+      setAiStrategy('ai-guided');
+      if(Array.isArray(result?.preferredHours)&&result.preferredHours.length)setUseGoldenHours(true);
+      setSeed(s=>s+1);
+      notify(`AI（${result?.provider==='groq'?'Groq':'Gemini'}）已实时接入并生成本批排帖方向！`);
+    }catch(e){notify(e.message,'error');}
+    finally{setAiConsulting(false);}
+  }
+
+  const stats=groupStats(state);
+  function pickQuick(id){
+    setQuick(id);
+    if(id==='custom')return;
+    const iso=quickStartISO(id,Date.now(),state.settings.timezone,id==='today'?todayTime:id==='tomorrow'?tomorrowTime:'');
+    if(iso)setStart(iso);
+  }
+  function pickDayTime(id,value){
+    if(id==='today')setTodayTime(value);else setTomorrowTime(value);
+    const iso=quickStartISO(id,Date.now(),state.settings.timezone,value);
+    if(iso)setStart(iso);
+  }
+
+  function togglePage(pid){
+    const adding=!selectedPageIds.includes(pid);
+    const nextPages=adding?[...selectedPageIds,pid]:selectedPageIds.filter(x=>x!==pid);
+    setSelectedPageIds(nextPages);
+    if(adding){
+      const newAccounts=resolveBoundAccounts(pid,state.bindings,state.accounts).map(a=>a.id);
+      setSelectedAccountIds(prev=>[...new Set([...prev,...newAccounts])]);
+      const newGroups=state.pools.filter(p=>p.page===pid&&p.enabled!==false).map(p=>p.group);
+      setSelectedGroupIds(prev=>[...new Set([...prev,...newGroups])]);
+    }
+  }
+  function selectAllBoundPages(){
+    const allPids=pagesWithAccounts.map(p=>p.id);
+    setSelectedPageIds(allPids);
+    const allAccts=[...new Set(allPids.flatMap(pid=>resolveBoundAccounts(pid,state.bindings,state.accounts).map(a=>a.id)))];
+    setSelectedAccountIds(allAccts);
+    const allGrps=[...new Set(state.pools.filter(p=>allPids.includes(p.page)&&p.enabled!==false).map(p=>p.group))];
+    setSelectedGroupIds(allGrps);
+  }
+
+  // V8.1.31: 跨专页去重检测 —— 统计每个目标位置已被当前所选帖文占用（任意专页已排或已发）的数量
+  const targetReservedCount=targetId=>posts.filter(p=>state.records.some(r=>r.post===p.id&&String(r.target)===String(targetId))||state.jobs.some(j=>j.post===p.id&&String(j.target)===String(targetId)&&j.status!=='canceled')).length;
+  const pageHomeReservedCount=targetReservedCount('@page');
+  const pageHomeFullyBlocked=posts.length>0&&pageHomeReservedCount>=posts.length;
+  const effectiveIncludePageHome=includePageHome&&!pageHomeFullyBlocked;
+
+  // 当前所选专页启用的全部不重复小组
+  const poolGroupIds=[...new Set(state.pools.filter(p=>selectedPageIds.includes(p.page)&&p.enabled!==false).map(p=>p.group))];
+  const poolGroups=state.groups.filter(g=>poolGroupIds.includes(g.id));
+  const visibleGroups=[...poolGroups.filter(g=>matchGroup(g,groupQuery))].sort((a,b)=>compareGroups(a,b,groupSort,stats));
+  const selectableGroupIds=new Set(poolGroups.filter(g=>targetReservedCount(g.id)<posts.length).map(g=>g.id));
+  const activeGroupIds=selectedGroupIds.filter(id=>poolGroupIds.includes(id)&&selectableGroupIds.has(id));
+
+  // 当前所选专页绑定的全部不重复账号
+  const boundAccountMap=new Map();
+  for(const pid of selectedPageIds){
+    const pageObj=state.pages.find(p=>p.id===pid);
+    for(const a of resolveBoundAccounts(pid,state.bindings,state.accounts)){
+      if(!boundAccountMap.has(a.id))boundAccountMap.set(a.id,{account:a,pageNames:[]});
+      boundAccountMap.get(a.id).pageNames.push(pageObj?.name||pid);
+    }
+  }
+  const availableAccounts=[...boundAccountMap.values()];
+  const activeAccountIds=selectedAccountIds.filter(id=>boundAccountMap.has(id));
+
+  const startISO=(start&&!Number.isNaN(Date.parse(start)))?new Date(start).toISOString():'';
+  const todayRolled=quick==='today'&&!!startISO&&zonedDate(startISO,state.settings.timezone)!==zonedDate(new Date().toISOString(),state.settings.timezone);
+
+  // 实时预览预计生成条数（使用确定性伪随机以便滑块拖动不闪跳；真正提交时按 Math.random 随机打乱）
+  const previewRng=()=>{
+    let x=seed*2654435761;
+    return ()=>{x=(x^x<<13)>>>0;x=(x^x>>>17)>>>0;x=(x^x<<5)>>>0;return (x>>>0)/4294967296;};
+  };
+  const previewPlan=planBulkRandomSchedule({
+    posts,
+    countPerPost,
+    pageIds:selectedPageIds,
+    includePageHome:effectiveIncludePageHome,
+    selectedGroupIds:activeGroupIds,
+    selectedAccountIds:activeAccountIds,
+    pools:state.pools,
+    bindings:state.bindings,
+    jobs:state.jobs,
+    records:state.records,
+    groups:state.groups,
+    directionProfile:activeDirectionProfile,
+    strategy:aiStrategy,
+    rng:previewRng(),
+  });
+
+  const canSubmit=selectedPageIds.length>0&&activeAccountIds.length>0&&(effectiveIncludePageHome||activeGroupIds.length>0)&&previewPlan.totalPlanned>0&&!!startISO;
+
+  async function handleStart(){
+    if(!selectedPageIds.length)throw Error('请至少勾选一个发布专页。');
+    if(!activeAccountIds.length)throw Error('请至少勾选一个已绑定所选专页的发帖账号。');
+    if(!effectiveIncludePageHome&&!activeGroupIds.length)throw Error('请至少勾选“专页主页”或一个可用目标小组。');
+    if(!startISO)throw Error('请选择有效的开始发布时间。');
+    // 自动补齐模式 ⑤ 本地合成图
+    for(const post of posts){
+      if(resolvePublishModeForView(post)==='local_composite'&&!post.compositeMedia){
+        notify(`正在为“${postTitle(post)}”自动生成合成图…`);
+        await perform('media:generate-composite',{postId:post.id},'');
+      }
+    }
+    const plan=planBulkRandomSchedule({
+      posts,
+      countPerPost,
+      pageIds:selectedPageIds,
+      includePageHome:effectiveIncludePageHome,
+      selectedGroupIds:activeGroupIds,
+      selectedAccountIds:activeAccountIds,
+      pools:state.pools,
+      bindings:state.bindings,
+      jobs:state.jobs,
+      records:state.records,
+      groups:state.groups,
+      directionProfile:activeDirectionProfile,
+      strategy:aiStrategy,
+      rng:Math.random,
+    });
+    if(!plan.entries.length)throw Error('所选帖文在当前目标池里均已排过或已发过，没有可新增的排帖位置。');
+    if(plan.entries.length>10000)throw Error('单次一键排帖最多创建 10000 条任务，请减少选中帖文或次数。');
+    const chosenGoldenHours=(aiStrategy==='ai-guided'&&useGoldenHours&&Array.isArray(activeDirectionProfile?.preferredHours))
+      ? activeDirectionProfile.preferredHours
+      : [];
+    const created=await perform('jobs:create',{
+      entries:plan.entries,
+      startAt:startISO,
+      intervalMinutes:safeInterval,
+      mode,
+      draft:saveAsDraft,
+      randomizeTimes:true,
+      preferredHours:chosenGoldenHours,
+    });
+    const totalCreated=created?.length||plan.entries.length;
+    const covered=new Set(plan.entries.map(e=>e.post)).size;
+    const aiNote=plan.strategy==='ai-guided'?`（已按 AI 增长方向加权排帖${chosenGoldenHours.length?' + 黄金时段落点':''}）`:'';
+    const extraSkip=plan.skippedShortfall>0?`（另有 ${plan.skippedShortfall} 次因目标池不足或已发布已自动跳过）`:'';
+    notify(saveAsDraft
+      ?`已一键保存 ${totalCreated} 条草稿（覆盖 ${covered} 条帖文）${aiNote}${extraSkip}，当前留在帖文库。`
+      :`已一键排帖 ${totalCreated} 条（覆盖 ${covered} 条帖文，小组 ${plan.groupEntries} 条${plan.pageHomeEntries?` + 专页主页 ${plan.pageHomeEntries} 条`:''}）${aiNote}${extraSkip}，到计划时间自动执行，当前留在帖文库。`);
+    if(onCreated)onCreated(created);else onClose();
+  }
+
+  return <Modal
+    title={`一键排帖 · 已选 ${posts.length} 条帖文`}
+    description="拖动下方滑块设置每条帖文发布次数（1–10 次），系统将在你勾选的小组与专页主页中完全随机分配；专页身份每条帖文最多 1 次，排完后继续留在帖文库。"
+    wide
+    onClose={onClose}
+    onSubmit={handleStart}
+    submitLabel={previewPlan.totalPlanned?`开始一键排帖（创建 ${previewPlan.totalPlanned} 条）`:'暂无可新建排帖'}
+    submitVariant="primary"
+    submitStyle={{minHeight:48,padding:'12px 26px',fontSize:14}}
+    submitDisabled={!canSubmit}
+    footer={<span><small className="muted">已选 {posts.length} 条帖文 · 每条最多 {countPerPost} 次 · 预计生成 {previewPlan.totalPlanned} 条（小组 {previewPlan.groupEntries} / 专页主页 {previewPlan.pageHomeEntries}）</small></span>}
+  >
+    <div className="stack">
+      <div className="bulk-ai-panel">
+        <div className="row wrap">
+          <strong>🤖 AI 方向介入排帖</strong>
+          <div className="segmented">
+            <button type="button" className={aiStrategy==='ai-guided'?'active':''} onClick={()=>setAiStrategy('ai-guided')}>✨ 按 AI 方向智能排帖</button>
+            <button type="button" className={aiStrategy==='random'?'active':''} onClick={()=>setAiStrategy('random')}>🎲 纯随机均匀排帖</button>
+          </div>
+          <span className="spacer"/>
+          <Badge tone={liveAiProfile?'green':activeDirectionProfile.source!=='none'?'blue':''}>
+            {liveAiProfile?`AI 实时介入（${liveAiProfile.provider==='groq'?'Groq':'Gemini'}）`:activeDirectionProfile.source==='ai-and-data'?'已接入：历史 AI 报告 + 互动数据':activeDirectionProfile.source==='ai-report-only'?'已接入：历史 AI 报告':activeDirectionProfile.source==='data-only'?'已接入：真实互动矩阵':'尚无历史分析'}
+          </Badge>
+        </div>
+        <p className="bulk-ai-summary">{activeDirectionProfile.summary}</p>
+        <div className="row wrap">
+          {hasAnyAiKey&&<select aria-label="AI 实时介入模型" className="bulk-ai-select" value={aiProvider} onChange={e=>setAiProvider(e.target.value)}>
+            <option value="gemini">Google Gemini</option>
+            <option value="groq">Groq</option>
+          </select>}
+          <Button type="button" variant="small primary" icon="spark" disabled={aiConsulting||!hasAnyAiKey||!selectedPageIds.length} onClick={consultAiForBatch}>
+            {aiConsulting?'AI 正在分析本批帖文与方向…':'让 AI 实时介入制定本批排帖方向'}
+          </Button>
+          {liveAiProfile&&<Button type="button" variant="small ghost" onClick={()=>setLiveAiProfile(null)}>恢复为历史分析方向</Button>}
+          {activeDirectionProfile.preferredHours?.length>0&&aiStrategy==='ai-guided'&&<label className="check" style={{marginLeft:'auto'}}>
+            <input type="checkbox" checked={useGoldenHours} onChange={e=>setUseGoldenHours(e.target.checked)}/>
+            <span>优先落点黄金时段（{activeDirectionProfile.preferredHours.slice(0,4).map(h=>`${String(h).padStart(2,'0')}:00`).join(' / ')}）</span>
+          </label>}
+        </div>
+        {aiStrategy==='ai-guided'&&previewPlan.aiBoostedEntries>0&&<small className="muted">本批预计 {previewPlan.totalPlanned} 条中，有 <strong>{previewPlan.aiBoostedEntries}</strong> 条命中高跑量组合/话题/AI 实时推荐（同时保留约 20% 探索比例避免只刷单一小组）。</small>}
+      </div>
+
+      <div className="bulk-count-panel">
+        <div className="bulk-count-head">
+          <strong>每条帖文发布次数（1–10）</strong>
+          <div className="row">
+            <Badge tone="blue">每条发 {countPerPost} 次</Badge>
+            <Button variant="small ghost" icon="refresh" type="button" onClick={()=>setSeed(s=>s+1)}>换一组随机预览</Button>
+          </div>
+        </div>
+        <input
+          type="range"
+          min="1"
+          max="10"
+          step="1"
+          aria-label="每条帖文发布次数"
+          className="bulk-count-slider"
+          style={{'--pct':`${((clampBulkCount(countPerPost)-1)/9)*100}%`}}
+          value={countPerPost}
+          onChange={e=>setCountPerPost(clampBulkCount(e.target.value))}
+        />
+        <div className="bulk-count-ticks">
+          {[1,2,3,4,5,6,7,8,9,10].map(n=><button key={n} type="button" className={`bulk-count-tick ${countPerPost===n?'active':''}`} onClick={()=>setCountPerPost(n)}>{n} 次</button>)}
+        </div>
+        <small className="muted">
+          拖动到 <strong>{countPerPost}</strong> 即每条选中帖文随机安排最多 <strong>{countPerPost}</strong> 个不同目标；已发过/已排过的位置自动避开，专页主页（专页身份）每条帖文全局最多只发 <strong>1</strong> 次。
+        </small>
+      </div>
+
+      <div className="bulk-schedule-layout">
+        <div className="stack">
+          <Field label={`已选帖文（${posts.length} 条）`}>
+            <div className="bulk-posts-preview">
+              {posts.map((p,idx)=>{
+                const sum=previewPlan.perPostSummary.find(x=>x.postId===p.id);
+                const aiHint=previewPlan.entries.find(e=>e.post===p.id&&e.aiReason)?.aiReason||'';
+                return <div key={p.id} className="bulk-post-chip">
+                  <Badge tone={sum&&sum.planned>0?'blue':'gray'}>{idx+1}</Badge>
+                  <span className="clamp1" style={{flex:1,minWidth:0}}>{postTitle(p)}</span>
+                  {aiHint&&<Badge tone="green">{aiHint}</Badge>}
+                  <small>{sum?`预计 ${sum.planned}/${countPerPost} 次`:'—'}</small>
+                </div>;
+              })}
+            </div>
+          </Field>
+
+          <Field label={`安排发布时间 · ${state.settings.timezone}`}>
+            <div className="v8111-quick-pills">
+              {QUICK_MINUTES.map(o=><button key={o.id} type="button" className={`v8111-quick-pill ${quick===o.id?'active':''}`} onClick={()=>pickQuick(o.id)}>{o.label}</button>)}
+              <button type="button" className={`v8111-quick-pill ${quick==='today'?'active':''}`} onClick={()=>pickQuick('today')}>今天指定时间</button>
+              <button type="button" className={`v8111-quick-pill ${quick==='tomorrow'?'active':''}`} onClick={()=>pickQuick('tomorrow')}>明天指定时间</button>
+              <button type="button" className={`v8111-quick-pill ${quick==='custom'?'active':''}`} onClick={()=>pickQuick('custom')}>自定义</button>
+            </div>
+            {(quick==='today'||quick==='tomorrow')&&(()=>{const cur=(quick==='today'?todayTime:tomorrowTime)||'09:00';const [hh,mm]=cur.split(':');return <div className="row v8111-quick-time-row"><span className="date-range-label">{quick==='today'?'今天几点':'明天几点'}</span><div className="sf-time-selects"><select aria-label="小时" value={hh||'09'} onChange={e=>pickDayTime(quick,`${e.target.value}:${mm||'00'}`)}>{Array.from({length:24},(_,i)=>String(i).padStart(2,'0')).map(h=><option key={h} value={h}>{h} 时</option>)}</select><span>:</span><select aria-label="分钟" value={mm||'00'} onChange={e=>pickDayTime(quick,`${hh||'09'}:${e.target.value}`)}>{Array.from({length:60},(_,i)=>String(i).padStart(2,'0')).map(m=><option key={m} value={m}>{m} 分</option>)}</select></div></div>;})()}
+            {quick==='custom'&&<DateTimePicker value={start} onChange={v=>setStart(v)} timezone={state.settings.timezone} label="开始发布时间"/>}
+            {quick!=='custom'&&<small className="muted">首批开始时间：{startISO?displayDateTime(startISO,state.settings.timezone):'—'}{todayRolled?'（今天该时间已过，已顺延到明天）':''}</small>}
+          </Field>
+
+          <Field label="同专页发布间隔（分钟）">
+            <input type="number" min="0" max="1440" step="1" value={interval} onChange={e=>setInterval(e.target.value)}/>
+          </Field>
+          <div className="segmented">{[2,5,15,30,60].map(m=><button key={m} type="button" className={safeInterval===m?'active':''} onClick={()=>setInterval(m)}>{m} 分钟</button>)}</div>
+          <small className="muted">同专页发布间隔：上一条完整任务结束后开始计时（本批按 {safeInterval} 分钟排开并执行；配置中心默认 {fallbackInterval} 分钟）。</small>
+
+          <Field label="执行方式">
+            <select value={mode} onChange={e=>setMode(e.target.value)}>
+              <option value="automatic">自动提交 · 先核对专页身份</option>
+              <option value="review">浏览器准备 · 由我最后确认</option>
+            </select>
+          </Field>
+          <label className="check">
+            <input type="checkbox" checked={saveAsDraft} onChange={e=>setSaveAsDraft(e.target.checked)}/>
+            保存为草稿（不启用，需在专页排帖中手动启动）
+          </label>
+          <div className="plan-summary">
+            <div><span>预计新建</span><strong>{previewPlan.totalPlanned}<small>条排帖</small></strong></div>
+            <div><span>目标不足/已排跳过</span><strong>{previewPlan.skippedShortfall}<small>次</small></strong></div>
+          </div>
+        </div>
+
+        <div className="stack" style={{minWidth:0}}>
+          <Field label={<span className="row"><span>1. 勾选发布专页（已选 {selectedPageIds.length} / {state.pages.length}）</span><span className="spacer"/><Button type="button" variant="small ghost" disabled={!pagesWithAccounts.length} onClick={selectAllBoundPages}>全选有账号专页</Button><Button type="button" variant="small ghost" disabled={!selectedPageIds.length} onClick={()=>{setSelectedPageIds([]);setSelectedGroupIds([]);setSelectedAccountIds([]);}}>清空</Button></span>}>
+            <div className="stack">
+              {state.pages.map(p=>{
+                const boundList=resolveBoundAccounts(p.id,state.bindings,state.accounts);
+                const poolCount=state.pools.filter(x=>x.page===p.id&&x.enabled!==false).length;
+                const checked=selectedPageIds.includes(p.id);
+                return <label key={p.id} className={`target-row ${checked?'selected':''} ${!boundList.length?'reserved':''}`}>
+                  <input type="checkbox" checked={checked} disabled={!boundList.length} onChange={()=>togglePage(p.id)}/>
+                  <Avatar entity={p} size={36}/>
+                  <span style={{minWidth:0,flex:1}}>
+                    <strong>{p.name}</strong>
+                    <small>ID {p.id} · {boundList.length?`绑定 ${boundList.length} 个账号 · 并发上限 ${Math.min(boundList.length,Math.max(1,Number(p.maxConcurrentBrowsers)||1))}`:'未绑定账号'} · {poolCount} 个小组</small>
+                  </span>
+                  {checked?<Badge tone="blue">已勾选</Badge>:!boundList.length?<Badge>未绑定</Badge>:null}
+                </label>;
+              })}
+              {!state.pages.length&&<Note tone="warning">还没有专页，请先在专页管理添加。</Note>}
+            </div>
+          </Field>
+
+          <Field label={`2. 选择发帖账户（已选 ${activeAccountIds.length} / ${availableAccounts.length}，多账号自动轮转并互为备用）`}>
+            {availableAccounts.length?<div className="stack">
+              {availableAccounts.map(({account:a,pageNames})=>{
+                const checked=activeAccountIds.includes(a.id);
+                return <label key={a.id} className="check" style={{alignItems:'center'}}>
+                  <input type="checkbox" checked={checked} onChange={()=>setSelectedAccountIds(toggleList(selectedAccountIds,a.id))}/>
+                  <Avatar entity={activeIdentityAvatarEntity(a,state.pages)} size={32}/>
+                  <span style={{minWidth:0,flex:1}}><strong>{a.name}{a.group?` · ${a.group}`:''}</strong><small>{humanStatus(a.status)} · 专页：{pageNames.join('、')}</small></span>
+                </label>;
+              })}
+            </div>:<Note tone="warning">所选专页暂无已绑定账号，请先在“专页小组池”绑定账号。</Note>}
+          </Field>
+
+          <Field label="3. 选择随机目标范围（专页主页 + 小组）">
+            <label className={`bulk-page-home-box ${pageHomeFullyBlocked?'reserved':effectiveIncludePageHome?'selected':''}`}>
+              {pageHomeFullyBlocked?<span className="target-locked-icon" title="所选帖文均已在专页主页排过或发过（全专页禁重）"><Icon name="lock" size={14}/></span>:<input type="checkbox" checked={effectiveIncludePageHome} onChange={e=>setIncludePageHome(e.target.checked)}/>}
+              <span style={{minWidth:0,flex:1}}>
+                <strong>专页主页（专页身份）</strong>
+                <small style={{display:'block',color:'#64748b'}}>{pageHomeFullyBlocked?'所选帖文均已由专页发布或排过主页，全专页禁止重复发送。':pageHomeReservedCount>0?`已有 ${pageHomeReservedCount}/${posts.length} 条帖文发过/排过专页主页（自动跳过），其余每条最多 1 次。`:'勾选后可随机发到所选专页主页，但每条帖文全局最多只有 1 次专页身份发布机会。'}</small>
+              </span>
+              <Badge tone={pageHomeFullyBlocked?'orange':effectiveIncludePageHome?'blue':'gray'}>{pageHomeFullyBlocked?'已排/已发 · 禁重':effectiveIncludePageHome?'已纳入随机 · 最多1次':'未勾选'}</Badge>
+            </label>
+          </Field>
+
+          <Field label={<span className="row"><span>可选小组（已选 {activeGroupIds.length} / {selectableGroupIds.size} 可用，共 {poolGroups.length} 个）</span><span className="spacer"/><Button type="button" variant="small" disabled={!visibleGroups.some(g=>selectableGroupIds.has(g.id))} onClick={()=>setSelectedGroupIds(prev=>[...new Set([...prev,...visibleGroups.filter(g=>selectableGroupIds.has(g.id)).map(g=>g.id)])])}>全选可用小组</Button><Button type="button" variant="small ghost" disabled={!activeGroupIds.length} onClick={()=>setSelectedGroupIds([])}>清空小组</Button></span>}>
+            <div className="row" style={{marginBottom:8}}>
+              <input type="search" value={groupQuery} onChange={e=>setGroupQuery(e.target.value)} placeholder="搜索小组名称、ID 或标签…" aria-label="一键排帖搜索小组"/>
+              <select className="compact-select" aria-label="一键排帖小组排序" value={groupSort} onChange={e=>setGroupSort(e.target.value)}>
+                <option value="member-desc">人数多在前</option>
+                <option value="member-asc">人数少在前</option>
+                <option value="name">按名称</option>
+                <option value="published-desc">发布多在前</option>
+              </select>
+            </div>
+            <div className="group-list-scroll">
+              {visibleGroups.map(g=>{
+                const usedCount=targetReservedCount(g.id);
+                const fullyBlocked=posts.length>0&&usedCount>=posts.length;
+                const checked=!fullyBlocked&&activeGroupIds.includes(g.id);
+                const owners=state.pools.filter(p=>selectedPageIds.includes(p.page)&&p.group===g.id&&p.enabled!==false).map(p=>state.pages.find(x=>x.id===p.page)?.name||p.page);
+                return <label key={g.id} className={`target-row ${fullyBlocked?'reserved':checked?'selected':''}`}>
+                  {fullyBlocked?<span className="target-locked-icon" title="所选帖文在此小组均已排帖或已发布（全专页禁重）"><Icon name="lock" size={14}/></span>:<input type="checkbox" checked={checked} onChange={()=>setSelectedGroupIds(toggleList(selectedGroupIds,g.id))}/>}
+                  <Avatar entity={g} size={32}/>
+                  <span style={{minWidth:0,flex:1}}>
+                    <strong>{g.name}</strong>
+                    <small>{formatMemberCount(g)} · 所属专页：{owners.join('、')}{g.tag?` · ${g.tag}`:''}</small>
+                  </span>
+                  {fullyBlocked?<Badge tone="orange">已排/已发 · 禁重</Badge>:usedCount>0?<Badge tone="orange">已占 {usedCount}/{posts.length} 帖</Badge>:checked?<Badge tone="blue">已选</Badge>:null}
+                </label>;
+              })}
+              {!visibleGroups.length&&<p className="muted">{poolGroups.length?'没有匹配的小组。':'所选专页的小组池为空，请先到“专页小组池”添加小组。'}</p>}
+            </div>
+          </Field>
+        </div>
+      </div>
+    </div>
+  </Modal>;
+}
+
+function ScheduleTime({value,zone}) {const date=new Date(value);if(!Number.isFinite(date.getTime()))return <span>—</span>;let day,month,clock;try{day=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,day:'2-digit'}).format(date);month=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,month:'short'}).format(date);clock=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date)}catch{return <span>{value}</span>}return <div className="schedule-time"><div><span>{month}</span><strong>{day.replace('日','')}</strong></div><b>{clock}</b></div>;}
+// V8.1.7 调度器实时状态面板：数据由主进程下发的 state.schedulerStatus
+//（scheduler.getStatus()，随 bootstrap 每 5 秒刷新）与任务列表共同
+// 派生；主进程未上报 lastTickAt / nextTickAt 时显示 —，不编造。
+// 时间全部按配置时区显示。电脑已关机、休眠或软件彻底退出时，定时
+// 任务无法执行——这句话写在面板上。
+// V8.1.8 顶部摘要条（一行）：调度器状态、下一条任务时间、HH:MM:SS
+// 倒计时、暂停 / 恢复按钮。倒计时取 panel.countdownHMS（主进程派生，
+// 下一条已到期 / 无下一条时为 null，显示原因或 —，不显示 00:00:00）。
+function SchedulerSummaryBar({panel, nowMs}) {
+  const {perform, notify} = useMuse();
+  const zone = panel.timezone;
+  const toggle = async () => {
+    try { const r = await perform('scheduler:toggle-enabled', {}); notify(r?.schedulerEnabled === false || (r?.enabled === false) ? '后台调度已暂停，到时间的任务暂不执行' : '后台调度已恢复'); }
+    catch (e) { notify(e.message, 'error'); }
+  };
+  const tone = panel.state === 'running' ? 'green' : panel.state === 'paused' ? 'orange' : 'red';
+  return <div className="scheduler-summary-bar"><Badge tone={tone}>调度器{panel.stateLabel}</Badge><span>下一条：{panel.nextJob ? displayDateTime(panel.nextJob.time, zone) : '暂无计划任务'}</span>{panel.nextJob && (panel.countdownHMS ? <span>距离开始 <span className="countdown-text">{panel.countdownHMS}</span></span> : <span className="job-countdown-due">已到期，等待执行</span>)}<span className="spacer"/><Button variant="small" onClick={toggle}>{panel.enabled ? '暂停调度' : '恢复调度'}</Button></div>;
+}
+// V8.1.8 调度器详细状态：放排帖页底部，默认折叠，只显示摘要行；
+// 展开后显示 V8.1.7 的 13 项数据，一项不删（折叠只是不渲染列表，
+// 数据仍在 panel 里，单测断言 13 项可取）。
+function SchedulerStatusPanel({panel, nowMs}) {
+  const {state} = useMuse();
+  const [open, setOpen] = useState(false);
+  const zone = state.settings.timezone || 'Europe/Athens';
+  const tone = panel.state === 'running' ? 'green' : panel.state === 'paused' ? 'orange' : 'red';
+  const rows = [
+    ['后台调度器', panel.stateLabel],
+    ['当前系统时间', displayDateTime(new Date(nowMs).toISOString(), zone)],
+    ['当前软件时区', zone],
+    ['最近一次调度检查', panel.lastTickAt ? displayDateTime(panel.lastTickAt, zone) : '—'],
+    ['下一次调度检查', panel.nextTickAt ? displayDateTime(panel.nextTickAt, zone) : '—'],
+    ['下一条计划任务', panel.nextJob ? displayDateTime(panel.nextJob.time, zone) : '暂无计划任务'],
+    ['距离下一条任务执行', panel.nextJob ? panel.countdownText : '—'],
+    ['等待定时任务数量', String(panel.counts.pending)],
+    ['已到期任务数量', String(panel.counts.overdue)],
+    ['正在执行任务数量', String(panel.counts.running)],
+    ['等待浏览器资源数量', String(panel.counts.waitingBrowser)],
+    ['逾期任务数量', String(panel.counts.late)],
+    ['待核查任务数量', String(panel.counts.needsReview)],
+  ];
+  return <Card className="scheduler-details" title="后台调度器详细状态" description={open ? '每 5 秒刷新；时间全部按配置时区显示。' : '默认折叠，点击展开查看 13 项详细状态。'} actions={<><Badge tone={tone}>{panel.stateLabel}</Badge><Button variant="small" onClick={() => setOpen(v => !v)}>{open ? '收起详情' : '展开详情'}</Button></>}>
+    <div className="pad stack">
+      <div className="row wrap"><span><small>下一条：{panel.nextJob ? displayDateTime(panel.nextJob.time, zone) : '暂无计划任务'}</small></span>{panel.nextJob && panel.countdownHMS && <span><small>距离开始 <span className="countdown-text">{panel.countdownHMS}</span></small></span>}<span className="spacer"/><small className="muted">等待 {panel.counts.pending} 条 · 正在执行 {panel.counts.running} 条 · 待核查 {panel.counts.needsReview} 条</small></div>
+      {open && <><dl className="info-list">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {panel.error && <Note tone="warning">调度器最近一次检查报错：{panel.error}</Note>}
+      <Note>电脑已关机、休眠或软件彻底退出时，定时任务无法执行；只有软件保持运行时才会按计划执行。</Note>
+      {!state.schedulerStatus && <small className="muted">主进程尚未上报调度器检查时间（最近 / 下一次显示为 —）；任务计数为本地推导。</small>}</>}
+    </div>
+  </Card>;
+}
+// V8.1.7 历史任务激活入口：只在存在可激活的旧 queued 任务时显示横幅，
+// 不自动弹窗；点开弹窗列出将激活的条数、每条计划时间与不可激活的
+// 条数及原因，确认后才调 jobs:activate-legacy，取消什么都不改。
+function LegacyActivationBanner({legacy, onOpen}) {
+  if (!legacy.activatableCount) return null;
+  return <Card><div className="pad row wrap"><div><strong>发现 {legacy.activatableCount} 条旧排帖尚未启用定时发布</strong><small>来自旧版本（状态仍为“排队等待”）；确认后才会改为已启用、到计划时间自动执行，不会自动执行。另有 {legacy.notActivatableCount} 条不可激活。</small></div><span className="spacer"/><Button variant="primary" onClick={onOpen}>查看并确认激活</Button></div></Card>;
+}
+export function ScheduleView({query='',openModal,navigate}) {
+  const{state,run,perform,notify,call,confirm}=useMuse();const[page,setPage]=useState('');const[status,setStatus]=useState('active');const[selected,setSelected]=useState([]);const[showLegacy,setShowLegacy]=useState(false);const[nowMs,setNowMs]=useState(Date.now());const[queue,setQueue]=useState(null);
+  // V8.1.8: 本地 1 秒 tick 补间（复用 bootstrap 5 秒刷新下发的状态，
+  // 倒计时只从调度器下发的真实时间派生，不自起独立计时动画）。
+  // 浏览器队列快照仍 5 秒一刷（用于“等待浏览器资源”推导）。
+  useEffect(()=>{const t=setInterval(()=>setNowMs(Date.now()),1000);return()=>clearInterval(t);},[]);
+  useEffect(()=>{let alive=true;const load=()=>call('queue:status').then(q=>{if(alive)setQueue(q||null);}).catch(()=>{});load();const t=setInterval(load,5000);return()=>{alive=false;clearInterval(t);};},[call]);
+  const panel=deriveSchedulerStatus({jobs:state.jobs,settings:state.settings,queue,scheduler:state.schedulerStatus||null,nowMs,pages:state.pages,bindings:state.bindings});
+  const blockers=deriveJobBlockers(state.jobs,{intervalMinutes:Number(state.settings.defaultPageIntervalMinutes??state.settings.publishIntervalMinutes??15),nowMs,queue,pages:state.pages,bindings:state.bindings});
+  const legacy=previewLegacyActivation(state.jobs,state.records);
+  const rows=state.jobs.filter(j=>!page||j.page===page).filter(j=>status==='all'||(status==='active'?activeStatuses.includes(j.status):j.status===status)).filter(j=>[j.caption,j.post,state.pages.find(p=>p.id===j.page)?.name,state.groups.find(g=>g.id===j.target)?.name].join(' ').toLowerCase().includes(query.toLowerCase())).sort((a,b)=>new Date(b.time)-new Date(a.time));const deadCount=state.jobs.filter(j=>['posted','canceled','failed'].includes(j.status)).length;
+  // V8.1.6: the two start buttons render exactly the id lists they send.
+  // runNow.ids is the only source for the “立即执行 N 条” label, so the
+  // label and the jobs:run-now call can never disagree. Review jobs
+  // (needs_review / awaiting_review / submissionAttemptedAt) are excluded
+  // by runNowPlan / startPlan before any counting happens.
+  const rawDefaultInterval=Number(state.settings.defaultPageIntervalMinutes ?? state.settings.publishIntervalMinutes ?? 15);
+  const defaultInterval=Number.isFinite(rawDefaultInterval)&&rawDefaultInterval>=0?Math.min(1440,Math.trunc(rawDefaultInterval)):15;
+  const runNow=runNowPlan(rows,selected);
+  const startable=startPlan(rows,selected);
+  const stoppable=rows.filter(j=>['queued','armed','waiting_interval','running'].includes(j.status)&&(selected.length?selected.includes(j.id):true));
+  const reviewStartable=startable.ids.map(id=>rows.find(j=>j.id===id)).filter(j=>j&&j.mode!=='automatic');
+  const blocked=rows.filter(j=>requiresLinkCheck(j));
+  const queuedCount=state.jobs.filter(j=>j.status==='queued').length;
+  const canceledCount=state.jobs.filter(j=>j.status==='canceled').length;
+  const failedCount=state.jobs.filter(j=>j.status==='failed').length;
+  const reviewCount=state.jobs.filter(j=>['needs_review','awaiting_review'].includes(j.status)).length;
+  // V8.1.11 C1 路 (P1-2): 批量清理计划, 与 domain.cjs
+  // classifyJobCleanup 同规则 (渲染侧只算计划, 后端权威校验)。
+  // 待核查只在已有发布记录时可删行 (无记录的已提交任务跳过,
+  // 须先回填真实链接); 提交前失败只认 failed 且未提交。
+  const hasRecordFor=j=>state.records.some(r=>r.page===j.page&&r.post===j.post&&r.target===j.target);
+  const v8111Class=j=>v8111CleanupClass(j,hasRecordFor(j));
+  function v8111Plan(list){
+    const ids=[],skipped=[];
+    for(const j of list){
+      if(v8111Class(j)==='delete')ids.push(j.id);
+      else skipped.push({id:j.id,reason:j.status==='posted'?'已发布：仅可归档':j.status==='running'?'执行中：仅可请求停止':j.submissionAttemptedAt&&!hasRecordFor(j)?'已进入发布提交阶段但未确认链接：请先回填真实链接后再清理':'当前状态不可清理'});
+    }
+    return{ids,skipped};
+  }
+  const reviewJobs=state.jobs.filter(j=>['needs_review','awaiting_review'].includes(j.status));
+  const reviewPlan=v8111Plan(reviewJobs);
+  const preSubmitFailedPlan=v8111Plan(state.jobs.filter(j=>j.status==='failed'&&!j.submissionAttemptedAt));
+  const pendingStartPlan=v8111Plan(state.jobs.filter(j=>['queued','draft'].includes(j.status)));
+  const pausedPlan=v8111Plan(state.jobs.filter(j=>j.status==='paused'));
+  const selectedReviewPlan=v8111Plan(state.jobs.filter(j=>selected.includes(j.id)&&['needs_review','awaiting_review'].includes(j.status)));
+  const selectedNonRunningPlan=v8111Plan(state.jobs.filter(j=>selected.includes(j.id)));
+  const selectedCleanup=cleanupSelectedPlan(state.jobs,selected);
+  async function startJobs(method,ids,plan,extra=''){
+    // The ids here are the same array the button label was derived
+    // from. The backend runs one page's jobs in turn, spaced by the
+    // default page interval (first job now, later jobs delayed); no
+    // fake countdown is shown, and no exact time is promised.
+    const skippedBefore=plan?.skipped||[];
+    try{
+      const payload={ids};
+      if(method==='jobs:run-now'){
+        const chosenJobs=ids.map(id=>state.jobs.find(j=>j.id===id)).filter(Boolean);
+        const hasOwnIntervals=chosenJobs.some(j=>j.intervalMinutes!==undefined&&j.intervalMinutes!==null&&Number.isFinite(Number(j.intervalMinutes)));
+        if(!hasOwnIntervals)payload.intervalMinutes=defaultInterval;
+      }
+      const r=await perform(method,payload,'');
+      const s=summarizeStartResult(r,ids,skippedBefore);
+      const failedText=s.failed.length?`，${s.failed.length} 条无法启动：${s.failed.map(f=>f.error||f.id).join('；')}`:'';
+      const skippedText=s.skipped.length?`；跳过 ${s.skipped.length} 条（${[...new Set(s.skipped.map(x=>x.reason))].join('；')}）`:'';
+      notify(`${method==='jobs:run-now'?'已请求立即执行':'已请求启动'} ${s.requested} 条：已启动 ${s.started} 条${failedText}${skippedText}${extra}`);
+    }catch(e){notify(e.message,'error');}
+  }
+  const CLEANUP_LABEL={queued:'排队等待',armed:'待发布',paused:'已暂停',canceled:'已取消',failed:'提交前失败'};
+  async function cleanupByStatus(statuses,ids,allowed){
+    const plan=cleanupPlan(state.jobs,ids||[],statuses,allowed);
+    if(!plan.ids.length){notify(plan.skipped.length?`没有可清理的排帖，跳过 ${plan.skipped.length} 条（${[...new Set(plan.skipped.map(x=>x.reason))].join('；')}）`:'没有可清理的排帖','warn');return;}
+    if(!(await confirm(`将清理 ${plan.ids.length} 条${statuses.map(s=>CLEANUP_LABEL[s]||s).join('、')}排帖（只删排帖行，帖文库、专页、小组、账号与发布记录不受影响）。${plan.skipped.length?`另有 ${plan.skipped.length} 条不符合清理条件，已跳过。`:''}确定吗？`,{title:'清理排帖',confirmLabel:'确认清理',danger:true})))return;
+    try{const r=await perform('jobs:cleanup-by-status',{statuses,ids:plan.ids},'');const skipped=r?.skipped?.length?r.skipped:plan.skipped;notify(`已清理 ${r?.deleted??plan.ids.length} 条排帖${skipped.length?`，跳过 ${skipped.length} 条`:''}；只删排帖行，发布记录不受影响，仍可防止重发。`)}catch(e){notify(e.message,'error');}
+  }
+  async function archiveJobs(ids,statuses){
+    const plan=archivePlan(state.jobs,ids||[],statuses);
+    if(!plan.ids.length){notify('没有可归档的排帖','warn');return;}
+    try{const r=await perform('jobs:archive',{ids:plan.ids},'');const skipped=r?.skipped?.length?r.skipped:plan.skipped;notify(`已归档 ${r?.archived??plan.ids.length} 条排帖${skipped.length?`，跳过 ${skipped.length} 条`:''}：提交记录与防重发标记已保留，不会重发。`)}catch(e){notify(e.message,'error');}
+  }
+  // V8.1.11 C1 路 (P1-2): 新口径批量清理。plan 由 v8111Plan 算好
+  // (只含可删行的 id, 其余进 skipped 并带原因); 后端
+  // jobs:cleanup-by-status 再按 domain.cjs classifyJobCleanup 校验
+  // 一遍, 只删任务行, 记录/素材/专页小组绝不动。
+  async function cleanupV8111(plan,label){
+    if(!plan.ids.length){notify(plan.skipped.length?`没有可清理的${label}排帖，跳过 ${plan.skipped.length} 条（${[...new Set(plan.skipped.map(x=>x.reason))].join('；')}）`:`没有可清理的${label}排帖`,'warn');return;}
+    if(!(await confirm(`将清理 ${plan.ids.length} 条${label}排帖（只删排帖行，帖文库、专页、小组、账号与发布记录不受影响；已提交但未确认链接的任务不会被删）。${plan.skipped.length?`另有 ${plan.skipped.length} 条不符合清理条件，已跳过。`:''}确定吗？`,{title:`清理${label}排帖`,confirmLabel:'确认清理',danger:true})))return;
+    try{
+      const statuses=[...new Set(state.jobs.filter(j=>plan.ids.includes(j.id)).map(j=>j.status))];
+      const r=await perform('jobs:cleanup-by-status',{statuses,ids:plan.ids},'');
+      const skipped=r?.skipped?.length?r.skipped:plan.skipped;
+      notify(`已清理 ${r?.deleted??plan.ids.length} 条${label}排帖${skipped.length?`，跳过 ${skipped.length} 条`:''}；只删排帖行，发布记录不受影响，仍可防止重发。`);
+      setSelected(selected.filter(id=>!(r?.deletedIds||plan.ids).includes(id)));
+    }catch(e){notify(e.message,'error');}
+  }
+  async function activateLegacy(){
+    // 确认后才调 jobs:activate-legacy；主进程再核一次绑定 / 小组池 /
+    // 已发布记录，任一项不过就跳过并上报，绝不静默放进执行队列。
+    const r=await perform('jobs:activate-legacy',{ids:legacy.activatable.map(j=>j.id)},'');
+    const done=r?.activatedCount??r?.activated?.length??legacy.activatableCount;
+    const skipped=r?.skippedCount??r?.skipped?.length??0;
+    notify(`已激活 ${done} 条旧排帖${skipped?`，跳过 ${skipped} 条（见弹窗原因）`:''}；已激活的任务到计划时间自动执行`);
+    setShowLegacy(false);
+  }
+  async function cleanupSelected(){
+    const plan=selectedCleanup;
+    if(!selected.length){notify('请先勾选要清理的排帖','warn');return;}
+    if(!plan.ids.length){notify(`所选 ${selected.length} 条都不可清理，已全部跳过（${[...new Set(plan.skipped.map(x=>x.reason))].join('；')}）`,'warn');return;}
+    if(!(await confirm(`所选 ${selected.length} 条中 ${plan.ids.length} 条可清理（排队等待 / 已取消 / 提交前失败），其余 ${plan.skipped.length} 条跳过。只删排帖行，发布记录不受影响。确定吗？`,{title:'清理已选排帖',confirmLabel:'确认清理',danger:true})))return;
+    try{const r=await perform('jobs:cleanup-by-status',{statuses:['queued','canceled','failed'],ids:plan.ids},'');const skipped=r?.skipped?.length?r.skipped:plan.skipped;notify(`已清理 ${r?.deleted??plan.ids.length} 条排帖，跳过 ${skipped.length} 条；发布记录不受影响。`);setSelected(selected.filter(id=>!plan.ids.includes(id)))}catch(e){notify(e.message,'error');}
+  }
+  return <div className="schedule-view"><SectionHead eyebrow="PUBLISHING CALENDAR" title="专页排帖" description={`所有时间按 ${state.settings.timezone} 显示。新建排帖默认已启用，到计划时间自动执行。`} actions={<Button variant="primary" icon="plus" onClick={()=>navigate('library')}>安排新帖文</Button>}/><SchedulerSummaryBar panel={panel} nowMs={nowMs}/><LegacyActivationBanner legacy={legacy} onOpen={()=>setShowLegacy(true)}/>{showLegacy&&<Modal title="激活旧排帖" description="只激活下面列出的旧排帖（状态仍为“排队等待”的旧版本任务）。确认后改为已启用，到计划时间自动执行；取消则什么都不改。" onClose={()=>setShowLegacy(false)} onSubmit={activateLegacy} submitLabel={`确认激活 ${legacy.activatableCount} 条`} submitVariant="primary"><div className="stack"><p>将激活 <strong>{legacy.activatableCount} 条</strong>旧排帖：</p><div className="schedule-preview">{legacy.activatable.map((job,i)=><div key={job.id} className="row"><small>{i+1} · {state.pages.find(p=>p.id===job.page)?.name||job.page} → {job.target==='@page'?'专页主页':state.groups.find(g=>g.id===job.target)?.name||job.target}</small><span className="spacer"/><small>{displayDateTime(job.time,state.settings.timezone)}</small></div>)}</div>{legacy.notActivatableCount>0&&<Note tone="warning">另有 {legacy.notActivatableCount} 条不可激活，不会改动：{legacy.notActivatable.slice(0,5).map(j=>`${j.id.slice(0,12)}…（${j.reason}）`).join('；')}{legacy.notActivatableCount>5?`……等 ${legacy.notActivatableCount} 条`:''}</Note>}</div></Modal>}<div className="schedule-stats-row">{[['等待定时',panel.counts.pending],['正在执行',panel.counts.running],['待核查',panel.counts.needsReview],['已发布',panel.counts.posted],['发布失败',panel.counts.failed]].map(([label,value])=><div className="schedule-stat" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><Card className="schedule-list-card"><div className="toolbar pad"><select aria-label="筛选排帖专页" value={page} onChange={e=>{setPage(e.target.value);setSelected([])}}><option value="">全部专页</option>{state.pages.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><select aria-label="筛选排帖状态" value={status} onChange={e=>{setStatus(e.target.value);setSelected([])}}><option value="active">未完成任务</option><option value="all">所有任务</option>{['draft','queued','armed','waiting_interval','paused','awaiting_review','rechecking','needs_review','posted','failed','canceled'].map(s=><option key={s} value={s}>{humanStatus(s)}</option>)}</select><span className="spacer"/><Button icon="trash" variant="small ghost" disabled={!deadCount} onClick={async()=>{if(!(await confirm(`将清理 ${deadCount} 条已完成、已取消或失败的排帖（发布记录不受影响，仍可防止重发）。确定吗？`,{title:'一键清理排帖',confirmLabel:'确认清理',danger:true})))return;try{const r=await perform('jobs:cleanup',{});notify(`已清理 ${r?.deleted||0} 条排帖`)}catch(e){notify(e.message,'error')}}}>一键清理{deadCount?`（${deadCount} 条）`:''}</Button><Button icon="pause" variant="small" disabled={!stoppable.length} onClick={()=>run('jobs:stop',{ids:stoppable.map(j=>j.id)},'已请求暂停所选任务')}>暂停{selected.length?'所选':'列表任务'}</Button><Button icon="play" variant="small ghost" disabled={!startable.length} onClick={()=>startJobs('jobs:run',startable.ids,startable,reviewStartable.length?`；其中 ${reviewStartable.length} 条为人工确认模式，只做浏览器准备、不会自动点击发布`:'')}>启动定时 {startable.ids.length} 条</Button><Button icon="play" variant="primary small" disabled={!runNow.ids.length} title="按专页间隔顺次执行：首条立即执行，后续延后" onClick={()=>startJobs('jobs:run-now',runNow.ids,runNow)}>立即执行 {runNow.ids.length} 条</Button></div>{runNow.ids.length>1&&<p className="muted pad">立即执行将按专页间隔顺次执行：首条立即执行，后续同专页任务按默认间隔（{defaultInterval} 分钟）延后；不同专页互不影响。具体执行时间以后端调度为准，不做倒计时。</p>}<div className="toolbar pad cleanup-bar"><span><small>批量管理 · 只删排帖行，帖文库、专页、小组、账号与发布记录不受影响</small></span><span className="spacer"/><Button icon="trash" variant="small ghost" disabled={!queuedCount} onClick={()=>cleanupByStatus(['queued'])}>一键清理排队等待{queuedCount?`（${queuedCount} 条）`:''}</Button><Button icon="trash" variant="small ghost" disabled={!canceledCount} onClick={()=>cleanupByStatus(['canceled'])}>一键清理已取消{canceledCount?`（${canceledCount} 条）`:''}</Button><Button icon="trash" variant="small ghost" disabled={!preSubmitFailedPlan.ids.length} onClick={()=>cleanupV8111(preSubmitFailedPlan,'提交前失败')}>一键清理提交前失败{preSubmitFailedPlan.ids.length?`（${preSubmitFailedPlan.ids.length} 条）`:''}</Button><Button icon="folder" variant="small ghost" disabled={!reviewCount} onClick={()=>archiveJobs([],['needs_review','awaiting_review'])}>一键归档待核查{reviewCount?`（${reviewCount} 条）`:''}</Button><Button icon="trash" variant="small ghost" disabled={!reviewPlan.ids.length} onClick={()=>cleanupV8111(reviewPlan,'待核查')}>一键清理全部待核查{reviewPlan.ids.length?`（${reviewPlan.ids.length} 条）`:''}</Button><Button icon="trash" variant="small ghost" disabled={!selectedReviewPlan.ids.length} onClick={()=>cleanupV8111(selectedReviewPlan,'选中的待核查')}>清理选中的待核查{selected.length?`（${selectedReviewPlan.ids.length} 条可清理）`:''}</Button><Button icon="trash" variant="small ghost" disabled={!pendingStartPlan.ids.length} onClick={()=>cleanupV8111(pendingStartPlan,'待启动')}>一键清理待启动{pendingStartPlan.ids.length?`（${pendingStartPlan.ids.length} 条）`:''}</Button><Button icon="trash" variant="small ghost" disabled={!pausedPlan.ids.length} onClick={()=>cleanupV8111(pausedPlan,'已暂停')}>一键清理已暂停{pausedPlan.ids.length?`（${pausedPlan.ids.length} 条）`:''}</Button><Button icon="trash" variant="small" disabled={!selected.length||!selectedCleanup.ids.length} onClick={cleanupSelected}>清理已选{selected.length?`（${selectedCleanup.ids.length} 条可清理）`:''}</Button><Button icon="trash" variant="small" disabled={!selectedNonRunningPlan.ids.length} onClick={()=>cleanupV8111(selectedNonRunningPlan,'选中的非运行任务')}>清理已选非运行任务{selected.length?`（${selectedNonRunningPlan.ids.length} 条可清理）`:''}</Button></div>{blocked.length>0&&<p className="muted pad">其中 {blocked.length} 条待核查（需先到 Facebook 核对并回填实际发布链接，或取消后重新安排），无法启动。</p>}<Table headers={[<input type="checkbox" aria-label="选择当前任务列表" checked={!!rows.length&&rows.every(j=>selected.includes(j.id))} onChange={e=>setSelected(e.target.checked?rows.map(j=>j.id):[])}/>, '计划时间','内容快照','专页 / 发布位置','账号与方式','状态','操作']} empty={!rows.length&&<Empty icon="calendar" title="这个范围还没有排帖" description="在帖文库里选一条帖文，点“排帖”，即可安排到这里。" action={<Button onClick={()=>navigate('library')}>前往帖文库</Button>}/>}>
+      {rows.map(job=>{const pageItem=state.pages.find(p=>p.id===job.page),group=state.groups.find(g=>g.id===job.target),account=state.accounts.find(a=>a.id===job.account);const accountChain=(Array.isArray(job.accounts)&&job.accounts.length?job.accounts:[job.account]).map(id=>state.accounts.find(a=>a.id===id)?.name||id);const record=state.records.find(r=>r.post===job.post&&r.page===job.page&&r.target===job.target);const recordLink=record?.link||'';const isPageRestricted=job.status==='paused'&&(job.restrictedReason==='page_restricted'||/专页受限/.test(job.error||''));const isRetryCountdown=job.status==='waiting_interval'&&job.retryPending===true;const rawReason=deriveWaitReason(job,{nowMs,schedulerEnabled:panel.enabled,schedulerPaused:panel.paused,...(blockers.get(job.id)||{})});const reason=rawReason?{...rawReason,text:formatReasonTimes(rawReason.text,state.settings.timezone)}:null;const countdown=deriveJobCountdown(job,{nowMs,reasonText:reason?.text||'',intervalReadyAtMs:(blockers.get(job.id)||{}).intervalReadyAtMs??null});const expectedMs=expectedStartMs(job);const planMs=Date.parse(job.time);return <tr key={job.id}><td><input type="checkbox" aria-label="选择此任务" checked={selected.includes(job.id)} onChange={()=>setSelected(toggleList(selected,job.id))}/></td><td><ScheduleTime value={job.time} zone={state.settings.timezone}/>{Number.isFinite(expectedMs)&&Number.isFinite(planMs)&&expectedMs!==planMs&&<small className="muted job-expected">预计 {displayDate(new Date(expectedMs).toISOString(),state.settings.timezone)}</small>}</td><td><button className="asset-cell" onClick={()=>openModal({type:'job',job})}><Media id={job.assetThumbMedia||job.assetComposite||(job.assetMime?.startsWith('image/')?job.assetMedia:'')}/><span><strong className="clamp2">{job.caption||'无引导语的素材帖'}</strong><small>{job.post}</small></span></button></td><td><strong>{pageItem?.name||job.page}</strong><small>{job.target==='@page'?'专页主页':group?.name||job.target}</small></td><td>{account?.name||'未绑定账号'}{accountChain.length>1&&<small>备用：{accountChain.slice(1).join('、')}</small>}<small>{job.mode==='automatic'?'校验身份后自动提交':'浏览器准备 / 人工确认'}</small></td><td>{isPageRestricted?<Badge tone="red">专页受限 · 已关闭</Badge>:isRetryCountdown?<Badge tone="orange">失败换号重试（第 {job.retryCount||1} 次）</Badge>:job.restrictedReason==='page_restricted'&&job.status==='needs_review'?<Badge tone="orange">专页受限 · 待核查</Badge>:<Status value={job.status}/>}{!isPageRestricted&&<JobCountdown job={job} nowMs={nowMs} reasonText={reason?.text||''} intervalReadyAtMs={(blockers.get(job.id)||{}).intervalReadyAtMs??null}/>}{isPageRestricted?<small className="muted wait-reason">任务已结束，除非下次手动开启</small>:(isRetryCountdown&&reason?<small className="muted wait-reason">{reason.text}</small>:(reason&&!['waiting','interval','due-blocked','running'].includes(countdown.kind)&&<small className="muted wait-reason">{reason.text}</small>))}{!isPageRestricted&&job.error&&(!reason||(reason.code!=='failed'&&reason.text!==job.error))&&<small className="inline-error clamp2" title={job.error}>{job.error}</small>}</td><td><div className="row wrap job-actions">{rowActions(job).includes('edit')&&<IconButton icon="edit" label="修改计划时间" onClick={()=>openModal({type:'jobtime',job})}/>}
+<IconButton icon="eye" label="查看任务内容" onClick={()=>openModal({type:'job',job})}/>
+{isRetryCountdown&&<Button variant="small primary" onClick={()=>startJobs('jobs:run-now',[job.id],{ids:[job.id],skipped:[],requested:1})}>立即换号重试</Button>}
+{isRetryCountdown&&<Button variant="small ghost" onClick={()=>run('jobs:update',{id:job.id,patch:{cancelAutoRetry:true}},'已停止本条排帖的自动换号重试')}>停止自动重试</Button>}
+{!isRetryCountdown&&(rowActions(job).includes('start')||rowActions(job).includes('resume')||rowActions(job).includes('rerun'))&&<Button variant="small" onClick={()=>startJobs(job.mode==='automatic'?'jobs:run-now':'jobs:run',[job.id],job.mode==='automatic'?runNowPlan([job],[]):startPlan([job],[]))}>{isPageRestricted?'手动开启':job.status==='paused'?'恢复':job.status==='failed'?'重新执行':'启动'}</Button>}
+{job.mode==='review'&&['queued','paused','failed','armed'].includes(job.status)&&!requiresLinkCheck(job)&&<Button variant="small ghost" title="明确改为自动发布后才会点击发布按钮" onClick={()=>run('jobs:update',{id:job.id,patch:{mode:'automatic'}},'已将这条排帖改为自动发布')}>改为自动发布</Button>}
+{rowActions(job).includes('pause')&&<Button variant="small" onClick={()=>run('jobs:stop',{ids:[job.id]},'已请求暂停')}>暂停</Button>}
+{rowActions(job).includes('stop')&&<Button variant="small" onClick={()=>run('jobs:stop',{ids:[job.id]},'已请求停止，安全结束后可清理')}>请求停止</Button>}
+{job.status==='needs_review'&&job.submissionAttemptedAt&&<Button variant="small" onClick={()=>run('jobs:recover-link',{id:job.id},'已立即开始读取帖文链接（直接在新标签页或独立浏览器打开，无需排队等待；只读不重发）')}>读取已打开帖文链接</Button>}
+{rowActions(job).includes('recheck')&&<Button variant="small" onClick={()=>run('jobs:recheck-link',{id:job.id},'已立即开始重新核查链接（无需等待其他发布队列，待审核帖文将自动返回成功；只核对不重发）')}>重新核查链接</Button>}
+{job.status!=='canceled'&&<IconButton icon="link" label="回填实际发布链接" onClick={()=>openModal({type:'record',job})}/>}
+{rowActions(job).includes('view-link')&&<Button variant="small ghost" disabled={!recordLink} onClick={()=>run('external:open',{url:recordLink})}>查看链接</Button>}
+{rowActions(job).includes('archive')&&<Button variant="small ghost" onClick={()=>archiveJobs([job.id])}>归档</Button>}
+{rowActions(job).includes('cleanup')&&<Button variant="small ghost" onClick={()=>cleanupByStatus(['canceled'],[job.id])}>清理</Button>}
+{rowActions(job).includes('delete')&&<IconButton icon="trash" label="删除排帖" onClick={()=>cleanupByStatus([job.status],[job.id],ROW_DELETABLE_STATUSES)}/>}
+{(rowActions(job).includes('cancel')||['queued','armed','paused','failed'].includes(job.status))&&<IconButton icon="close" label="取消排帖" disabled={['posted','running','canceled'].includes(job.status)} onClick={async()=>{if(await confirm(requiresLinkCheck(job)?'请先到 Facebook 核对是否已经发布。取消只停止软件任务，不会删除或撤回 Facebook 帖子。确认放弃这条任务？取消后旧任务不能重启。':'取消这条排帖？旧任务不能重启；需要时可回帖文库重新安排。',{title:'取消排帖',confirmLabel:'确认取消',danger:true}))run('jobs:update',{id:job.id,patch:{status:'canceled'}},'排帖已取消')}}/>}</div></td></tr>})}
+    </Table></Card><SchedulerStatusPanel panel={panel} nowMs={nowMs}/></div>;
+}
+
+export function JobDetails({job,onClose,openModal}) {const{state,run}=useMuse();const page=state.pages.find(p=>p.id===job.page),group=state.groups.find(g=>g.id===job.target);const accountChain=(Array.isArray(job.accounts)&&job.accounts.length?job.accounts:[job.account]).map(id=>state.accounts.find(a=>a.id===id)?.name||id);const rawWaitReason=deriveWaitReason(job,{nowMs:Date.now(),schedulerEnabled:state.settings.schedulerEnabled!==false});const waitReason=rawWaitReason?{...rawWaitReason,text:formatReasonTimes(rawWaitReason.text,state.settings.timezone)}:null;return <div className="stack"><div className="detail-meta"><Status value={job.status}/><span>{page?.name||job.page} → {job.target==='@page'?'专页主页':group?.name||job.target}</span><span>{displayDate(job.time,state.settings.timezone)}</span></div>{waitReason&&<small className="muted">未执行原因：{waitReason.text}</small>}<small className="muted">发帖账号：{accountChain[0]||'未绑定账号'}{accountChain.length>1?`（首选） · 备用：${accountChain.slice(1).join('、')}`:''} · 同一帖文只发一次</small>
+      <div className="post-meta-lines"><small>计划时间：{job.time?displayDateTime(job.time,state.settings.timezone):'—'}</small><small>同专页发布间隔：{job.intervalMinutes!==undefined&&job.intervalMinutes!==null&&Number.isFinite(Number(job.intervalMinutes))?`${job.intervalMinutes} 分钟（本批设定）`:`${state.settings.defaultPageIntervalMinutes ?? state.settings.publishIntervalMinutes ?? 15} 分钟（配置默认）`}</small><small>实际开始：{job.startedAt?displayDateTime(job.startedAt,state.settings.timezone):'—'}</small><small>实际发布：{job.publishedAt?displayDateTime(job.publishedAt,state.settings.timezone):job.finishedAt?displayDateTime(job.finishedAt,state.settings.timezone):'—'}</small>{job.delayReason&&<small>延迟原因：{formatReasonTimes(job.delayReason,state.settings.timezone)}</small>}</div><div className="row wrap"><Button icon="globe" variant="small" onClick={()=>run('accounts:open',{id:job.account,url:`https://www.facebook.com/${encodeURIComponent(job.page)}`},'已加入专页预览队列')}>查看发布专页</Button>{job.target!=='@page'&&<Button icon="globe" variant="small" onClick={()=>run('accounts:open',{id:job.account,url:`https://www.facebook.com/groups/${encodeURIComponent(job.target)}`},'已加入小组预览队列')}>查看目标小组</Button>}<Button icon="eye" variant="small" onClick={()=>run('accounts:focus',{id:job.account})}>查看操作窗口</Button></div><Note>可先在真实浏览器审阅专页、小组规则及发帖内容。预览操作排队执行，不会自动产生互动。</Note>{job.legacyComposite&&<Note tone="warning">历史拼接图任务：排帖时保存的是 V8.1.8 的上下拼接图；彩色背景模式下该拼接图不再用于发布，如需发布请取消后按彩色背景模式重新排帖。</Note>}{isColorBgJob(job)&&<ColorBgAssist job={job} post={state.posts.find(p=>p.id===job.post)} />}<div className="row wrap"><Badge>{publishModeLabel(job.publishMode||resolvePublishModeForView({bgId:job.bgId,foreign:job.caption,mediaId:job.originalMediaId||job.assetMedia,compositeMedia:job.assetComposite}))}</Badge>{job.bgId&&<Badge tone="blue">背景样式 ID {job.bgId}</Badge>}{job.originalMediaId&&<Badge>原始图片 {job.originalMediaId.slice(0,12)}…</Badge>}</div><div className="post-detail-layout"><Media id={job.legacyComposite?(job.originalMediaId||''):(job.assetThumbMedia||(job.publishMode==='local_composite'?job.assetComposite:'')||(job.assetMime?.startsWith('image/')?job.assetMedia:''))}/><div><h3>排帖时保存的正文</h3><div className="caption-block">{job.caption||'此排帖不附加引导语。'}</div>{job.assetZh&&<><h4>中文参考</h4><p>{job.assetZh}</p></>}{job.promo&&<><h4>推广链接</h4><p className="break-all">{job.promo}</p></>}<div className="row wrap"><Button icon="copy" variant="small" onClick={()=>run('clipboard:copy',{text:(job.caption||'')+(job.promo?'\n'+job.promo:'')},'正文已复制')}>复制正文</Button>{(job.originalMediaId||job.assetMedia)&&<Button icon="download" variant="small" onClick={()=>run('media:download',{mediaId:job.publishMode==='local_composite'?job.assetComposite:(job.originalMediaId||job.assetMedia)})}>另存素材</Button>}{job.assetDrive&&<Button icon="globe" variant="small ghost" onClick={()=>run('external:open',{url:job.assetDrive.includes('://')?job.assetDrive:`https://drive.google.com/file/d/${job.assetDrive}/view`})}>打开排帖素材来源</Button>}</div></div></div>{job.error&&<Note tone="warning">{job.error}</Note>}{job.status==='needs_review'&&job.reviewCandidates?.length>0&&<div className="stack"><h3>已发现的待核查帖文链接（未确认）</h3><Note tone="warning">这些链接来自提交后的新候选，或旧任务当前目标页面中的可见帖文，不一定属于本次排帖。请打开后核对原图、作者及发布时间，确认正确才保存，不会重发。</Note>{job.reviewCandidates.map((candidate,i)=><div className="stack" key={candidate.link}><small className="break-all">候选 {i+1} · {candidate.source==='visible-feed-review'?'旧任务页面候选':'提交后新候选'} · {candidate.authorMatched?'作者匹配':'作者未确认'} · {candidate.mediaCount} 张媒体 · {candidate.recent?'近期时间标记':'时间未确认'}</small><code className="break-all">{candidate.link}</code><div className="row wrap"><Button icon="globe" variant="small" onClick={()=>run('accounts:open',{id:job.account,url:candidate.link},'已加入候选帖文核对队列')}>打开候选帖文</Button><Button icon="link" variant="small" onClick={()=>openModal({type:'record',job:{...job,reviewCandidateLink:candidate.link}})}>核对后回填</Button></div></div>)}</div>}<Note>{requiresLinkCheck(job)?'这条任务已经进入发布确认阶段。请核查原帖子并回填真实链接；如果决定放弃，核对浏览器后可在排帖列表中显式取消。':'这里显示创建排帖时的内容。要改用新文案或新素材，请取消未执行的任务，再回帖文库重新安排。'}</Note><div className="row"><Button icon="globe" onClick={()=>run('jobs:prepare',{id:job.id},'已启动浏览器准备任务')} disabled={!['queued','paused','failed'].includes(job.status)||requiresLinkCheck(job)}>打开浏览器准备</Button>{job.status==='needs_review'&&job.submissionAttemptedAt&&<Button variant="primary" icon="link" onClick={()=>run('jobs:recover-link',{id:job.id},'已立即开始读取帖文链接（直接在新标签页或独立浏览器打开，无需排队等待；只读不重发）')}>读取已打开帖文链接</Button>}{job.status==='needs_review'&&job.submissionAttemptedAt&&<Button icon="refresh" onClick={()=>run('jobs:recheck-link',{id:job.id},'已立即开始重新核查链接（无需等待其他发布队列，待审核帖文将自动返回成功；只核对不重发）')}>重新核查链接</Button>}{job.status==='needs_review'&&<Button icon="x" variant="small ghost" onClick={()=>run('browser:close-review-window',{id:job.id},'已请求关闭待核查窗口（不占并发名额，不影响核查记录与防重发标记）')}>关闭待核查窗口</Button>}<Button icon="link" onClick={()=>openModal({type:'record',job})}>手动回填链接</Button></div></div>;}

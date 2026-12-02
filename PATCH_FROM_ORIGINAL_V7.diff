@@ -1,0 +1,1364 @@
+diff --git a/BUILD_GUIDE.md b/BUILD_GUIDE.md
+index 0060c12..6628aee 100644
+--- a/BUILD_GUIDE.md
++++ b/BUILD_GUIDE.md
+@@ -5,7 +5,7 @@
+ 完整解压源码 ZIP，双击项目根目录的 **`build_windows.bat`**。构建成功后，安装文件位于：
+ 
+ ```text
+-Muse_Publish_V7\release\MusePublish-Setup-7.0.0.exe
++Muse_Publish_V7\release\MusePublish-Setup-7.2.0.exe
+ ```
+ 
+ 用这个 `Setup` 文件安装，安装完成后从桌面或开始菜单打开 **Muse Publish V7**。`release\win-unpacked\MusePublish.exe` 是构建时的免安装目录程序，必须和旁边的资源一起使用，不能只拿出一个 EXE。
+@@ -136,7 +136,7 @@ npm test
+ 
+ ### 安装器在哪里？
+ 
+-看项目目录的 `release\MusePublish-Setup-7.0.0.exe`。如果 BAT 显示失败，先检查 `build_all.log`，不要把旧文件夹里残留的 EXE 当成本次成功的新包。第 7 步失败时安装器可能已经存在，但脚本不会把未经本机启动检查通过的产物报告为成功。
++看项目目录的 `release\MusePublish-Setup-7.2.0.exe`。如果 BAT 显示失败，先检查 `build_all.log`，不要把旧文件夹里残留的 EXE 当成本次成功的新包。第 7 步失败时安装器可能已经存在，但脚本不会把未经本机启动检查通过的产物报告为成功。
+ 
+ ### 一双击就退出或黑屏
+ 
+diff --git a/README.md b/README.md
+index 28baf3f..d364d07 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,4 @@
+-# Muse Publish · Facebook 发帖管家 V7.0
++# Muse Publish · Facebook 发帖管家 V7.2.0
+ 
+ 这是一个可在 Windows 上构建安装包的本地桌面项目，用于管理多个 Facebook 专页、小组、账号、素材、排帖和互动记录。主界面在 Electron 软件窗口中运行，普通数据写入本机 SQLite，账号凭据由操作系统加密保存。
+ 
+diff --git a/SOURCE_SHA256SUMS.txt b/SOURCE_SHA256SUMS.txt
+deleted file mode 100644
+index 32b671f..0000000
+--- a/SOURCE_SHA256SUMS.txt
++++ /dev/null
+@@ -1,73 +0,0 @@
+-2e1de04496efd60edd0e01220ed6ba266e3f720078d0a5ca17a5ad896b08b589  .gitignore
+-92d04585d0db2ef2139d8b14a67b14ef065d733c7b8d0f289f79fbbfa7fbab1a  ARCHITECTURE.md
+-29f977b378253b38697d259207976e07d5f35934a7d683206d334fcc4a94b16e  BUILD_GUIDE.md
+-d4ed8b67bc23316add1b0bed627e0cdef63ea1a9b3238baad1672e2fde2bb2c1  README.md
+-180979042a8653058cefa116351ad8620c4343de7289983e7bd3d8d08d5ffab3  START_HERE.txt
+-e6dee99ba690cb18f67022eda7ebc2dffc6928a8e4277aff6eabcbf1ebae5921  THIRD_PARTY_NOTICES.md
+-06b4bd7e981ef6b11bf74990e7f10a2a841e0def24d197a7dab01f56a0382ea3  VALIDATION.md
+-0a52d79cb694f455482dc925a1da15a51a7fa645e5367eacb34467c9664f45d9  assets/app.ico
+-a0c48d0a28956cb219d37da6ad92c473ab83c83e8e0227790ae2f10c6b9c35fa  assets/app.png
+-442db63ce45c2cb61275c7771becbf36013329352b5c533b5787c29322c5eb95  assets/background_catalog.json
+-99f738c64a5f757febe0a9bd3f419fd3a2d4c7e6947593e8be6b77ad7d7d2d1d  assets/picker-observer.js
+-4521b0a1eacb84e70beaa2e7e8da24a367fbb2265b7656020bb958b3fae48991  assets/thumbnail.html
+-4d5cb05e0b88ca909277885cbbcfe8ab79ef555027ddc293b3f3ee3946268632  assets/thumbnail.js
+-51220f17624a9a89500c77950954902d3c656ef8504de206f9efc6559c96a89d  build_windows.bat
+-af6cff9d69bd88080bede6586cb18695b416e01877d0c5fb9d1857d6f6321af9  dist/renderer/app.css
+-cd6f027fdb730c5c0a0d465ccd6f92822e093a39374c8aa19640ae4d547b962e  dist/renderer/app.js
+-d2b158a19f16f145110ccd3c1911521e5be3c51c008605e00c1588528f0219a2  dist/renderer/index.html
+-d2b158a19f16f145110ccd3c1911521e5be3c51c008605e00c1588528f0219a2  index.html
+-5688c243de7d635dd0c271e98698191aea7e467034c3045c97702a27d8a41c02  package-lock.json
+-a3a6d7b6a742edb433d7dab7977529d4648f406f69004a4eb1755038c545a51c  package.json
+-315e960a34697c620f36107c861e21bcd55ecb9aa0c64d396de1eeed34c9dc13  reports/desktop-ui.json
+-2d18662ab631f529b84c774e1a52dd544f8c81db7ee2c139bbde1f6d77299fdf  reports/packaged-desktop.json
+-59053bf0b9e3132d14cb6ed3c932f87e8ffce05b8c19b573c4a02373dcc83321  reports/unit-tests.log
+-87b5754ee4e0155bbab601764df632c70fecdceb03856a97cecbc3aea34b7990  scripts/build-renderer.cjs
+-589048f01f6ba886aa09dd3d036210f6ef52d065b2b5e9ddfc78fa6451638212  scripts/check.cjs
+-dc1c57f7daec35e25579237c372273fe65e19c35d5cf3dc69c02793ac3f4cd66  scripts/prepare-node.ps1
+-ef03aaf2de4e640003a3b9c6531ff01d346b742cff8f191b61c0189fd9a73b0b  scripts/prepare-tools.cjs
+-1b0a4fd86da5de8537cbdc94b91189eb3cdf88793177d14316ff43fa429f586a  scripts/renderer-smoke.cjs
+-4683ffbd34b3b3911bfe38854b575509e6f7afdad55a6cadd32bbdaceae4ba31  scripts/selftest.cjs
+-bf2a11545ce9decee00f51ba83d799105e57099079b36eab98157975d0a5df4a  scripts/smoke-packaged.cjs
+-c7277369099f69b0b6395987c9c5ae600a3a6baceb5a32263ea9e00de673194a  src/main/ai.cjs
+-31974390319f26ca96ff9fca550fbb69534776584f4159eaf3b6979e70751a7d  src/main/background-preload.cjs
+-b2d6b1e4a0edd10e8ff844cb6d3d8c4572b23eed43fe3462984b920c31265511  src/main/backups.cjs
+-bf4920489b740a14cb774dd99e4bf8fa82b308e40c41c17eeea31a97669323d9  src/main/browser-selectors.cjs
+-de1538ed44e560175e0ea7089fbdc4333dc9a45f6132efd8033d42de8630c375  src/main/browser.cjs
+-d48e8e6db9e88dbd34245f4a29365be61bbb0c71c550f09602cc656ced8dcc79  src/main/domain.cjs
+-9f2793a6357f2762bdc5e5814637cc328b1cc9b677de3d6b7bbf742c9d8cf193  src/main/google.cjs
+-632ce708430894a645a0f617efa543336c100214a6064883fe3a00cb3a985fe8  src/main/image-tools.cjs
+-5dd09d252f558cedcddb80c209283a1691ee4220fe548e00c1472a810e774a6a  src/main/imports.cjs
+-2f626b45ad943ffa3c8711b9e352cefcece71e41e1dfee2fc5c08b9255948271  src/main/logger.cjs
+-0cc0ff17a7c5e71c7f746d79abd5ba3e196cbae34aef7eb3c11732bf48f7d8d8  src/main/main.cjs
+-08db8906db21cd71c71680f504c8f07e30153d36cee0b9b579ef19b18f0d5d79  src/main/media.cjs
+-0f6ff1552d0c5c42924acd0a3b73acfcc461d6823c7ff22ec60f36407ca6c8f9  src/main/network.cjs
+-99c4882c3d68c9e8512b45865754cd7301f97cc06080218bedd07803ea734cec  src/main/preload.cjs
+-b1b60e98200caef38e752a345f1cb7a4d56698ebcb14b52df516ddd947104031  src/main/protocol.cjs
+-c7c094d7e71e4b6cad49b52182d5f41c78438105781ec7a6e578c06c64120bec  src/main/scheduler.cjs
+-380d67b24aecea353d0941eee0962cd2fefe847352486f7079874125a1645b3d  src/main/store.cjs
+-334832a5622018e58b9604bb34ac1c6b159d12ae37f73dd582de2203febb7fcc  src/main/vault.cjs
+-1db9a07b8c24b82978767251a8cc3bd4b45bc5eeffb147e6114ae5442586a53a  src/renderer/App.jsx
+-201eaae067b3b72c0ba4e46a2117fc596711c8a4a9fa0677508e8b0d7d7d0365  src/renderer/Forms.jsx
+-463829d5708d9b7f77e74732450f36350b8f180aaabd409afd1cba5f94016dd3  src/renderer/Insights.jsx
+-0290b9003c706a1e324f906b0c0fe823f4c66e7be24f864eb007353ce9974cbb  src/renderer/Management.jsx
+-140a19f011721bbb192f9d395aadf9ee75e2c4e5921c0947145a5cbc8d23e5e9  src/renderer/Publishing.jsx
+-b0c2f5014e4c6f8115836c6823e02bd202154cf88cd80456a575c16ba2a4ffc5  src/renderer/Settings.jsx
+-3c4bdaee6099c21ad0f71f6875fd245d1f392992c1a4ee5dea1215d410e7c5cf  src/renderer/main.jsx
+-4ed46860521e2a1fd5a1d1dc698feeda5bc45ca17810762a876df36ca2dc4869  src/renderer/styles.css
+-e96c8c72d55df8800eed9d12becc5be84d16d17db678f9d1dd98366a6fbe9acf  src/renderer/time.mjs
+-240f635576bef360b151c1b61bc164695b0bf4b723f76d2fd472338cde5a065f  src/renderer/time.test.mjs
+-c8c5f735fb020fcdaa3ad299eaee3dabeb2b090a782cac4f1ca22634bfdf1dca  src/renderer/ui.jsx
+-e8119fde7a4810eace5e7b9e2beece13b5a5ab4b3b13d2247214a1159fdbf0aa  templates/accounts.csv
+-8672d1a736a246c0678c50c0ffe5cf9cafc307c1675190e64efddc1920b7444f  templates/backgrounds.csv
+-528839226d71bdb9aca47c94705f61a5a06dbee133ffb78500b0c4fc0893f1fe  templates/groups.csv
+-a5f8f7445434ba2850da43490ee4bd923211a7e666735f4cecdd2af4f90574f7  templates/pages.csv
+-d23425c0d9dde7e67cdfa368a66d05dca740395e1b4eb3e72895af593e8ae70f  templates/posts.csv
+-e2c9a9bedae43cd19fe0cf3de386cfb38778a4f4d73e5d1d5efd25954ee5494e  test_all.bat
+-deaa796d8108d94fa8c5eb2917e4533377cc471b3f3530b77e44eb15e09796d8  tests/backups.test.cjs
+-6d7f7cc0f2bf530619221a04db4b438b3ac8745590ea6956017a0f6333898436  tests/browser-dom.test.cjs
+-8bb24dd749a0877a3353e07b8214455bb7a34afc7901235aca9864b4c9a07b51  tests/browser-selectors.test.cjs
+-9cc0294aefb4271aa81e09cd85d1cf375d62c4cf4de483998f1201bb55c5c2e9  tests/browser-state.test.cjs
+-e8edcdbfd14999e657ca4d2572e93a6d492eb73317258ef86a6fa601827703c1  tests/core.test.cjs
+-35d3740b0f2f6d5cd5a96743e3217a8adfd963d100b97c248169a6aca4e10b3f  tests/protocol.test.cjs
+-50d3ba1a9cb47006b87d5bc4b67dc4057662bcc990fdee1356aefc3466ba1bde  tests/scheduler.test.cjs
+-cf87b02c3159cd878926d18e260a545f04287fa0dc9c1dd15aa2a7dc902c0d45  tests/services.test.cjs
+diff --git a/START_HERE.txt b/START_HERE.txt
+index 56dfb4c..505af59 100644
+--- a/START_HERE.txt
++++ b/START_HERE.txt
+@@ -1,32 +1,20 @@
+-﻿Muse Publish · Facebook 发帖管家 V7.0
+-
+-这是完整源码 + 一键打包工程。
+-
+-1. 把整个 ZIP 完整解压到可写文件夹，例如 C:\MusePublishV7。
+-2. 双击 build_windows.bat。首次打包需要联网下载依赖和桌面运行时。
+-3. 看到 BUILD SUCCEEDED 后，打开 release 文件夹。
+-4. 双击 MusePublish-Setup-7.0.0.exe 安装。
+-5. 从桌面或开始菜单的 Muse Publish V7 快捷方式打开软件。
+-
+-安装器的准确位置：
+-  本项目文件夹\release\MusePublish-Setup-7.0.0.exe
+-
+-不要只下载 BAT，也不要只拷贝 win-unpacked 中的一个 EXE。
+-不要双击 HTML 文件代替启动桌面软件。
+-
+-主数据保存位置：
+-  %LOCALAPPDATA%\MusePublishV7\data
+-
+-打包失败发这个文件：
+-  本项目文件夹\build_all.log
+-
+-运行异常可以在软件里点击“导出诊断文件”。
+-无法进入软件时，启动错误弹框会给出 startup.log 的位置。
+-
+-完整使用：README.md
+-安装与打包：BUILD_GUIDE.md
+-源码架构：ARCHITECTURE.md
+-已经做过的检查及未验证范围：VALIDATION.md
+-
+-旧 V6 数据请通过软件配置中心导入，保留旧目录。
+-账号密码、TOTP、Google 与 AI 密钥在软件中自行配置，源码不带你的秘密。
++Muse Publish V7.2.0 | 基于你提供的原始 V7 完整源码原地升级
++
++1. 请先在旧版“配置中心”导出工作区完整备份，并退出所有账号浏览器。
++2. 解压整个 V7.2.0 ZIP，不能只提取一个 BAT 或 index.html。
++3. Windows 10/11 x64：双击 build_windows.bat。首次编译需要联网安装 Node/Electron 和构建组件。
++4. 出现 BUILD SUCCEEDED 后，打开 release/MusePublish-Setup-7.2.0.exe 安装。
++5. 从桌面快捷方式运行。你的数据仍在 %LOCALAPPDATA%\MusePublishV7\data，不会自动删除或转换。
++6. “配置中心 → 工作区设置”中可开启真实浏览器弹窗、白色点击提示点、发布前预览与自动登录。
++7. 新排帖默认自动模式；旧排帖的 mode 不更改。任务仍须在“专页排帖”中明确点击启动，到点才执行。
++8. 登录账号时，软件用已在本机加密保存的账号凭据尝试登录和 TOTP 验证；遇到短信、设备批准或 CAPTCHA 会暂停。
++9. 专页头像按数字 ID 获取，需要在“配置中心 → 密钥与连接”设置有权限的 Token；无权限不会伪造头像。
++10. 如打包失败，将 build_all.log 发给我。若软件运行报错，用配置中心“导出诊断文件”。
++
++特别说明：
++- 源码路径、原 React UI / Google Drive / Sheets、Gemini/Groq、背景图库、素材缓存和备份模块均保留。
++- 旧数据库路径、结构版本（version=7）与 Electron appId 保持不变，避免覆盖或丢失数据。
++- 真实 Facebook 网页可能变化，不能保证所有登录/发布、2FA 或小组权限流程无人介入，更不能保证不触发平台限制。
++- 本压缩包不包含任何真实密码、TOTP 长期密钥、访问令牌或浏览器登录会话。不要把这些数据发到聊天里。
++- Windows 安装包需要在 Windows 电脑上构建，本次并未在 Windows 中生成或执行 EXE。
++更多细节：UPGRADE_V7_TO_V7_2.md、BUILD_GUIDE.md。
+diff --git a/UPGRADE_V7_TO_V7_2.md b/UPGRADE_V7_TO_V7_2.md
+new file mode 100644
+index 0000000..b4c30dd
+--- /dev/null
++++ b/UPGRADE_V7_TO_V7_2.md
+@@ -0,0 +1,43 @@
++# Muse Publish V7.2.0：原始 V7 工程增量升级
++
++## 来源与完整性
++
++基于本次用户上传的 `Muse_Publish_V7_Complete_Source (1).zip` 的实际 74 个工程文件修改；保留 `src/main`、`src/renderer`、五类导入模板、备份、Google、AI、背景图库、SQLite 和原打包构建链。
++本包并非独立 V7.0.2 简化工程，不删除已有服务或功能。生成产物 `dist/` 会在 Windows 构建时从最新 JSX 重新编译，避免误用 V7.0 缓存界面。
++
++## V7.1 + V7.2 合并需求
++
++| 功能 | 具体修改 |
++| --- | --- |
++| 账号状态与待核查任务 | 账号验证在新标签中进行，不覆盖未发送的草稿；发布任务的暂停状态不被错误当作账号身份失效 |
++| 可视化浏览器 | 配置中心新增真实窗口开关，默认显示 Edge/Chrome；白色点击提示点可开关（只是可视化，不伪造或绕过检查） |
++| 自动登录与验证器 | 用本机加密凭据检查登录；扩展中文/英文 2FA 输入框和较慢跳转等待；停止于 CAPTCHA、短信、设备批准等额外检查 |
++| 逐个登录多个账号 | 一条账号需要处理时记入结果，尽可能继续其他账号；浏览器数量达到上限则报告部分完成 |
++| 启动排帖 | 新排帖默认自动执行模式，但要点击启动，软件运行且到点才执行；已创建旧排帖模式保持不变 |
++| 发布前检查 | 打开目标页面，检查发布位置、正文、素材和专页身份；可靠核实之前绝不点击发布 |
++| 专页切换 | 优先读取 i_user 的专页 ID；必要时尝试选择精确匹配的专页，缺少可靠身份依据则停止；不能依赖名称猜测 |
++| 防重复 | 保留原 V7 数据键：`post + page + target`，允许同一素材分别发布到不同专页、不同小组；同一三元组已排或已发布锁定 |
++| 专页头像 | 保留按 ID 请求 Graph API，并在保存专页、批量导入或配置授权令牌后异步尝试刷新；管理页增加显眼按钮 |
++| 采集 | 开始时尝试自动检查所选账号的会话，再读取实际帖文；未能读取的点赞/评论/分享保留未知值 |
++| 账号浏览器 | 即使有待核查草稿，“打开浏览器”也会使用新标签，不清空草稿 |
++| Windows Edge 安全告警 | Windows 启动 Chromium 使用 sandbox 开启选项，避免因 Playwright 默认参数显示 `--no-sandbox` 告警；仍需真实电脑验证 |
++| 备份、AI、Google | 原有模块直接保留，不替换为演示版；已有设置保留，新增设置拥有兼容旧数据的默认值 |
++
++## 与原 V7 数据兼容
++
++- 原 `appId`：`com.musepublish.desktop.v7`（不变）
++- 原用户数据目录：`%LOCALAPPDATA%\MusePublishV7`（不变）
++- 原 `data/` SQLite 文件及加密凭据目录沿用。安装 V7.2 不会自动移走或删除资料。
++- 新配置：`showBrowserWindow`、`showClickIndicator`、`previewBeforePublish`、`autoLoginOnTask`、`autoSelectPageIdentity`。旧工作区没有这些字段时，默认视为开启。
++- 历史排帖的 `mode`、时间、原内容快照、发布状态不会被自动改变；新建排帖的默认 `mode` 是 `automatic`。
++- 如果已进入发布阶段但没有可靠链接，仍然标记为待核查，不会自动重复发送。
++
++## 当前验证范围
++
++- 实际执行并通过了不依赖外部 npm 模块的 Node.js 后端测试，包括原来的浏览器状态/选择器/调度/协议测试和本次新增的三元组去重、设置、验证码慢转场和点击指示器测试。
++- 本运行环境无法访问 npm 包源，**未能重新安装 React/Electron/esbuild/sql.js 等依赖，因此没有在这里完成更新后前端编译、真实 Electron 窗口、Windows NSIS 安装和真实 Facebook/Google/AI 联网测试**。
++- 在你的 Windows 上，`build_windows.bat` 会下载对应依赖、构建最新 React UI，并执行资源及 SQLite 自检。脚本失败时保留日志，不会声称安装包生成成功。
++
++## 安全说明
++
++自动化只是操作经用户授权的账号，不绕过 Facebook CAPTCHA 或安全检查，也不保证不会触发平台风控。账号密码、TOTP 长期密钥和 API Token 不写在代码里；不要分享包含这些信息的原始诊断或备份文件。
+diff --git a/VALIDATION.md b/VALIDATION.md
+index fa92a5c..23b6a67 100644
+--- a/VALIDATION.md
++++ b/VALIDATION.md
+@@ -1,48 +1,16 @@
+-# V7.0 验证记录
++# Muse Publish V7.2.0 验证记录（本次原码修改）
+ 
+-交付日期：2026-11-28（Europe/Athens）。验证环境为 Linux x64，Node 24.22.3、Electron 45.5.0。这里区分已经执行的检查和仍需用户环境验收的部分。
++本版直接基于用户上传的 V7 原始源码修改，而不是 V7.0.2 独立工程。之前 V7.0 的测试历史属于基线，不能代表新版已经完成同样的端到端验证。
+ 
+-## 已经实际执行
++## 本次已实际执行
+ 
+-| 项目 | 结果 |
+-| --- | --- |
+-| React 本地资源构建 | 通过；HTML、JS、CSS 随包提供，不依赖前端 CDN |
+-| 构建资源检查 | 通过；精确依赖及锁文件、SQLite WASM、入口、preload、25 个 JS 文件语法 |
+-| 独立 SQLite 自检 | 通过；实际写入、关闭重开、中文和空格路径、备份恢复 |
+-| 完整回归 | **92 项：91 通过、0 失败、1 项可选浏览器 DOM 测试跳过** |
+-| 开发模式真实 Electron | 通过；工作区实际加载、受限桌面桥可用、SQLite 数据重新读取 |
+-| 实际桌面界面检查 | **52 项通过**；覆盖全部 15 页、配置、表单与真实 IPC 数据操作 |
+-| 打包后的 Linux ASAR 程序 | 通过；直接启动打包可执行文件，实际窗口、preload 与 SQLite 持久化检查成功，退出码 0 |
+-| 源码秘密值扫描 | 未发现实际 API Key、访问令牌或私钥字面量；账号、TOTP 与密钥由用户运行时配置 |
++- 原浏览器选择器/状态机/调度器/本地协议相关测试及新增 V7.2 兼容检查：通过，见 `reports/v72-tests.log`。
++- `node --check` 主进程修改文件，语法检查通过。
++- `package.json` 与 `package-lock.json` 的版本号保持一致，原有锁定依赖版本不改。
++- 新增测试验证：同一帖文同一小组可以跨专页排帖，完全重复的三元组被拦截；取消的任务允许重新创建；旧版本工作区属性不会因为新增设置而重置；较慢的 Facebook 登录/OTP 页面转场不会被快速误判失败；点击提示点不拦截用户输入。
+ 
+-完整回归覆盖数据库保存失败回滚、损坏文件保留、帖子精确去重、关系与排帖快照、重复发布组合、回填链接、未知互动、V6 格式与加密凭据迁移、跨用户锁定凭据恢复与回滚、备份路径/大小/哈希检查、网络认证头重定向、Drive 媒体缓存、AI 证据、浏览器任务状态、提交取消竞态和时区边界。
++## 本环境限制
+ 
+-可选的 `tests/browser-dom.test.cjs` 需要通过 `MUSE_TEST_BROWSER` 明确指定可运行的独立 Chromium 浏览器。当前环境未提供该独立内核，所以这一个测试跳过。实际 React 桌面渲染另外通过 Electron 运行，不用跳过的测试冒充桌面已验证。
++本次无法联网下载缺失的 npm 依赖（npm registry 返回 EAI_AGAIN）。因此 **尚未执行新版 React 打包后的 Electron UI 实测或真实 Windows EXE 安装**，也没有登录真实 Facebook、Google、Gemini 或 Groq 账号。需在 Windows 通过 `build_windows.bat` 生成 EXE，并先用一个测试账号、一个专页和一个小组验证。
+ 
+-52 项桌面检查包括：
+-
+-- 15 个页面及配置页能切换，无渲染错误边界。
+-- 编辑中的文案和焦点跨越周期刷新保持不变。
+-- 从真正的界面保存 Drive-only 帖文，实际正文保持空白，不用中文代替。
+-- 通过真实 IPC 建立专页、小组、账号资料、小组池和绑定，生成内容快照，阻止重复排帖。
+-- 回填实际格式链接使计划变为已发布；真实零和未知值分别保存为 `0` / `null`。
+-- 一键采集页面有清楚的指定账号入口和操作按钮；验证过程中不发起采集。
+-- 生成真正的上下两块 PNG，经主进程写入本地缓存并生成原生缩略图；用 `muse://media` 在界面加载、读取像素并再次导出 Canvas，确认跨源设置没有污染画布。
+-- 密码/TOTP 输入掩码、五类导入、日志正文等能正常显示。
+-
+-可核对的报告保存在 `reports/`：`unit-tests.log`、`desktop-ui.json`、`packaged-desktop.json`。报告不包含真实账号、浏览器会话或用户工作区数据。
+-
+-## 未在这里执行的事项
+-
+-1. **原生 Windows 的 PowerShell/BAT、NSIS 安装器生成及安装/卸载实机验收。** 已提供完整一键脚本、资源检查和本机产物自检；Linux 打包成功不等于 Windows 已完成安装验收。
+-2. **用户真实 Facebook 账号的登录、专页/小组发布和线上互动采集。** 没有使用历史聊天里的秘密，也没有登录或发布到真实账号。线上布局、权限与账号挑战需要在用户环境验收。
+-3. **用户 Google Drive / 私有 Sheets / Gemini / Groq 凭据的外部服务实测。** 实际请求代码已实现；测试使用受控响应、真实本地文件和数据库，不能证明用户令牌、配额与共享权限正确。
+-4. **指定背景网站的当前全量映射。** 网站入口及选取观察器已接入，备用目录明确标注来源；无法从原站可靠读取的 ID 需要补充对应图片链接。
+-
+-## Windows 构建的验证方式
+-
+-`build_windows.bat` 不执行整套开发回归。它检查必要资源和实际 SQLite 保存，生成安装器后，再在独立临时目录启动刚打包的 EXE。
+-
+-该 EXE 必须报告实际工作区窗口、preload 桥和 SQLite 关闭重开成功，控制脚本还会检查退出码和本次随机令牌。等待上限为 90 秒真实时间。失败保留诊断，成功后的临时清理若被短暂占用，只提示清理信息。
+-
+-这份验证说明不承诺程序永不出错或 Facebook 账号不会受限。验收时先用一条有权限的真实内容完成登录、素材同步、发布/回填、采集、备份及重启读取，再扩大使用范围。
++完整限制及升级步骤见 `UPGRADE_V7_TO_V7_2.md`。
+diff --git a/build_windows.bat b/build_windows.bat
+index 8f13637..450417b 100644
+--- a/build_windows.bat
++++ b/build_windows.bat
+@@ -1,7 +1,7 @@
+ @echo off
+ setlocal EnableExtensions DisableDelayedExpansion
+ chcp 65001 >nul
+-title Muse Publish V7 - Build Windows Installer
++title Muse Publish V7.2 - Build Windows Installer
+ pushd "%~dp0"
+ if errorlevel 1 goto folder_error
+ set "MUSE_PROJECT_ROOT=%CD%"
+@@ -64,7 +64,7 @@ if errorlevel 1 goto failed
+ echo.
+ echo BUILD SUCCEEDED.
+ echo Installer folder: "%MUSE_PROJECT_ROOT%\release"
+-echo Install file: MusePublish-Setup-7.0.0.exe
++echo Install file: MusePublish-Setup-7.2.0.exe
+ echo Build log: "%MUSE_BUILD_LOG%"
+ echo The full developer tests are separate: test_all.bat
+ start "" explorer.exe "%MUSE_PROJECT_ROOT%\release"
+diff --git a/index.html b/index.html
+index 2326ab0..d6580c1 100644
+--- a/index.html
++++ b/index.html
+@@ -4,7 +4,7 @@
+   <meta charset="UTF-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+   <meta name="color-scheme" content="light" />
+-  <title>Muse Publish · Facebook 发帖管家 V7.0</title>
++  <title>Muse Publish · Facebook 发帖管家 V7.2</title>
+   <link rel="stylesheet" href="./app.css" />
+ </head>
+ <body>
+diff --git a/package-lock.json b/package-lock.json
+index fcbf18b..d0833fd 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "muse-publish-desktop",
+-  "version": "7.0.0",
++  "version": "7.2.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "muse-publish-desktop",
+-      "version": "7.0.0",
++      "version": "7.2.0",
+       "dependencies": {
+         "fflate": "0.8.3",
+         "playwright-core": "1.65.1",
+diff --git a/package.json b/package.json
+index dc7605f..57fe450 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "muse-publish-desktop",
+-  "version": "7.0.0",
++  "version": "7.2.0",
+   "description": "Facebook 专页与小组发布工作区 · 本地桌面版",
+   "author": "Muse Publish",
+   "private": true,
+diff --git a/reports/desktop-ui.json b/reports/desktop-ui.json
+deleted file mode 100644
+index fdcbc1f..0000000
+--- a/reports/desktop-ui.json
++++ /dev/null
+@@ -1,63 +0,0 @@
+-{
+-  "ok": true,
+-  "windowLoaded": true,
+-  "bridgeReady": true,
+-  "sqlitePersisted": true,
+-  "version": "7.0.0",
+-  "platform": "linux",
+-  "arch": "x64",
+-  "rendererChecks": [
+-    "desktop renderer ready",
+-    "view: 工作区概览",
+-    "view: 发帖工作台",
+-    "view: 专页排帖",
+-    "view: 帖文库",
+-    "view: 专页管理",
+-    "view: 小组管理",
+-    "view: 专页小组池",
+-    "view: 账号管理",
+-    "view: 背景图库",
+-    "view: 发布记录",
+-    "view: 数据采集",
+-    "view: 数据分析",
+-    "view: AI 内容洞察",
+-    "view: 配置中心",
+-    "view: 运行日志",
+-    "view: 配置中心",
+-    "settings: 密钥与连接",
+-    "settings: 导入与表头",
+-    "settings: 备份与迁移",
+-    "settings: 工作区设置",
+-    "view: 帖文库",
+-    "post editor fields",
+-    "unsaved form and focus survive polling",
+-    "real post save through renderer IPC",
+-    "empty actual caption stays empty",
+-    "relations, schedule snapshot and duplicate guard through real IPC",
+-    "permalink changes actual job status; zero and unknown remain distinct",
+-    "real composite PNG and native thumbnail persisted",
+-    "local muse media decodes, canvas remains readable, top and bottom pixels match",
+-    "view: 专页管理",
+-    "page editor",
+-    "modal closes",
+-    "view: 小组管理",
+-    "manual group tags",
+-    "modal closes",
+-    "view: 账号管理",
+-    "password and TOTP masked",
+-    "modal closes",
+-    "view: 帖文库",
+-    "exactly five import categories",
+-    "modal closes",
+-    "view: 数据采集",
+-    "prominent account and collection button",
+-    "view: 专页排帖",
+-    "schedule list renders real data",
+-    "view: 专页小组池",
+-    "page pool and binding controls",
+-    "view: 运行日志",
+-    "actual persisted log text",
+-    "view: 工作区概览",
+-    "no render error boundary"
+-  ]
+-}
+diff --git a/reports/packaged-desktop.json b/reports/packaged-desktop.json
+deleted file mode 100644
+index 682d955..0000000
+--- a/reports/packaged-desktop.json
++++ /dev/null
+@@ -1,9 +0,0 @@
+-{
+-  "ok": true,
+-  "windowLoaded": true,
+-  "bridgeReady": true,
+-  "sqlitePersisted": true,
+-  "version": "7.0.0",
+-  "platform": "linux",
+-  "arch": "x64"
+-}
+diff --git a/reports/unit-tests.log b/reports/unit-tests.log
+deleted file mode 100644
+index 1165801..0000000
+--- a/reports/unit-tests.log
++++ /dev/null
+@@ -1,105 +0,0 @@
+-npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+-
+-> muse-publish-desktop@7.0.0 test
+-> node --test tests/*.test.cjs src/renderer/time.test.mjs
+-
+-✔ 排帖时间按工作区时区转换，与运行电脑时区无关 (46.541908ms)
+-✔ 支持包含四十五分钟偏移的时区 (2.892103ms)
+-✔ 拒绝春季夏令时中不存在的本地时间 (3.787031ms)
+-✔ 拒绝秋季夏令时回拨的二义时间 (2.125134ms)
+-✔ 夏令时边界前后的明确时间都正确转换 (10.294453ms)
+-✔ 非日期和缺少时间不能被默默归一化为可用排帖 (2.380885ms)
+-✔ Complete backup restores actual SQLite metadata and cached bytes after source changes (161.603098ms)
+-✔ Encrypted credentials round-trip; bad password leaves original workspace and secrets unchanged (382.952178ms)
+-✔ Archive traversal is rejected before any write outside staging (2.974649ms)
+-✔ Hash mismatch in media rejects restore before state replacement (8.875055ms)
+-✔ Missing cache is explicitly reported during export (7.774908ms)
+-✔ V6 portable AES-GCM credentials interoperate with Node implementation (295.753378ms)
+-✔ V6 fbbackup imports credentials and preserves former database source unmodified (209.676282ms)
+-✔ Actual V6 SQLite is copied; active WAL import is refused (7.106413ms)
+-✔ Restore refuses busy tasks and does not modify state (2.655053ms)
+-✔ Oversized legacy database is rejected before reading the payload into memory (1.732862ms)
+-✔ Failed final database write rolls back incoming credentials and added media (223.103796ms)
+-✔ Encryption validates backup password length (0.282117ms)
+-✔ Concurrent workspace edits during restore are preserved and incoming credentials roll back (215.690878ms)
+-✔ Portable backup replaces a vault locked by a different OS key and failed restore preserves its opaque original bytes (309.928675ms)
+-﹣ real Chromium DOM fixture excludes caption counts, nested comments, avatars and recommendation articles (1.49722ms) # Optional: set MUSE_TEST_BROWSER to an installed Chromium executable; no browser download is required for the build.
+-✔ only official HTTPS URLs qualify; identity keeps group ownership and normalizes tracking (1.790924ms)
+-✔ interaction counts preserve unknown values and distinguish exact from abbreviated counts (4.12572ms)
+-✔ collector matches the exact requested article and rejects ambiguous or feed fallbacks (1.888078ms)
+-✔ thumbnails require article media and never use a generic OG/profile image (0.7037ms)
+-✔ Page identity needs matching composer author evidence and rejects a selector menu or conflicting identity (0.87648ms)
+-✔ published permalink must be new and match the exact caption, author and destination (1.242754ms)
+-✔ TOTP matches the public RFC 6238 SHA1 vector and normalizes spaced Base32 (4.95391ms)
+-✔ login submits password and authenticator code once and stops at a checkpoint (13.402499ms)
+-✔ persistent profile paths are isolated and cannot traverse outside the data directory (0.775546ms)
+-✔ collection persists partial observations, null unknown counts, history, thumbnail, and original content snapshot (15.35971ms)
+-✔ recommendation metrics are not written to a different target post (5.432215ms)
+-✔ a record removed while collecting is never resurrected (6.686864ms)
+-✔ wrong logged-in account pauses collection and records the reason (7.437358ms)
+-✔ automatic publication requires explicit arming; uncertain or canceled jobs cannot be reset by Prepare (2.763151ms)
+-✔ missing pinned media prevents a caption-only fallback before a browser opens (2.976412ms)
+-✔ a review-mode draft fills the exact body and does not click Publish (2.766436ms)
+-✔ a different composer Page prevents both filling and submitting (1.944976ms)
+-✔ submission is marked uncertain before clicking and cannot retry after a lost response (3.207327ms)
+-✔ canceling during the last asynchronous composer check still prevents Publish (3.292198ms)
+-✔ reliably captured new permalink saves actual publication and immutable snapshot once (6.517215ms)
+-✔ canceling a queued task performs no browser action and duplicate same-account tasks are rejected (3.730491ms)
+-✔ closing an account during launch closes the late browser instead of leaking it (1.611973ms)
+-✔ SQLite bytes persist across closing and reopening; successful change event sees durable data (123.165939ms)
+-✔ A failed disk replacement leaves memory and previous SQLite bytes unchanged (11.973573ms)
+-✔ A corrupt database is preserved and never silently replaced with an empty workspace (1.53454ms)
+-✔ Optional caption requires Drive content and preserves entered text exactly (5.538261ms)
+-✔ Drive source comparison accepts URL variants without clearing cached media (8.412066ms)
+-✔ Only five import types, BOM quoted multiline CSV and optional Drive-only records work (9.586367ms)
+-✔ Bad row rejects whole import without partial commit, duplicate IDs get a preview error (2.854384ms)
+-✔ Unclosed CSV quote is reported with no import, formula output is neutralized (0.603955ms)
+-✔ Page pool and account binding are required before scheduling (22.388037ms)
+-✔ Scheduled content is immutable and existing reservation prevents duplicate posting (24.044851ms)
+-✔ Blank scheduled caption remains blank and does not fall back to Chinese reference (19.57122ms)
+-✔ Pasting a link marks matching job posted and retains its historical snapshot (21.624938ms)
+-✔ Wrong group and duplicate canonical links are rejected (22.002704ms)
+-✔ Unknown metrics remain null, zero remains real zero and manual changes keep history (18.961468ms)
+-✔ Referenced entities cannot be deleted and ordinary state rejects secrets (16.272456ms)
+-✔ Legacy migration pauses jobs, preserves unknown history, clears runtime account verification (1.979845ms)
+-✔ Facebook and Drive identifiers are origin-aware (0.546174ms)
+-✔ Uncertain submissions cannot be made resumable through pause and remain uncertain after backup migration (31.400117ms)
+-✔ Editing a composite caption clears its obsolete MIME and new jobs use actual source MIME (20.040867ms)
+-✔ Idless repeated imports reuse exact content identity, preserve published reservations, and normalize Drive URLs (13.181268ms)
+-✔ Idless import matches a manually created post, but changed text or same guide number does not overwrite it (5.433898ms)
+-✔ Editing an imported post then reimporting its former content creates a new row rather than reverting the edit (7.531773ms)
+-✔ Explicit cancellation can abandon an uncertain task but its submission marker prevents old-task rearming (12.856324ms)
+-✔ static resources stay inside the installed renderer/assets roots and unsafe decoded paths fail (2.053715ms)
+-✔ byte ranges support full/suffix/open-ended reads and reject unsatisfiable or multi-range requests (1.628421ms)
+-✔ media protocol streams the exact requested slice with CORS/Range headers for video and canvas (23.499725ms)
+-✔ media HEAD and preflight responses do not emit file bodies; invalid ranges return 416 (2.493927ms)
+-✔ protocol refuses wrong schemes, methods, arbitrary file paths, missing media and malformed IDs (10.921221ms)
+-✔ startup disarms pending work and marks interrupted publishing for review (3.085485ms)
+-✔ due work only dispatches after explicit Start; review mode never requests automatic submission (1.921948ms)
+-✔ future schedules remain armed without publishing early (0.454525ms)
+-✔ uncertain submissions and all earlier submission attempts cannot be restarted (0.952586ms)
+-✔ binding, group pool and already-published checks reject the entire arming operation (0.701521ms)
+-✔ active browser work and unresolved drafts prevent dispatch for that account (0.751953ms)
+-✔ pause cancels active work, and closing prevents any new dispatch (0.834162ms)
+-✔ cross-origin downloads remove credentials regardless of header case, and never forward a POST body (7.204486ms)
+-✔ network blocks lookalike hosts, missing redirect locations and oversized streamed responses (1.524947ms)
+-✔ public Google Drive downloads use the allowed download host and tolerate literal percent signs in filenames (3.472456ms)
+-✔ explicit nonexistent Google Sheets gid fails instead of importing a different worksheet (2.168798ms)
+-✔ vault blank fields preserve credentials, explicit clear removes them, and encrypted data reopens (5.214231ms)
+-✔ vault encryption or decryption failure preserves the existing file and in-memory values (1.892832ms)
+-✔ OAuth JSON nested secrets and derived access tokens are redacted individually (1.203632ms)
+-✔ Drive-only content downloads to local cache and propagates thumbnail to pending schedules without inventing caption (102.691563ms)
+-✔ changed Drive content never replaces a pinned missing job asset and generates a fresh thumbnail (29.250313ms)
+-✔ video thumbnail failure preserves downloaded media and retries only thumbnail generation (18.714125ms)
+-✔ a source edit during asynchronous media download cannot attach the old file to the new source (12.387509ms)
+-✔ AI evidence preserves unknown counts and excludes unknown historical captions from attribution (1.514436ms)
+-✔ Groq Retry-After HTTP date pauses requests without falling through to another key (2.420284ms)
+-✔ AI tags do not overwrite content edited during inference or claim unsaved updates (1.30636ms)
+-ℹ tests 92
+-ℹ suites 0
+-ℹ pass 91
+-ℹ fail 0
+-ℹ cancelled 0
+-ℹ skipped 1
+-ℹ todo 0
+-ℹ duration_ms 1989.00826
+diff --git a/reports/v72-tests.log b/reports/v72-tests.log
+new file mode 100644
+index 0000000..a3c3740
+--- /dev/null
++++ b/reports/v72-tests.log
+@@ -0,0 +1,275 @@
++TAP version 13
++# Subtest: 排帖时间按工作区时区转换，与运行电脑时区无关
++ok 1 - 排帖时间按工作区时区转换，与运行电脑时区无关
++  ---
++  duration_ms: 26.432039
++  type: 'test'
++  ...
++# Subtest: 支持包含四十五分钟偏移的时区
++ok 2 - 支持包含四十五分钟偏移的时区
++  ---
++  duration_ms: 3.042797
++  type: 'test'
++  ...
++# Subtest: 拒绝春季夏令时中不存在的本地时间
++ok 3 - 拒绝春季夏令时中不存在的本地时间
++  ---
++  duration_ms: 2.136581
++  type: 'test'
++  ...
++# Subtest: 拒绝秋季夏令时回拨的二义时间
++ok 4 - 拒绝秋季夏令时回拨的二义时间
++  ---
++  duration_ms: 1.95721
++  type: 'test'
++  ...
++# Subtest: 夏令时边界前后的明确时间都正确转换
++ok 5 - 夏令时边界前后的明确时间都正确转换
++  ---
++  duration_ms: 4.898473
++  type: 'test'
++  ...
++# Subtest: 非日期和缺少时间不能被默默归一化为可用排帖
++ok 6 - 非日期和缺少时间不能被默默归一化为可用排帖
++  ---
++  duration_ms: 0.955219
++  type: 'test'
++  ...
++# Subtest: only official HTTPS URLs qualify; identity keeps group ownership and normalizes tracking
++ok 7 - only official HTTPS URLs qualify; identity keeps group ownership and normalizes tracking
++  ---
++  duration_ms: 1.281191
++  type: 'test'
++  ...
++# Subtest: interaction counts preserve unknown values and distinguish exact from abbreviated counts
++ok 8 - interaction counts preserve unknown values and distinguish exact from abbreviated counts
++  ---
++  duration_ms: 2.425856
++  type: 'test'
++  ...
++# Subtest: collector matches the exact requested article and rejects ambiguous or feed fallbacks
++ok 9 - collector matches the exact requested article and rejects ambiguous or feed fallbacks
++  ---
++  duration_ms: 1.630217
++  type: 'test'
++  ...
++# Subtest: thumbnails require article media and never use a generic OG/profile image
++ok 10 - thumbnails require article media and never use a generic OG/profile image
++  ---
++  duration_ms: 0.247273
++  type: 'test'
++  ...
++# Subtest: Page identity needs matching composer author evidence and rejects a selector menu or conflicting identity
++ok 11 - Page identity needs matching composer author evidence and rejects a selector menu or conflicting identity
++  ---
++  duration_ms: 0.318159
++  type: 'test'
++  ...
++# Subtest: published permalink must be new and match the exact caption, author and destination
++ok 12 - published permalink must be new and match the exact caption, author and destination
++  ---
++  duration_ms: 0.493283
++  type: 'test'
++  ...
++# Subtest: TOTP matches the public RFC 6238 SHA1 vector and normalizes spaced Base32
++ok 13 - TOTP matches the public RFC 6238 SHA1 vector and normalizes spaced Base32
++  ---
++  duration_ms: 3.065781
++  type: 'test'
++  ...
++# Subtest: login submits password and authenticator code once and stops at a checkpoint
++ok 14 - login submits password and authenticator code once and stops at a checkpoint
++  ---
++  duration_ms: 9.026324
++  type: 'test'
++  ...
++# Subtest: persistent profile paths are isolated and cannot traverse outside the data directory
++ok 15 - persistent profile paths are isolated and cannot traverse outside the data directory
++  ---
++  duration_ms: 0.784132
++  type: 'test'
++  ...
++# Subtest: collection persists partial observations, null unknown counts, history, thumbnail, and original content snapshot
++ok 16 - collection persists partial observations, null unknown counts, history, thumbnail, and original content snapshot
++  ---
++  duration_ms: 17.028386
++  type: 'test'
++  ...
++# Subtest: recommendation metrics are not written to a different target post
++ok 17 - recommendation metrics are not written to a different target post
++  ---
++  duration_ms: 3.305642
++  type: 'test'
++  ...
++# Subtest: a record removed while collecting is never resurrected
++ok 18 - a record removed while collecting is never resurrected
++  ---
++  duration_ms: 2.715282
++  type: 'test'
++  ...
++# Subtest: wrong logged-in account pauses collection and records the reason
++ok 19 - wrong logged-in account pauses collection and records the reason
++  ---
++  duration_ms: 2.299275
++  type: 'test'
++  ...
++# Subtest: automatic publication requires explicit arming; uncertain or canceled jobs cannot be reset by Prepare
++ok 20 - automatic publication requires explicit arming; uncertain or canceled jobs cannot be reset by Prepare
++  ---
++  duration_ms: 2.551576
++  type: 'test'
++  ...
++# Subtest: missing pinned media prevents a caption-only fallback before a browser opens
++ok 21 - missing pinned media prevents a caption-only fallback before a browser opens
++  ---
++  duration_ms: 2.648462
++  type: 'test'
++  ...
++# Subtest: a review-mode draft fills the exact body and does not click Publish
++ok 22 - a review-mode draft fills the exact body and does not click Publish
++  ---
++  duration_ms: 2.841583
++  type: 'test'
++  ...
++# Subtest: a different composer Page prevents both filling and submitting
++ok 23 - a different composer Page prevents both filling and submitting
++  ---
++  duration_ms: 2.974733
++  type: 'test'
++  ...
++# Subtest: submission is marked uncertain before clicking and cannot retry after a lost response
++ok 24 - submission is marked uncertain before clicking and cannot retry after a lost response
++  ---
++  duration_ms: 3.055795
++  type: 'test'
++  ...
++# Subtest: canceling during the last asynchronous composer check still prevents Publish
++ok 25 - canceling during the last asynchronous composer check still prevents Publish
++  ---
++  duration_ms: 2.147857
++  type: 'test'
++  ...
++# Subtest: reliably captured new permalink saves actual publication and immutable snapshot once
++ok 26 - reliably captured new permalink saves actual publication and immutable snapshot once
++  ---
++  duration_ms: 2.319556
++  type: 'test'
++  ...
++# Subtest: canceling a queued task performs no browser action and duplicate same-account tasks are rejected
++ok 27 - canceling a queued task performs no browser action and duplicate same-account tasks are rejected
++  ---
++  duration_ms: 2.891408
++  type: 'test'
++  ...
++# Subtest: closing an account during launch closes the late browser instead of leaking it
++ok 28 - closing an account during launch closes the late browser instead of leaking it
++  ---
++  duration_ms: 2.316311
++  type: 'test'
++  ...
++# Subtest: static resources stay inside the installed renderer/assets roots and unsafe decoded paths fail
++ok 29 - static resources stay inside the installed renderer/assets roots and unsafe decoded paths fail
++  ---
++  duration_ms: 1.562405
++  type: 'test'
++  ...
++# Subtest: byte ranges support full/suffix/open-ended reads and reject unsatisfiable or multi-range requests
++ok 30 - byte ranges support full/suffix/open-ended reads and reject unsatisfiable or multi-range requests
++  ---
++  duration_ms: 2.991819
++  type: 'test'
++  ...
++# Subtest: media protocol streams the exact requested slice with CORS/Range headers for video and canvas
++ok 31 - media protocol streams the exact requested slice with CORS/Range headers for video and canvas
++  ---
++  duration_ms: 38.89977
++  type: 'test'
++  ...
++# Subtest: media HEAD and preflight responses do not emit file bodies; invalid ranges return 416
++ok 32 - media HEAD and preflight responses do not emit file bodies; invalid ranges return 416
++  ---
++  duration_ms: 1.970751
++  type: 'test'
++  ...
++# Subtest: protocol refuses wrong schemes, methods, arbitrary file paths, missing media and malformed IDs
++ok 33 - protocol refuses wrong schemes, methods, arbitrary file paths, missing media and malformed IDs
++  ---
++  duration_ms: 3.91436
++  type: 'test'
++  ...
++# Subtest: startup disarms pending work and marks interrupted publishing for review
++ok 34 - startup disarms pending work and marks interrupted publishing for review
++  ---
++  duration_ms: 1.669576
++  type: 'test'
++  ...
++# Subtest: due work only dispatches after explicit Start; review mode never requests automatic submission
++ok 35 - due work only dispatches after explicit Start; review mode never requests automatic submission
++  ---
++  duration_ms: 0.88278
++  type: 'test'
++  ...
++# Subtest: future schedules remain armed without publishing early
++ok 36 - future schedules remain armed without publishing early
++  ---
++  duration_ms: 1.102982
++  type: 'test'
++  ...
++# Subtest: uncertain submissions and all earlier submission attempts cannot be restarted
++ok 37 - uncertain submissions and all earlier submission attempts cannot be restarted
++  ---
++  duration_ms: 0.466053
++  type: 'test'
++  ...
++# Subtest: binding, group pool and already-published checks reject the entire arming operation
++ok 38 - binding, group pool and already-published checks reject the entire arming operation
++  ---
++  duration_ms: 0.394685
++  type: 'test'
++  ...
++# Subtest: active browser work and unresolved drafts prevent dispatch for that account
++ok 39 - active browser work and unresolved drafts prevent dispatch for that account
++  ---
++  duration_ms: 0.389507
++  type: 'test'
++  ...
++# Subtest: pause cancels active work, and closing prevents any new dispatch
++ok 40 - pause cancels active work, and closing prevents any new dispatch
++  ---
++  duration_ms: 0.519012
++  type: 'test'
++  ...
++# Subtest: original V7 database structure remains and V7.2 preferences default on
++ok 41 - original V7 database structure remains and V7.2 preferences default on
++  ---
++  duration_ms: 2.623475
++  type: 'test'
++  ...
++# Subtest: same post + same group can be scheduled for two different Page identities
++ok 42 - same post + same group can be scheduled for two different Page identities
++  ---
++  duration_ms: 2.950808
++  type: 'test'
++  ...
++# Subtest: slow login transition does not prematurely mark an account as failed
++ok 43 - slow login transition does not prematurely mark an account as failed
++  ---
++  duration_ms: 1.55198
++  type: 'test'
++  ...
++# Subtest: click marker is non-interactive and can be toggled off
++ok 44 - click marker is non-interactive and can be toggled off
++  ---
++  duration_ms: 0.200042
++  type: 'test'
++  ...
++1..44
++# tests 44
++# suites 0
++# pass 44
++# fail 0
++# cancelled 0
++# skipped 0
++# todo 0
++# duration_ms 215.234366
++[OK] all main/scripts Node syntax checks
+diff --git a/src/main/backups.cjs b/src/main/backups.cjs
+index 710a334..6d70d34 100644
+--- a/src/main/backups.cjs
++++ b/src/main/backups.cjs
+@@ -120,7 +120,7 @@ function createBackups({store,dataDir,vault,isBusy=()=>false}){
+   const assertIdle=()=>{const s=store.read();if(isBusy()||s.jobs.some(j=>j.status==='running')||s.accounts.some(a=>a.status==='logging_in'))throw new Error('请等待登录、采集或发布任务结束后再恢复备份。');};
+   async function exportTo(destination,{includeMedia=false,includeSecrets=false,password=''}={}){
+     const filename=path.resolve(destination);if(filename===path.resolve(store.filename)||filename.startsWith(mediaDir+path.sep)||filename.startsWith(path.join(root,'profiles')+path.sep))throw new Error('备份不能覆盖正在使用的数据文件。');
+-    const state=store.read(),manifest={format:'MusePublishBackup',version:1,appVersion:'7.0.0',created:new Date().toISOString(),encryptedCredentials:!!includeSecrets,includesMedia:!!includeMedia,browserProfiles:false,media:[],missingMedia:[]};
++    const state=store.read(),manifest={format:'MusePublishBackup',version:1,appVersion:'7.2.0',created:new Date().toISOString(),encryptedCredentials:!!includeSecrets,includesMedia:!!includeMedia,browserProfiles:false,media:[],missingMedia:[]};
+     const entries=[{name:'workspace.json',bytes:Buffer.from(JSON.stringify(state))}];
+     if(includeSecrets){if(!vault)throw new Error('加密凭据库不可用。');entries.push({name:'credentials.enc',bytes:encryptCredentials(vault.readAll(),password)});}
+     let total=entries.reduce((sum,e)=>sum+e.bytes.length,0);
+diff --git a/src/main/browser-selectors.cjs b/src/main/browser-selectors.cjs
+index 6c2d362..74ff9f7 100644
+--- a/src/main/browser-selectors.cjs
++++ b/src/main/browser-selectors.cjs
+@@ -6,7 +6,7 @@ const SELECTORS = Object.freeze({
+   username: 'input[name="email"],input#email,input[autocomplete="username"]',
+   password: 'input[name="pass"][type="password"],input#pass,input[type="password"]',
+   otp: 'input[name="approvals_code"],input#approvals_code,input[autocomplete="one-time-code"]',
+-  genericOtp: 'input[name="code"],input[name="otp"],input[inputmode="numeric"][maxlength="6"]',
++  genericOtp: 'input[name="code"],input[name="otp"],input[name="verification_code"],input[inputmode="numeric"][maxlength="6"],input[type="tel"][maxlength="6"],input[aria-label*="验证码"],input[placeholder*="验证码"],input[aria-label*="verification code" i],input[placeholder*="verification code" i]',
+   captcha: 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],input[name="captcha_response"],img[src*="captcha"]',
+   authenticated: '[role="button"][aria-label="Your profile"],[role="button"][aria-label="Your account"],[role="button"][aria-label="Account"],[role="button"][aria-label="你的个人主页"],[role="button"][aria-label="你的個人檔案"],[role="button"][aria-label="你的账号"],[aria-label="Messenger"],[aria-label="Notifications"],[aria-label="通知"],a[href*="/logout.php"]',
+   editor: '[role="dialog"] [contenteditable="true"][role="textbox"],[role="dialog"] [contenteditable="true"][data-lexical-editor="true"]',
+diff --git a/src/main/browser-visual.cjs b/src/main/browser-visual.cjs
+new file mode 100644
+index 0000000..2ee6770
+--- /dev/null
++++ b/src/main/browser-visual.cjs
+@@ -0,0 +1,28 @@
++'use strict';
++
++// Install only on the real Facebook website. Never inject into password
++// managers, third-party login pages, or non-Facebook sites.
++function clickMarkerScript() {
++  const h = location.hostname.toLowerCase();
++  if (h !== 'facebook.com' && !h.endsWith('.facebook.com')) return;
++  if (window.__museClickMarkerInstalled) return;
++  Object.defineProperty(window, '__museClickMarkerInstalled', {value: true});
++  const style = document.createElement('style');
++  style.textContent = '@keyframes musePulse{0%{transform:translate(-50%,-50%) scale(.5);opacity:.96}100%{transform:translate(-50%,-50%) scale(1.8);opacity:0}}.muse-visible-click{position:fixed;width:22px;height:22px;border:2px solid #fff;background:rgba(0,122,255,.58);border-radius:50%;box-shadow:0 0 0 3px rgba(0,122,255,.35);z-index:2147483647;pointer-events:none;animation:musePulse .65s ease-out forwards}';
++  const addStyle = () => { if (document.head && !style.isConnected) document.head.appendChild(style); };
++  addStyle();
++  document.addEventListener('pointerdown', event => {
++    if (!document.body) return;
++    addStyle();
++    const node = document.createElement('span'); node.className = 'muse-visible-click';
++    node.style.left = event.clientX + 'px'; node.style.top = event.clientY + 'px';
++    document.body.appendChild(node); setTimeout(() => node.remove(), 720);
++  }, true);
++}
++async function installClickMarker(context, page, settings) {
++  if (settings?.showClickIndicator === false || typeof context?.addInitScript !== 'function') return false;
++  await context.addInitScript(clickMarkerScript);
++  if (page && typeof page.evaluate === 'function') await page.evaluate(clickMarkerScript).catch(() => {});
++  return true;
++}
++module.exports = {clickMarkerScript, installClickMarker};
+diff --git a/src/main/browser.cjs b/src/main/browser.cjs
+index e06753a..1c9c36d 100644
+--- a/src/main/browser.cjs
++++ b/src/main/browser.cjs
+@@ -1,6 +1,7 @@
+ 'use strict';
+ 
+ const crypto = require('node:crypto');
++const {installClickMarker} = require('./browser-visual.cjs');
+ const fs = require('node:fs');
+ const path = require('node:path');
+ const {
+@@ -39,7 +40,7 @@ function totpCode(secret, {timestamp = Date.now() / 1000, digits = 6} = {}) {
+ 
+ // The state machine is shared by the real driver and regression tests. Password
+ // and OTP submissions are each attempted at most once; checkpoints stop here.
+-async function loginSequence({inspect, submitPassword, submitOtp, credentials, username, wait = delay, canceled = () => false, maxPolls = 24, clock = Date.now}) {
++async function loginSequence({inspect, submitPassword, submitOtp, credentials, username, wait = delay, canceled = () => false, maxPolls = 120, clock = Date.now}) {
+   let passwordSent = false, otpSent = false, afterPassword = 0, afterOtp = 0;
+   for (let n = 0; n < maxPolls; n++) {
+     if (canceled()) throw new TaskCanceled();
+@@ -57,9 +58,9 @@ async function loginSequence({inspect, submitPassword, submitOtp, credentials, u
+       if (canceled()) throw new TaskCanceled();
+       otpSent = true;
+       if (!await submitOtp(totpCode(credentials.totp, {timestamp: clock() / 1000}), state)) return {status: 'needs_user', verified: false, message: '验证码已填入，请在账号窗口确认。'};
+-    } else if (state.state === 'login' && passwordSent && ++afterPassword >= 6) {
++    } else if (state.state === 'login' && passwordSent && ++afterPassword >= 40) {
+       return {status: 'needs_user', verified: false, message: '提交后仍停留在登录页面，请检查密码或 Facebook 提示。'};
+-    } else if (state.state === 'otp' && otpSent && ++afterOtp >= 6) {
++    } else if (state.state === 'otp' && otpSent && ++afterOtp >= 40) {
+       return {status: 'needs_user', verified: false, message: '二步验证尚未通过，请检查电脑时间、密钥和账号窗口。'};
+     }
+     await wait(750);
+@@ -166,7 +167,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, la
+     if (existing) { try { existing.pages(); return existing; } catch { contexts.delete(id); } }
+     if (contexts.size >= 5) throw new UserActionError('已有 5 个账号窗口，请先关闭空闲账号窗口。');
+     const folder = profilePath(dataDir, id); fs.mkdirSync(folder, {recursive: true});
+-    const options = {headless: false, viewport: {width: 1280, height: 900}, acceptDownloads: false, timeout: 30000};
++    const options = {headless: state().settings.showBrowserWindow === false, chromiumSandbox: process.platform === 'win32', viewport: {width: 1280, height: 900}, acceptDownloads: false, timeout: 30000};
+     let context;
+     if (launchContext) context = await launchContext(folder, options, id);
+     else {
+@@ -176,10 +177,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, la
+     }
+     if (stopped || (generations.get(id) || 0) !== generation) { await context.close(); throw new TaskCanceled(); }
+     context.setDefaultTimeout(7000);
++    await installClickMarker(context, context.pages()[0], state().settings);
+     context.on('close', () => { if (contexts.get(id) === context) contexts.delete(id); });
+     contexts.set(id, context); return context;
+   }
+-  async function getPage(context) { const page = context.pages()[0] || await context.newPage(); await page.bringToFront(); return page; }
++  async function getPage(context) { const page = context.pages()[0] || await context.newPage(); if (state().settings.showBrowserWindow !== false) await page.bringToFront(); return page; }
+   async function clickLoginAction(page, selectors, expression) {
+     ensureOfficial(page);
+     for (const selector of selectors) { const item = await firstVisible(page, selector); if (item) { await item.click(); return true; } }
+@@ -189,9 +191,12 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, la
+   async function loginOne(task, id) {
+     checkCanceled(task); const a = account(id);
+     const credentials = await vault.getAccount(id);
+-    const context = await contextFor(id), page = await getPage(context);
++    const preserveDraft = hasDraft(id);
++    const context = await contextFor(id, {allowDraft: true});
++    const page = preserveDraft ? await context.newPage() : await getPage(context);
++    if (state().settings.showBrowserWindow !== false) await page.bringToFront();
+     if (!officialFacebookURL(page.url())) await page.goto('https://www.facebook.com/', {waitUntil: 'domcontentloaded', timeout: 45000});
+-    else await page.reload({waitUntil: 'domcontentloaded', timeout: 45000});
++    // An existing official login/OTP form must not be reloaded here.
+     const result = await loginSequence({credentials, username: a.email || credentials.username || '', clock, wait: sleep,
+       canceled: () => stopped || task.cancelRequested,
+       inspect: () => inspectLogin(page, context, a.fbid || ''),
+@@ -205,11 +210,19 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, la
+       },
+       submitOtp: async (code, view) => { ensureOfficial(page); await view.field.fill(code); return clickLoginAction(page, ['button#checkpointSubmitButton', 'button[name="submit[Continue]"]'], SELECTORS.confirmNames); },
+     });
+-    updateAccount(id, result); return result;
++    updateAccount(id, result);
++    if (preserveDraft && result.verified && typeof page.close === 'function') await page.close().catch(() => {});
++    return result;
+   }
+ 
+   async function collectRecords(task, ids) {
+-    const a = account(task.accountId), context = await contextFor(a.id), page = await getPage(context);
++    const a = account(task.accountId);
++    if (state().settings.autoLoginOnTask !== false) {
++      change(task, {message: '正在核对采集账号登录状态'});
++      const result = await loginOne(task, a.id);
++      if (!result.verified) {change(task, {status: 'needs_user', message: result.message || '请先验证采集账号'});return;}
++    }
++    const context = await contextFor(a.id), page = await getPage(context);
+     let good = 0, partial = 0, failed = 0;
+     for (const id of ids) {
+       checkCanceled(task); const original = state().records.find(r => r.id === id);
+@@ -317,6 +330,31 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, la
+     const cookies = await context.cookies('https://www.facebook.com/'); evidence.activePageId = cookies.find(c => c.name === 'i_user')?.value || '';
+     return composerIdentity(evidence, expectedPage);
+   }
++  async function ensurePageIdentity(page, context, expected) {
++    const current = await context.cookies('https://www.facebook.com/');
++    if (current.find(c => c.name === 'i_user')?.value === String(expected.id)) return {verified: true, method: 'active-page-cookie'};
++    if (state().settings.autoSelectPageIdentity === false) return {verified: false, method: 'disabled'};
++    ensureOfficial(page);
++    const menu = await firstVisible(page, '[aria-label="Account"],[aria-label="Your account"],[aria-label="你的账号"],[aria-label="你的帳號"],[aria-label="账户"],[aria-label="帳號"]');
++    if (!menu) return {verified: false, method: 'menu-unavailable'};
++    await menu.click(); await sleep(350);
++    ensureOfficial(page);
++    const links = page.locator('a[href]');
++    const count = Math.min(await links.count(), 180); const matches = [];
++    const {facebookProfileId} = require('./browser-selectors.cjs');
++    for (let i = 0; i < count; i++) {
++      const item = links.nth(i);
++      if (!await item.isVisible().catch(() => false)) continue;
++      const href = await item.getAttribute('href').catch(() => '');
++      if (href && facebookProfileId(new URL(href, 'https://www.facebook.com').href) === String(expected.id)) matches.push(item);
++    }
++    if (matches.length !== 1) {try {await page.keyboard?.press('Escape');} catch {}return {verified: false, method: 'identity-option-not-unique'};}
++    await matches[0].click(); await sleep(950);
++    ensureOfficial(page);
++    const cookie = (await context.cookies('https://www.facebook.com/')).find(c => c.name === 'i_user')?.value || '';
++    return {verified: cookie === String(expected.id), method: cookie === String(expected.id) ? 'switched-and-verified-cookie' : 'switch-not-confirmed'};
++  }
++
+   async function preparePost(task, id, submit) {
+     let resources = jobResources(id), {job, page: pageEntity, a, group} = resources;
+     if (['posted', 'canceled', 'needs_review'].includes(job.status) || job.submissionAttemptedAt) throw new UserActionError('此任务已发布、已取消或需要人工核查，不能直接重新发送。');
+@@ -326,11 +364,25 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, la
+     job = jobResources(id).job;
+     const caption = (job.caption || '') + (job.promo ? '\n' + job.promo : '');
+     if (!caption.trim() && !file) throw new UserActionError('帖文正文和素材均为空，已阻止发布。', 'failed');
++    if (state().settings.autoLoginOnTask !== false) {
++      change(task, {message: '发帖前核对登录账号和二步验证'});
++      const result = await loginOne(task, a.id);
++      if (!result.verified) throw new UserActionError(result.message || '发布账号尚未验证。');
++    }
+     const context = await contextFor(a.id, {excludingJob: id}), page = await getPage(context);
+     // IDs, rather than an editable display URL, determine where a job publishes.
+     const targetURL = group ? 'https://www.facebook.com/groups/' + encodeURIComponent(group.id) : 'https://www.facebook.com/' + encodeURIComponent(pageEntity.id);
+     if (!officialFacebookURL(targetURL)) throw new UserActionError('专页或小组网址无效。', 'failed');
+     await page.goto(targetURL, {waitUntil: 'domcontentloaded', timeout: 45000}); await sleep(1000); checkCanceled(task);
++    if (state().settings.autoSelectPageIdentity !== false) {
++      change(task, {message: '正在确认发布专页身份'});
++      const switched = await ensurePageIdentity(page, context, pageEntity);
++      if (switched.verified && group) {await page.goto(targetURL, {waitUntil: 'domcontentloaded', timeout: 45000});await sleep(450);}
++    }
++    if (state().settings.previewBeforePublish !== false) {
++      change(task, {message: '发布前预览：已打开目标页面，正在核对内容和发布身份'});
++      checkCanceled(task);
++    }
+     const authenticated = await inspectLogin(page, context, a.fbid || '');
+     if (authenticated.state !== 'authenticated') throw new UserActionError(authenticated.message || '发布账号尚未验证，请先完成账号登录。');
+     const before = await page.evaluate(articleScan), beforeLinks = [...before.articles.flatMap(a => a.links), ...(before.confirmationLinks || [])];
+@@ -408,17 +460,31 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, la
+       if (task.type === 'login') {
+         const result = await loginOne(task, task.accountId); change(task, {...result, completed: 1, results: [result]});
+       } else if (task.type === 'login-all') {
++        let verifiedCount = 0, needsCount = 0;
+         for (const id of task.accountIds) {
+           checkCanceled(task); change(task, {accountId: id, message: '正在逐个登录验证账号'});
+-          const result = await loginOne(task, id); task.results.push({accountId: id, ...result}); change(task, {completed: task.completed + 1});
+-          if (result.status !== 'succeeded') { change(task, {status: result.status, message: result.message}); return; }
+-          const context = contexts.get(id); if (context) await context.close();
++          // Keep a pre-existing draft and its browser open during verification.
++          let result;
++          try { result = await loginOne(task, id); }
++          catch (error) { if (error instanceof TaskCanceled) throw error; result = {status: 'needs_user', verified: false, message: safeError(error)};updateAccount(id, result); }
++          task.results.push({accountId: id, ...result});
++          if (result.verified) verifiedCount++; else needsCount++;
++          change(task, {completed: task.completed + 1});
++          if (result.verified && !hasDraft(id)) { const context = contexts.get(id); if (context) await context.close(); }
++          if (contexts.size >= 5 && task.completed < task.total) {
++            change(task, {status: 'partial', message: `已验证 ${verifiedCount} 个，${needsCount} 个需要处理。还有账号未检查，请处理已打开的窗口后继续。`});return;
++          }
+         }
+-        change(task, {status: 'succeeded', message: '所选账号已逐个验证，会话已保存'});
++        change(task, {status: needsCount ? 'partial' : 'succeeded', message: `逐个检查完成：${verifiedCount} 个已验证，${needsCount} 个需要处理。`});
+       } else if (task.type === 'open') {
+-        const context = await contextFor(task.accountId, {allowDraft: false}), page = await getPage(context);
++        // A pending review draft must never be discarded by opening the
++        // account. Use another tab instead of navigating the draft away.
++        const preserveDraft = hasDraft(task.accountId);
++        const context = await contextFor(task.accountId, {allowDraft: true});
++        const page = preserveDraft ? await context.newPage() : await getPage(context);
++        if (state().settings.showBrowserWindow !== false) await page.bringToFront();
+         await page.goto(task.url, {waitUntil: 'domcontentloaded', timeout: 45000}); ensureOfficial(page);
+-        change(task, {status: 'succeeded', completed: 1, message: '账号窗口已打开；未执行发布'});
++        change(task, {status: 'succeeded', completed: 1, message: preserveDraft ? '已打开新的账号标签页，原待核查草稿保持不变' : '账号窗口已打开；未执行发布'});
+       } else if (task.type === 'collect') await collectRecords(task, task.recordIds);
+       else if (task.type === 'publish') await preparePost(task, task.jobId, task.submit);
+       if (!TERMINAL.has(task.status)) change(task, {status: 'succeeded', completed: task.total});
+@@ -427,7 +493,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, la
+       const message = safeError(err);
+       if (task.type === 'publish') {
+         const live = state().jobs.find(j => j.id === task.jobId);
+-        if (live && live.status !== 'posted') setJob(task.jobId, {status: task.submissionAttempted ? 'needs_review' : status === 'canceled' ? 'paused' : status === 'needs_user' ? 'awaiting_review' : 'failed', error: message});
++        if (live && live.status !== 'posted' && !['awaiting_review','needs_review'].includes(live.status)) setJob(task.jobId, {status: task.submissionAttempted ? 'needs_review' : 'paused', error: message});
+       }
+       if (task.type === 'login' || task.type === 'login-all') { try { if (task.accountId) updateAccount(task.accountId, {status, message, verified: false}); } catch {} }
+       change(task, {status: task.submissionAttempted ? 'needs_user' : status, message});
+diff --git a/src/main/domain.cjs b/src/main/domain.cjs
+index e80cbe2..703da09 100644
+--- a/src/main/domain.cjs
++++ b/src/main/domain.cjs
+@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
+ const LISTS = ['pages','groups','accounts','posts','pools','bindings','jobs','records','backgrounds','media','logs','analyses'];
+ const ENTITY_KINDS = ['pages','groups','accounts','posts','backgrounds'];
+ const JOB_STATUSES = new Set(['queued','armed','running','awaiting_review','needs_review','posted','paused','canceled','failed']);
+-const SETTINGS = new Set(['timezone','collector','geminiModel','groqModel','graphVersion','aiLabel','driveFolder','browserPath','publishIntervalMinutes','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode']);
++const SETTINGS = new Set(['timezone','collector','geminiModel','groqModel','graphVersion','aiLabel','driveFolder','browserPath','publishIntervalMinutes','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity']);
+ const HASH = /^[a-f0-9]{64}$/;
+ const clone = value => structuredClone(value);
+ const now = () => new Date().toISOString();
+@@ -58,7 +58,7 @@ function count(value) {
+   return n;
+ }
+ function defaultState() {
+-  return {...Object.fromEntries(LISTS.map(k=>[k,[]])), settings:{timezone:'Europe/Athens',collector:'',geminiModel:'',groqModel:'',graphVersion:'v27.0',aiLabel:true,driveFolder:'',browserPath:'',publishIntervalMinutes:15,autoThumb:true,autoMetrics:true,autoLink:true,browserLimit:1,pageLimit:1},sources:{},revision:0,version:7};
++  return {...Object.fromEntries(LISTS.map(k=>[k,[]])), settings:{timezone:'Europe/Athens',collector:'',geminiModel:'',groqModel:'',graphVersion:'v27.0',aiLabel:true,driveFolder:'',browserPath:'',publishIntervalMinutes:15,autoThumb:true,autoMetrics:true,autoLink:true,browserLimit:1,pageLimit:1,showBrowserWindow:true,showClickIndicator:true,previewBeforePublish:true,autoLoginOnTask:true,autoSelectPageIdentity:true},sources:{},revision:0,version:7};
+ }
+ function validatePost(row) {
+   if (typeof row.foreign !== 'string' || typeof row.zh !== 'string') throw new Error('引导语与中文引导语必须是文本。');
+@@ -213,7 +213,7 @@ function createDomain(store) {
+     saveSettings(patch) { if(!object(patch))throw new Error('设置格式无效。');return mutate('保存配置',s=>{for(const[key,value]of Object.entries(patch)){if(!SETTINGS.has(key))throw new Error('不支持的设置项：'+key);s.settings[key]=clone(value);}if(s.settings.collector)exists(s,'accounts',s.settings.collector);if(!Number.isFinite(Number(s.settings.publishIntervalMinutes))||Number(s.settings.publishIntervalMinutes)<0)throw new Error('排帖间隔无效。');return s.settings;}); },
+     setPool(page,groupIds) { if(!Array.isArray(groupIds))throw new Error('小组池格式无效。');return mutate('保存专页小组池',s=>{exists(s,'pages',page);const groups=[...new Set(groupIds)];groups.forEach(id=>exists(s,'groups',id));s.pools=s.pools.filter(r=>r.page!==page).concat(groups.map(group=>({page,group,enabled:true})));return s.pools.filter(r=>r.page===page);}); },
+     setBindings(page,accountIds) {if(!Array.isArray(accountIds))throw new Error('账号绑定格式无效。');return mutate('保存专页账号绑定',s=>{const p=exists(s,'pages',page);const ids=[...new Set(accountIds)];ids.forEach(id=>exists(s,'accounts',id));s.bindings=s.bindings.filter(r=>r.page!==page).concat(ids.map(account=>({page,account,identity:p.name})));return s.bindings.filter(r=>r.page===page);});},
+-    createJobs({entries,startAt,intervalMinutes=15,mode='review'}) {
++    createJobs({entries,startAt,intervalMinutes=15,mode='automatic'}) {
+       if(!Array.isArray(entries)||!entries.length||entries.length>10000)throw new Error('请选择 1 至 10000 个发布位置。');
+       const first=dateISO(startAt),interval=Number(intervalMinutes);if(!Number.isFinite(interval)||interval<0||interval>1440)throw new Error('排帖间隔须为 0 至 1440 分钟。');if(!['review','automatic'].includes(mode))throw new Error('发布方式无效。');
+       return mutate('创建排帖：'+entries.length+' 条',s=>{
+diff --git a/src/main/main.cjs b/src/main/main.cjs
+index 0cb7a31..ce3259b 100644
+--- a/src/main/main.cjs
++++ b/src/main/main.cjs
+@@ -92,12 +92,21 @@ async function restoreFrom(p,legacy=false){
+     notify();return result;
+   }finally{restoring=false;}
+ }
++function schedulePageAvatars(ids) {
++  try {
++    const keys = vault.getKeys();
++    const allowed = [...new Set(ids || [])].filter(id => keys.pagePicture || keys.meta?.[id]);
++    if (!allowed.length) return;
++    setImmediate(() => operation('auto-page-avatars', () => media.syncAvatars(allowed, 'pages'))
++      .then(notify).catch(error => logger.error('automatic page avatars', error)));
++  } catch (error) { logger.error('page avatar credentials', error); }
++}
+ async function dispatch(method,p){
+   if(closing)throw Error('软件正在退出');
+   if(restoring&&!['bootstrap','tasks:list','diagnostics:export'].includes(method))throw Error('正在恢复工作区，请稍后再操作');
+   switch(method){
+     case 'bootstrap':return{state:rendererState(),secretStatus:vault.status(),tasks:allTasks(),info:{version:app.getVersion(),dataPath:dataDir,platform:process.platform,desktop:true}};
+-    case 'entity:save':return domain.saveEntity(p.kind,p.entity);
++    case 'entity:save':{const saved=domain.saveEntity(p.kind,p.entity);if(p.kind==='pages')schedulePageAvatars([saved.id]);return saved;}
+     case 'entity:delete':{
+       if(p.kind==='accounts'&&allTasks().some(t=>['queued','running'].includes(t.status)&&(t.accountId===p.id||t.accountIds?.includes(p.id))))throw Error('请先停止此账号的任务');
+       if(p.kind==='accounts')await browser.closeAccount(p.id);
+@@ -109,8 +118,8 @@ async function dispatch(method,p){
+     case 'pool:set':return domain.setPool(p.page,p.groupIds);
+     case 'bindings:set':return domain.setBindings(p.page,p.accountIds);
+     case 'import:preview':assertKind(p.kind);return parseImport(p.kind,p.text);
+-    case 'import:commit':assertKind(p.kind);return commitImport(domain,p.kind,parseImport(p.kind,p.text));
+-    case 'import:sheet':return operation('sheet',async()=>{assertKind(p.kind);const text=await google.sheetCSV(p.url),preview=parseImport(p.kind,text);store.update('保存表格来源',s=>{s.sources[p.kind]={url:String(p.url),lastFetched:new Date().toISOString()};});if(p.preview===false){const result=commitImport(domain,p.kind,preview);return{...result,text};}return{...preview,text};});
++    case 'import:commit':{assertKind(p.kind);const saved=commitImport(domain,p.kind,parseImport(p.kind,p.text));if(p.kind==='pages')schedulePageAvatars(store.read().pages.map(x=>x.id));return saved;}
++    case 'import:sheet':return operation('sheet',async()=>{assertKind(p.kind);const text=await google.sheetCSV(p.url),preview=parseImport(p.kind,text);store.update('保存表格来源',s=>{s.sources[p.kind]={url:String(p.url),lastFetched:new Date().toISOString()};});if(p.preview===false){const result=commitImport(domain,p.kind,preview);if(p.kind==='pages')schedulePageAvatars(store.read().pages.map(x=>x.id));return{...result,text};}return{...preview,text};});
+     case 'import:choose':{assertKind(p.kind);const file=await chooseDialog(['csv','tsv','txt'],'选择 UTF-8 CSV 或 TSV 文件');if(!file)return{canceled:true};protectSize(file,32*1024*1024);let text=fs.readFileSync(file);if(text[0]===255&&text[1]===254)text=text.subarray(2).toString('utf16le');else text=text.toString('utf8');return{text};}
+     case 'template:save':{assertKind(p.kind);const file=await saveDialog(path.join(app.getPath('downloads'),'MusePublish-'+p.kind+'.csv'),['csv']);if(!file)return{canceled:true};atomicWriteFile(file,Buffer.from(templateCSV(p.kind)));return{path:file};}
+     case 'jobs:create':return domain.createJobs(p);
+@@ -129,7 +138,7 @@ async function dispatch(method,p){
+     case 'accounts:login-all':return browser.loginAll(p.ids);
+     case 'accounts:close':return browser.closeAccount(p.id);
+     case 'accounts:open':return browser.open(p.id,p.url||'https://www.facebook.com/');
+-    case 'keys:save':return vault.saveKeys(p);
++    case 'keys:save':{const result=vault.saveKeys(p);if(p.pagePicture||p.meta)schedulePageAvatars(store.read().pages.map(x=>x.id));return result;}
+     case 'media:sync':return media.sync(p.ids);
+     case 'media:download':{const source=media.pathFor(p.mediaId),row=store.read().media.find(m=>m.id===p.mediaId);const ext=path.extname(source).slice(1),name=String(row?.name||'material').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,180);const destination=await saveDialog(path.join(app.getPath('downloads'),name.toLowerCase().endsWith('.'+ext)?name:name+'.'+ext),[ext]);if(!destination)return{canceled:true};fs.copyFileSync(source,destination);return{path:destination};}
+     case 'media:pick-image':{const file=await chooseDialog(['png','jpg','jpeg','webp','gif'],'选择合成图下半部分的图片');if(!file)return{canceled:true};protectSize(file,40*1024*1024);const bytes=fs.readFileSync(file);if(!sniff(bytes).mime.startsWith('image/'))throw Error('请选择受支持的图片文件');imageTools.thumbnail(bytes);return media.saveBuffer(bytes,path.basename(file));}
+@@ -181,7 +190,7 @@ ipcMain.on('muse:background-selected',async(event,value)=>{
+ });
+ 
+ async function createWindow(){
+-  const win=new BrowserWindow({title:'Muse Publish · Facebook 发帖管家 V7.0',width:1460,height:960,minWidth:1000,minHeight:700,show:false,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,devTools:!app.isPackaged||smoke}});
++  const win=new BrowserWindow({title:'Muse Publish · Facebook 发帖管家 V7.2',width:1460,height:960,minWidth:1000,minHeight:700,show:false,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,devTools:!app.isPackaged||smoke}});
+   mainWindow=win;
+   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+   win.webContents.on('will-navigate',(event,url)=>{if(url!=='muse://app/index.html')event.preventDefault();});
+diff --git a/src/renderer/App.jsx b/src/renderer/App.jsx
+index 66ccf69..14cadf6 100644
+--- a/src/renderer/App.jsx
++++ b/src/renderer/App.jsx
+@@ -73,7 +73,7 @@ function Workspace(){
+   }
+   return <div className={`app-shell ${collapsed?'sidebar-collapsed':''}`}>
+     <aside className="sidebar"><div className="brand-block"><button className="brand-button" onClick={()=>navigate('overview')} aria-label="返回 Muse Publish 工作区概览"><div className="app-logo">M</div><span className="brand-type"><strong>Muse<span>Publish</span></strong><small>FACEBOOK 工作空间</small></span></button></div><nav className="side-nav" aria-label="主导航">{groups.map(group=><div className="nav-group" key={group.title}><div className="nav-group-title">{group.title}</div>{group.items.map(([id,icon,title])=><button key={id} className={`nav-item ${route===id?'active':''}`} aria-current={route===id?'page':undefined} title={title} onClick={()=>navigate(id)}><Icon name={icon} size={19}/><span>{title}</span>{id==='schedule'&&state.jobs.some(j=>j.status==='needs_review')?<i className="nav-dot orange"/>:id==='library'&&state.posts.length>0?<em>{state.posts.length}</em>:id==='ai'?<em className="ai-new">AI</em>:null}</button>)}</div>)}</nav><div className="sidebar-foot"><div className="workspace-avatar"><Icon name="lock" size={18}/></div><div><strong>我的本机工作区</strong><small><span className={`connection-dot ${startupError?'error':''}`}/>{info.desktop?'SQLite · 本地保存':'界面预览'}</small></div><button className="collapse-button" aria-label={collapsed?'展开侧栏':'收起侧栏'} onClick={()=>setCollapsed(!collapsed)}><Icon name="chevron" size={16}/></button></div></aside>
+-    <div className="app-main"><header className="topbar"><div className="breadcrumb"><span>我的工作区</span><Icon name="chevron" size={13}/><strong>{activeTitle}</strong></div><span className="spacer"/><div className="global-search"><Icon name="search" size={16}/><input ref={searchRef} aria-label="搜索当前页面" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!searchable.includes(route))setRoute('library')}} placeholder={searchable.includes(route)?'搜索当前页面':'搜索内容，按 Enter'}/><kbd>⌘ K</kbd></div><button className={`task-button ${activeTasks.length?'busy':''}`} onClick={()=>setTaskPanel(true)} title="查看后台任务"><Icon name="clock" size={18}/><span>{activeTasks.length?`${activeTasks.length} 个任务`:'任务中心'}</span>{activeTasks.length>0&&<i/>}</button><div className="top-divider"/><span className="version-badge">V7.0</span></header>
++    <div className="app-main"><header className="topbar"><div className="breadcrumb"><span>我的工作区</span><Icon name="chevron" size={13}/><strong>{activeTitle}</strong></div><span className="spacer"/><div className="global-search"><Icon name="search" size={16}/><input ref={searchRef} aria-label="搜索当前页面" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!searchable.includes(route))setRoute('library')}} placeholder={searchable.includes(route)?'搜索当前页面':'搜索内容，按 Enter'}/><kbd>⌘ K</kbd></div><button className={`task-button ${activeTasks.length?'busy':''}`} onClick={()=>setTaskPanel(true)} title="查看后台任务"><Icon name="clock" size={18}/><span>{activeTasks.length?`${activeTasks.length} 个任务`:'任务中心'}</span>{activeTasks.length>0&&<i/>}</button><div className="top-divider"/><span className="version-badge">V7.2</span></header>
+     <main className="main-scroll" id="main-content"><div className="main-content">{!info.desktop&&<div className="preview-note"><Icon name="eye" size={17}/><span>这是浏览器界面预览。请通过桌面程序打开，以使用本地保存、账号登录、发布和采集。</span></div>}{startupError&&<Note tone="warning">工作区刷新失败：{startupError}。请检查运行日志或重新刷新。</Note>}{view}<footer className="content-foot"><span>Muse Publish<span className="foot-dot">·</span>让发布更有条理</span><span>{pending?'正在处理操作…':info.desktop?'数据存于本机工作区':'前端预览'}<span className="foot-dot">·</span>{state.settings.timezone}</span></footer></div></main></div>
+     <ModalRouter key={modal?`${modal.type}-${modal.entity?.id||modal.job?.id||modal.record?.id||modal.post?.id||modal.mode||modal.kind||'new'}`:'closed'} modal={modal} setModal={setModal}/>{taskPanel&&<Modal title="任务中心" description="这里显示账号、素材、发布与数据采集任务的真实进度。" onClose={()=>setTaskPanel(false)} wide><TaskProgress tasks={tasks}/></Modal>}
+   </div>;
+diff --git a/src/renderer/Insights.jsx b/src/renderer/Insights.jsx
+index 1c04dd8..cffa2a5 100644
+--- a/src/renderer/Insights.jsx
++++ b/src/renderer/Insights.jsx
+@@ -14,7 +14,7 @@ function GroupBars({items}){const max=Math.max(1,...items.map(x=>x.total));retur
+ 
+ export function Overview({navigate,openModal}) {
+   const{state,info}=useMuse();const stats=summarize(state.records);const pending=state.jobs.filter(j=>['queued','armed','paused'].includes(j.status));const upcoming=pending.slice().sort((a,b)=>new Date(a.time)-new Date(b.time)).slice(0,5);const grouped=aggregateBy(state.records.filter(r=>r.target!=='@page'),r=>r.target,r=>state.groups.find(g=>g.id===r.target)?.name||r.target);
+-  return <><SectionHead eyebrow="YOUR PUBLISHING SPACE" title="工作区概览" description="内容、身份、时间与结果，在同一个地方。" actions={<Button variant="primary" icon="plus" onClick={()=>navigate('desk')}>开始排帖</Button>}/><div className="overview-hero"><div className="hero-copy"><Badge tone="blue">MUSE PUBLISH · V7.0</Badge><h2>每一次发布，<br/>都有清晰的去向。</h2><p>从素材准备到互动复盘，<br/>让专页和小组的日常运营更有条理。</p><div className="row"><Button variant="primary" icon="upload" onClick={()=>openModal({type:'import',kind:'posts'})}>导入内容</Button><Button variant="ghost" icon="arrow" onClick={()=>navigate('pools')}>设置专页小组池</Button></div></div><div className="hero-graphic" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="hero-tile tile-a"><Icon name="page" size={29}/><span>专页身份</span></div><div className="hero-tile tile-b"><Icon name="library" size={30}/><span>内容素材</span></div><div className="hero-tile tile-c"><Icon name="groups" size={30}/><span>小组发布</span></div><div className="hero-center">M<span>publish</span></div><div className="hero-pill"><span className="green-dot"/>本地保存 · 随时整理</div></div></div><div className="kpi-grid"><Kpi label="内容素材" value={number(state.posts.length)} sub={`${state.posts.filter(hasCachedThumb).length} 条已有缩略图`} icon="library" color="blue"/><Kpi label="专页与小组" value={number(state.pages.length)} sub={`管理 ${state.groups.length} 个小组`} icon="page" color="purple"/><Kpi label="待发布排帖" value={number(pending.length)} sub={`${state.jobs.filter(j=>j.status==='armed').length} 条已启动`} icon="calendar" color="orange"/><Kpi label="已知互动" value={stats.fields?number(stats.total):'—'} sub={`${stats.complete} / ${stats.count} 条三项数据完整`} icon="chart" color="green"/></div><div className="two-col"><Card title="接下来的排帖" description={`计划时间 · ${state.settings.timezone}`} actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('schedule')}>全部排帖</Button>}>{upcoming.length?<div className="upcoming-list">{upcoming.map(j=><div className="upcoming-item" key={j.id}><div className="upcoming-date"><Icon name="clock"/><strong>{displayDate(j.time,state.settings.timezone)}</strong></div><div className="upcoming-copy"><strong className="clamp1">{j.caption||'素材帖 · 无引导语'}</strong><small>{state.pages.find(p=>p.id===j.page)?.name||j.page} · {j.target==='@page'?'专页主页':state.groups.find(g=>g.id===j.target)?.name||j.target}</small></div><Status value={j.status}/></div>)}</div>:<Empty compact icon="calendar" title="还没有安排下一次发布" description="选择几条内容，为它们安排好专页和小组。" action={<Button variant="small" onClick={()=>navigate('desk')}>前往工作台</Button>}/>}</Card><Card title="小组互动概览" description="按已知点赞、评论和分享合计排列" actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('analytics')}>查看分析</Button>}>{grouped.some(g=>g.fields)?<GroupBars items={grouped}/>:<Empty compact icon="chart" title="让真实数据告诉你方向" description="回填发布链接，再用指定账号采集互动数据。" action={<Button variant="small" onClick={()=>navigate('collect')}>前往数据采集</Button>}/>}</Card></div>{!state.pages.length&&<div className="onboarding-strip"><Icon name="shield" size={24}/><div><strong>从旧版迁移？</strong><p>在配置中心导入 V6 备份或数据库，原文件会保留。</p></div><span className="spacer"/><Button onClick={()=>navigate('config')}>打开配置中心</Button></div>}</>;
++  return <><SectionHead eyebrow="YOUR PUBLISHING SPACE" title="工作区概览" description="内容、身份、时间与结果，在同一个地方。" actions={<Button variant="primary" icon="plus" onClick={()=>navigate('desk')}>开始排帖</Button>}/><div className="overview-hero"><div className="hero-copy"><Badge tone="blue">MUSE PUBLISH · V7.2</Badge><h2>每一次发布，<br/>都有清晰的去向。</h2><p>从素材准备到互动复盘，<br/>让专页和小组的日常运营更有条理。</p><div className="row"><Button variant="primary" icon="upload" onClick={()=>openModal({type:'import',kind:'posts'})}>导入内容</Button><Button variant="ghost" icon="arrow" onClick={()=>navigate('pools')}>设置专页小组池</Button></div></div><div className="hero-graphic" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="hero-tile tile-a"><Icon name="page" size={29}/><span>专页身份</span></div><div className="hero-tile tile-b"><Icon name="library" size={30}/><span>内容素材</span></div><div className="hero-tile tile-c"><Icon name="groups" size={30}/><span>小组发布</span></div><div className="hero-center">M<span>publish</span></div><div className="hero-pill"><span className="green-dot"/>本地保存 · 随时整理</div></div></div><div className="kpi-grid"><Kpi label="内容素材" value={number(state.posts.length)} sub={`${state.posts.filter(hasCachedThumb).length} 条已有缩略图`} icon="library" color="blue"/><Kpi label="专页与小组" value={number(state.pages.length)} sub={`管理 ${state.groups.length} 个小组`} icon="page" color="purple"/><Kpi label="待发布排帖" value={number(pending.length)} sub={`${state.jobs.filter(j=>j.status==='armed').length} 条已启动`} icon="calendar" color="orange"/><Kpi label="已知互动" value={stats.fields?number(stats.total):'—'} sub={`${stats.complete} / ${stats.count} 条三项数据完整`} icon="chart" color="green"/></div><div className="two-col"><Card title="接下来的排帖" description={`计划时间 · ${state.settings.timezone}`} actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('schedule')}>全部排帖</Button>}>{upcoming.length?<div className="upcoming-list">{upcoming.map(j=><div className="upcoming-item" key={j.id}><div className="upcoming-date"><Icon name="clock"/><strong>{displayDate(j.time,state.settings.timezone)}</strong></div><div className="upcoming-copy"><strong className="clamp1">{j.caption||'素材帖 · 无引导语'}</strong><small>{state.pages.find(p=>p.id===j.page)?.name||j.page} · {j.target==='@page'?'专页主页':state.groups.find(g=>g.id===j.target)?.name||j.target}</small></div><Status value={j.status}/></div>)}</div>:<Empty compact icon="calendar" title="还没有安排下一次发布" description="选择几条内容，为它们安排好专页和小组。" action={<Button variant="small" onClick={()=>navigate('desk')}>前往工作台</Button>}/>}</Card><Card title="小组互动概览" description="按已知点赞、评论和分享合计排列" actions={<Button variant="small ghost" icon="arrow" onClick={()=>navigate('analytics')}>查看分析</Button>}>{grouped.some(g=>g.fields)?<GroupBars items={grouped}/>:<Empty compact icon="chart" title="让真实数据告诉你方向" description="回填发布链接，再用指定账号采集互动数据。" action={<Button variant="small" onClick={()=>navigate('collect')}>前往数据采集</Button>}/>}</Card></div>{!state.pages.length&&<div className="onboarding-strip"><Icon name="shield" size={24}/><div><strong>从旧版迁移？</strong><p>在配置中心导入 V6 备份或数据库，原文件会保留。</p></div><span className="spacer"/><Button onClick={()=>navigate('config')}>打开配置中心</Button></div>}</>;
+ }
+ 
+ export function RecordsView({collect=false,query='',openModal,navigate}) {
+diff --git a/src/renderer/Management.jsx b/src/renderer/Management.jsx
+index 3b46e39..8a5e560 100644
+--- a/src/renderer/Management.jsx
++++ b/src/renderer/Management.jsx
+@@ -3,12 +3,12 @@ import { useMuse, SectionHead, Button, Card, Empty, Avatar, Badge, Icon, IconBut
+ 
+ export function EntitiesView({kind,query='',openModal,navigate}) {
+   const {state,run}=useMuse();const group=kind==='groups',label=group?'小组':'专页';const rows=state[kind].filter(r=>[r.id,r.name,r.tag].join(' ').toLowerCase().includes(query.toLowerCase()));
+-  return <><SectionHead eyebrow={group?'GROUP DIRECTORY':'FACEBOOK PAGES'} title={`${label}管理`} description={group?'为小组设置自己的标签，再把它们加入每个专页的小组池。':'专页身份、账号关联和小组池，都从这里开始。'} actions={<><Button icon="upload" onClick={()=>openModal({type:'import',kind})}>导入{label}</Button><Button icon="plus" variant="primary" onClick={()=>openModal({type:'entity',kind})}>添加{label}</Button></>}/><div className="toolbar"><span className="muted">共 {state[kind].length} 个{label}{query&&` · 匹配 ${rows.length} 个`}</span><span className="spacer"/><Button icon="refresh" variant="small" disabled={!rows.length} onClick={()=>run('avatars:sync',{kind,ids:rows.map(x=>x.id)},'已启动头像刷新')}>刷新列表头像</Button>{!group&&<Button icon="pool" variant="small" onClick={()=>navigate('pools')}>设置小组池与账号</Button>}</div>{!state[kind].length?<Card><Empty icon={group?'groups':'page'} title={`添加你的第一个${label}`} description={`可以逐个添加，也可以从 Google 表格或 CSV 一次导入多个${label}。`} action={<Button icon="upload" variant="primary" onClick={()=>openModal({type:'import',kind})}>导入{label}</Button>}/></Card>:<div className="entity-grid">{rows.map(entity=>{const pools=state.pools.filter(p=>p.enabled!==false&&(group?p.group===entity.id:p.page===entity.id));const records=state.records.filter(r=>group?r.target===entity.id:r.page===entity.id);const bindings=state.bindings.filter(b=>b.page===entity.id);return <Card key={entity.id} className="entity-card"><div className="row"><Avatar entity={entity} size={52}/><div className="entity-name"><h3>{entity.name}</h3><code>{entity.id}</code></div><IconButton icon="edit" label={`编辑${label}`} onClick={()=>openModal({type:'entity',kind,entity})}/></div>{group&&entity.tag&&<div className="tags">{entity.tag.split(/[,，]/).filter(Boolean).map((tag,i)=><Badge key={i} tone="blue">{tag.trim()}</Badge>)}</div>}<div className="entity-stats"><div><strong>{pools.length}</strong><small>{group?'关联专页':'小组池'}</small></div><div><strong>{records.length}</strong><small>发布记录</small></div>{!group&&<div><strong>{bindings.length}</strong><small>绑定账号</small></div>}</div>{entity.avatarError&&<p className="inline-error">{entity.avatarError}</p>}<div className="entity-actions"><Button icon="globe" variant="small ghost" onClick={()=>run('external:open',{url:entity.url||`https://www.facebook.com/${group?'groups/':''}${entity.id}`})}>打开{label}</Button><IconButton icon="refresh" label="刷新头像" onClick={()=>run('avatars:sync',{kind,ids:[entity.id]})}/><IconButton icon="trash" label={`删除${label}`} onClick={()=>{if(window.confirm(`删除“${entity.name}”？有排帖或发布记录关联时，系统会阻止删除。`))run('entity:delete',{kind,id:entity.id},'已删除')}}/></div></Card>})}{!rows.length&&<Empty title="没有匹配的资料" description="试试其他名称、ID 或标签。"/>}</div>}</>;
++  return <><SectionHead eyebrow={group?'GROUP DIRECTORY':'FACEBOOK PAGES'} title={`${label}管理`} description={group?'为小组设置自己的标签，再把它们加入每个专页的小组池。':'专页身份、账号关联和小组池，都从这里开始。'} actions={<><Button icon="upload" onClick={()=>openModal({type:'import',kind})}>导入{label}</Button><Button icon="plus" variant="primary" onClick={()=>openModal({type:'entity',kind})}>添加{label}</Button></>}/><div className="toolbar"><span className="muted">共 {state[kind].length} 个{label}{query&&` · 匹配 ${rows.length} 个`}</span><span className="spacer"/><Button icon="refresh" variant={!group?'primary small':'small'} disabled={!rows.length} onClick={()=>run('avatars:sync',{kind,ids:rows.map(x=>x.id)},'已启动头像刷新')}>{group?'刷新小组头像':'按专页 ID 刷新头像'}</Button>{!group&&<Button icon="pool" variant="small" onClick={()=>navigate('pools')}>设置小组池与账号</Button>}</div>{!group&&state.pages.some(p=>!p.avatarMedia)&&<div className="note">专页头像按数字 ID 获取并缓存在本机；首次使用请在“配置中心 → 密钥与连接”填写有权限的头像访问令牌，然后点击“按专页 ID 刷新头像”。</div>}{!state[kind].length?<Card><Empty icon={group?'groups':'page'} title={`添加你的第一个${label}`} description={`可以逐个添加，也可以从 Google 表格或 CSV 一次导入多个${label}。`} action={<Button icon="upload" variant="primary" onClick={()=>openModal({type:'import',kind})}>导入{label}</Button>}/></Card>:<div className="entity-grid">{rows.map(entity=>{const pools=state.pools.filter(p=>p.enabled!==false&&(group?p.group===entity.id:p.page===entity.id));const records=state.records.filter(r=>group?r.target===entity.id:r.page===entity.id);const bindings=state.bindings.filter(b=>b.page===entity.id);return <Card key={entity.id} className="entity-card"><div className="row"><Avatar entity={entity} size={52}/><div className="entity-name"><h3>{entity.name}</h3><code>{entity.id}</code></div><IconButton icon="edit" label={`编辑${label}`} onClick={()=>openModal({type:'entity',kind,entity})}/></div>{group&&entity.tag&&<div className="tags">{entity.tag.split(/[,，]/).filter(Boolean).map((tag,i)=><Badge key={i} tone="blue">{tag.trim()}</Badge>)}</div>}<div className="entity-stats"><div><strong>{pools.length}</strong><small>{group?'关联专页':'小组池'}</small></div><div><strong>{records.length}</strong><small>发布记录</small></div>{!group&&<div><strong>{bindings.length}</strong><small>绑定账号</small></div>}</div>{entity.avatarError&&<p className="inline-error">{entity.avatarError}</p>}<div className="entity-actions"><Button icon="globe" variant="small ghost" onClick={()=>run('external:open',{url:entity.url||`https://www.facebook.com/${group?'groups/':''}${entity.id}`})}>打开{label}</Button><IconButton icon="refresh" label="刷新头像" onClick={()=>run('avatars:sync',{kind,ids:[entity.id]})}/><IconButton icon="trash" label={`删除${label}`} onClick={()=>{if(window.confirm(`删除“${entity.name}”？有排帖或发布记录关联时，系统会阻止删除。`))run('entity:delete',{kind,id:entity.id},'已删除')}}/></div></Card>})}{!rows.length&&<Empty title="没有匹配的资料" description="试试其他名称、ID 或标签。"/>}</div>}</>;
+ }
+ 
+ export function AccountsView({query='',openModal}) {
+   const{state,run,secretStatus,tasks}=useMuse();const rows=state.accounts.filter(a=>[a.name,a.email,a.fbid,a.role].join(' ').toLowerCase().includes(query.toLowerCase()));const active=tasks.filter(t=>['queued','running'].includes(t.status));
+-  return <><SectionHead eyebrow="ACCOUNT CENTER" title="账号管理" description="每个账号使用独立浏览器资料，登录状态保存在本机。" actions={<><Button icon="upload" onClick={()=>openModal({type:'import',kind:'accounts'})}>导入账号</Button><Button icon="plus" variant="primary" onClick={()=>openModal({type:'account'})}>添加账号</Button></>}/><div className="soft-banner"><div className="soft-banner-icon"><Icon name="shield" size={26}/></div><div><h3>先验证账号，再开始工作</h3><p>可逐个启动登录。需要设备确认或人机验证时，会暂停并保留窗口。</p></div><span className="spacer"/><Button icon="play" disabled={!rows.length||active.some(t=>['login','login_all','login-all'].includes(t.type))} onClick={()=>run('accounts:login-all',{ids:rows.map(x=>x.id)},'已加入逐个验证队列')}>逐个登录并验证</Button></div>{rows.length?<div className="entity-grid">{rows.map(account=>{const secrets=secretStatus.accounts?.[account.id]||{};const bindings=state.bindings.filter(b=>b.account===account.id);const task=active.find(t=>t.accountId===account.id);return <Card key={account.id} className="account-card"><div className="row"><div className="account-symbol"><Icon name="account" size={25}/></div><div className="entity-name"><h3>{account.name}</h3><small>{account.email||'未填写登录账号'}</small></div><IconButton icon="edit" label="编辑账号和凭据" onClick={()=>openModal({type:'account',entity:account})}/></div><div className="row wrap"><Status value={account.status}/><Badge>{account.role||'发布 / 采集'}</Badge><span className="spacer"/><small>{bindings.length} 个专页</small></div><div className="secret-state"><span><Icon name="lock" size={14}/>{secrets.password?'密码已保存':'密码未设置'}</span><span>{secrets.totp?'二步验证已设置':'未设置验证器'}</span></div>{account.fbid&&<small className="muted">核对身份 ID · {account.fbid}</small>}{task&&<p className="task-snippet"><span className="task-dot active"/>{task.message||'账号任务正在运行…'}</p>}{(account.loginMessage||account.message)&&<p className="inline-error">{account.loginMessage||account.message}</p>}<Button icon="play" variant="primary full" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'任务进行中…':'启动登录 / 验证'}</Button><div className="row"><Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>打开浏览器</Button><Button variant="small ghost" onClick={()=>run('accounts:close',{id:account.id},'已请求关闭账号浏览器')}>关闭</Button><span className="spacer"/><IconButton icon="trash" label="删除账号" onClick={()=>{if(window.confirm(`删除账号“${account.name}”？已有任务关联的账号不能直接删除。`))run('entity:delete',{kind:'accounts',id:account.id},'账号已删除')}}/></div></Card>})}</div>:<Card><Empty icon="account" title="管理你的 Facebook 账号" description="添加账号名、密码和可选的二步验证器密钥，然后启动登录验证。" action={<Button variant="primary" icon="plus" onClick={()=>openModal({type:'account'})}>添加第一个账号</Button>}/></Card>}<Card title="账号任务进度" className="space-top"><TaskProgress tasks={tasks.filter(t=>['login','login_all','login-all','open'].includes(t.type))} compact/></Card></>;
++  return <><SectionHead eyebrow="ACCOUNT CENTER" title="账号管理" description="每个账号使用独立浏览器资料，登录状态保存在本机。" actions={<><Button icon="upload" onClick={()=>openModal({type:'import',kind:'accounts'})}>导入账号</Button><Button icon="plus" variant="primary" onClick={()=>openModal({type:'account'})}>添加账号</Button></>}/><div className="soft-banner"><div className="soft-banner-icon"><Icon name="shield" size={26}/></div><div><h3>先验证账号，再开始工作</h3><p>可逐个启动登录。需要设备确认或人机验证时，会暂停并保留窗口。</p></div><span className="spacer"/><Button icon="play" disabled={!rows.length||active.some(t=>['login','login_all','login-all'].includes(t.type))} onClick={()=>run('accounts:login-all',{ids:rows.map(x=>x.id)},'已加入逐个验证队列')}>逐个登录并验证</Button></div>{rows.length?<div className="entity-grid">{rows.map(account=>{const secrets=secretStatus.accounts?.[account.id]||{};const bindings=state.bindings.filter(b=>b.account===account.id);const task=active.find(t=>t.accountId===account.id);return <Card key={account.id} className="account-card"><div className="row"><div className="account-symbol"><Icon name="account" size={25}/></div><div className="entity-name"><h3>{account.name}</h3><small>{account.email||'未填写登录账号'}</small></div><IconButton icon="edit" label="编辑账号和凭据" onClick={()=>openModal({type:'account',entity:account})}/></div><div className="row wrap"><Status value={account.status}/><Badge>{account.role||'发布 / 采集'}</Badge><span className="spacer"/><small>{bindings.length} 个专页</small></div><div className="secret-state"><span><Icon name="lock" size={14}/>{secrets.password?'密码已保存':'密码未设置'}</span><span>{secrets.totp?'二步验证已设置':'未设置验证器'}</span></div>{account.fbid&&<small className="muted">核对身份 ID · {account.fbid}</small>}{task&&<p className="task-snippet"><span className="task-dot active"/>{task.message||'账号任务正在运行…'}</p>}{(account.loginMessage||account.message)&&<p className={account.status==='verified'?'muted':'inline-error'}>{account.loginMessage||account.message}</p>}{state.jobs.some(j=>j.account===account.id&&['awaiting_review','needs_review'].includes(j.status))&&<p className="muted">有其他排帖需要核查发布结果；账号验证不代表那些排帖已经发布。</p>}<Button icon="play" variant="primary full" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'任务进行中…':'启动登录 / 验证'}</Button><div className="row"><Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>打开浏览器</Button><Button variant="small ghost" onClick={()=>run('accounts:close',{id:account.id},'已请求关闭账号浏览器')}>关闭</Button><span className="spacer"/><IconButton icon="trash" label="删除账号" onClick={()=>{if(window.confirm(`删除账号“${account.name}”？已有任务关联的账号不能直接删除。`))run('entity:delete',{kind:'accounts',id:account.id},'账号已删除')}}/></div></Card>})}</div>:<Card><Empty icon="account" title="管理你的 Facebook 账号" description="添加账号名、密码和可选的二步验证器密钥，然后启动登录验证。" action={<Button variant="primary" icon="plus" onClick={()=>openModal({type:'account'})}>添加第一个账号</Button>}/></Card>}<Card title="账号任务进度" className="space-top"><TaskProgress tasks={tasks.filter(t=>['login','login_all','login-all','open'].includes(t.type))} compact/></Card></>;
+ }
+ 
+ export function RelationsView({openModal}) {
+diff --git a/src/renderer/Publishing.jsx b/src/renderer/Publishing.jsx
+index 7912883..f092ebf 100644
+--- a/src/renderer/Publishing.jsx
++++ b/src/renderer/Publishing.jsx
+@@ -11,7 +11,7 @@ export function LibraryView({query='',openModal}) {
+ }
+ 
+ export function Workbench({query='',openModal,navigate}) {
+-  const {state,perform,notify}=useMuse();const[posts,setPosts]=useState([]);const[pages,setPages]=useState([]);const[targets,setTargets]=useState({});const[accounts,setAccounts]=useState({});const[mode,setMode]=useState('review');const[interval,setInterval]=useState(state.settings.publishIntervalMinutes||15);const[start,setStart]=useState(zonedInput(new Date(Date.now()+15*60000),state.settings.timezone));const[creating,setCreating]=useState(false);const rows=state.posts.filter(p=>[p.foreign,p.zh,p.guideNo].join(' ').toLowerCase().includes(query.toLowerCase()));
++  const {state,perform,notify}=useMuse();const[posts,setPosts]=useState([]);const[pages,setPages]=useState([]);const[targets,setTargets]=useState({});const[accounts,setAccounts]=useState({});const[mode,setMode]=useState('automatic');const[interval,setInterval]=useState(state.settings.publishIntervalMinutes||15);const[start,setStart]=useState(zonedInput(new Date(Date.now()+15*60000),state.settings.timezone));const[creating,setCreating]=useState(false);const rows=state.posts.filter(p=>[p.foreign,p.zh,p.guideNo].join(' ').toLowerCase().includes(query.toLowerCase()));
+   const entries=useMemo(()=>pages.flatMap(page=>(targets[page]||[]).flatMap(target=>posts.filter(post=>!isReserved(state,post,page,target)).map(post=>({page,post,target,account:accounts[page]||''})))),[pages,targets,posts,accounts,state.revision]);const allCount=pages.reduce((n,page)=>n+(targets[page]?.length||0)*posts.length,0);let last='';try{last=displayDate(new Date(new Date(zonedISO(start,state.settings.timezone)).getTime()+Math.max(0,entries.length-1)*Number(interval)*60000),state.settings.timezone)}catch{}
+   function selectPage(id){if(pages.includes(id)){setPages(pages.filter(x=>x!==id));return;}setPages([...pages,id]);if(!targets[id])setTargets({...targets,[id]:['@page']});if(!accounts[id]){const candidates=state.bindings.filter(b=>b.page===id).map(b=>state.accounts.find(a=>a.id===b.account)).filter(Boolean);setAccounts({...accounts,[id]:(candidates.find(a=>a.status==='verified')||candidates[0])?.id||''})}}
+   async function create(){setCreating(true);try{if(!entries.length)throw Error('请选择帖文、专页和至少一个尚未安排的发布位置。');if(entries.length>500)throw Error('本批最多安排 500 条任务，请缩小选择范围。');if(entries.some(e=>!e.account))throw Error('请为每个专页选择已经绑定的发布账号。');await perform('jobs:create',{entries,startAt:zonedISO(start,state.settings.timezone),intervalMinutes:Number(interval),mode});notify(`已创建 ${entries.length} 条排帖，请在专页排帖中启动任务。`);setPosts([]);navigate('schedule');}catch(e){notify(e.message,'error')}finally{setCreating(false)}}
+diff --git a/src/renderer/Settings.jsx b/src/renderer/Settings.jsx
+index f4df61a..cbe93b9 100644
+--- a/src/renderer/Settings.jsx
++++ b/src/renderer/Settings.jsx
+@@ -30,10 +30,20 @@ export function ConfigView({openModal}) {
+       <Card title="时间与发布偏好" description="时间统一转换为所选时区，排帖保存为完整的 UTC 时间。">
+         <form className="pad stack" key={tabVersion} onSubmit={e=>wrap(e,async form=>{
+           const timezone=String(form.get('timezone')).trim();new Intl.DateTimeFormat('zh-CN',{timeZone:timezone}).format();
+-          await perform('settings:save',{patch:{timezone,publishIntervalMinutes:Number(form.get('publishIntervalMinutes')),browserPath:String(form.get('browserPath')||'').trim(),aiLabel:form.get('aiLabel')==='on'}});
++          await perform('settings:save',{patch:{timezone,publishIntervalMinutes:Number(form.get('publishIntervalMinutes')),browserPath:String(form.get('browserPath')||'').trim(),aiLabel:form.get('aiLabel')==='on',showBrowserWindow:form.get('showBrowserWindow')==='on',showClickIndicator:form.get('showClickIndicator')==='on',previewBeforePublish:form.get('previewBeforePublish')==='on',autoLoginOnTask:form.get('autoLoginOnTask')==='on',autoSelectPageIdentity:form.get('autoSelectPageIdentity')==='on'}});
+         })}>
+           <div className="form-grid"><Field label="工作区时区" hint="例如 Europe/Athens、Asia/Shanghai。"><input name="timezone" list="muse-timezones" defaultValue={state.settings.timezone||'Europe/Athens'} required/><datalist id="muse-timezones"><option value="Europe/Athens"/><option value="Asia/Shanghai"/><option value="Europe/London"/><option value="America/New_York"/><option value="UTC"/></datalist></Field><Field label="默认排帖间隔（分钟）"><input type="number" name="publishIntervalMinutes" min="1" max="1440" step="1" defaultValue={state.settings.publishIntervalMinutes||15} required/></Field><Field className="span2" label="浏览器程序路径（可选）" hint="留空自动查找已安装的 Microsoft Edge 或 Google Chrome。"><input name="browserPath" defaultValue={state.settings.browserPath||''} placeholder="例如 C:\Program Files\Google\Chrome\Application\chrome.exe"/></Field></div>
+           <label className="check"><input type="checkbox" name="aiLabel" defaultChecked={state.settings.aiLabel!==false}/>新帖文默认开启 AI 标签</label>
++          <div className="browser-automation-panel">
++            <h3>浏览器操作可视化 · 账号与发布</h3>
++            <p className="muted">设置保存在本机。浏览器可见时会展示真实页面，点击提示点不拦截鼠标，也不绕过 Facebook 验证。</p>
++            <label className="check"><input type="checkbox" name="showBrowserWindow" defaultChecked={state.settings.showBrowserWindow!==false}/>显示真实 Edge / Chrome 浏览器操作窗口（推荐开启）</label>
++            <label className="check"><input type="checkbox" name="showClickIndicator" defaultChecked={state.settings.showClickIndicator!==false}/>显示白色点击提示点（仅用于查看自动化动作）</label>
++            <label className="check"><input type="checkbox" name="previewBeforePublish" defaultChecked={state.settings.previewBeforePublish!==false}/>发布前检查目标页面、文案、图片和专页身份</label>
++            <label className="check"><input type="checkbox" name="autoLoginOnTask" defaultChecked={state.settings.autoLoginOnTask!==false}/>开始排帖或采集时，自动验证账号登录并填写已授权的验证器代码</label>
++            <label className="check"><input type="checkbox" name="autoSelectPageIdentity" defaultChecked={state.settings.autoSelectPageIdentity!==false}/>尝试切换到已绑定的专页身份；不能核实时停止发布</label>
++            <small>关闭“显示浏览器”将尝试无界面运行，若 Facebook 要求额外验证会暂停。更改浏览器显示选项后，请先关闭原账号窗口再重新启动。</small>
++          </div>
+           <Note>排帖需要你在“专页排帖”点击启动。退出软件后任务停止；重新打开会保留内容并等待你重新启动。</Note>
+           <div className="row"><Button type="submit" variant="primary" disabled={saving}>{saving?'保存中…':'保存发布偏好'}</Button><Button variant="ghost" onClick={()=>setVersion(x=>x+1)}>恢复为已保存值</Button></div>
+         </form>
+diff --git a/src/renderer/styles.css b/src/renderer/styles.css
+index d8bbe0f..3969208 100644
+--- a/src/renderer/styles.css
++++ b/src/renderer/styles.css
+@@ -16,3 +16,11 @@
+ @media(max-width:1050px){.sidebar{width:190px;flex-basis:190px}.brand-block{padding-left:17px}.brand-type strong{font-size:16px}.brand-type small{font-size:7px}.brand-button{gap:8px}.sidebar .app-logo{width:35px;height:35px;font-size:23px;border-radius:11px}.nav-item{gap:10px;padding:0 11px}.nav-item>span{font-size:11px}.sidebar-foot{padding:17px 13px}.sidebar-foot strong{font-size:10px}.sidebar-foot small{font-size:8px}.workspace-avatar{width:29px;height:29px;border-radius:9px}.topbar{gap:12px;padding:0 20px}.main-content{padding:24px 20px 0}.global-search{width:177px}.global-search kbd{display:none}.breadcrumb{font-size:10px;gap:9px}.section-head{align-items:flex-start}.section-head h1{font-size:23px}.head-actions .btn{font-size:10px;padding:7px 10px}.hero-copy h2{font-size:25px}.hero-copy{padding:25px}.hero-copy>.row{flex-wrap:wrap}.hero-graphic .hero-tile{width:64px;height:63px}.hero-pill{display:none}.hero-center{width:82px;height:82px;font-size:44px;border-radius:23px;left:44%}.hero-graphic .tile-a{left:1%;top:41px}.hero-graphic .tile-b{right:4%;top:90px}.hero-graphic .tile-c{right:21%;bottom:44px}.orbit-two{width:230px;height:230px}.kpi-grid{gap:10px}.kpi{padding:13px}.kpi>.row>span:first-child{font-size:9px}.kpi-icon{width:25px;height:25px}.kpi>small{font-size:8px}.kpi>strong{font-size:25px}.card-head>.row{gap:5px}.card-head .btn{font-size:9px;padding:4px 6px}.card-head h2{font-size:12px}.card-head p{font-size:9px}.two-col{gap:15px}.workbench-layout{grid-template-columns:minmax(250px,.9fr) minmax(295px,1.15fr);gap:17px}.workbench-layout .pad{padding:16px}.workbench-layout .card-head{padding:17px 16px 13px}.workbench-layout .field{gap:7px}.workbench-layout .field>span{font-size:10px}.settings-layout{grid-template-columns:1fr}.settings-layout>.stack:nth-child(2){display:grid;grid-template-columns:1fr 1fr;align-items:start}.ai-layout{grid-template-columns:275px minmax(0,1fr);gap:16px}.ai-layout .pad{padding:17px}.analysis-sample{gap:12px;padding:14px}.collection-console{padding:21px}.collection-controls{grid-template-columns:1fr 1fr}.collection-controls>.btn{grid-column:span 2;justify-self:stretch;margin-top:3px}.collection-controls .field>span{font-size:10px}.collection-console>.row{flex-wrap:wrap}.background-resolver{padding:21px;gap:20px}.background-art{width:76px;height:76px}.background-resolver h2{font-size:16px}.background-resolver p{font-size:10px}.background-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}.background-card>.media{height:110px}.background-card-info{padding:11px}.three-col{grid-template-columns:1fr}.three-col .card-head{min-height:0}.three-col .pad>p{min-height:0}.three-col .pad{gap:13px}.backup-hero{flex-wrap:wrap}.backup-hero>.btn{margin-left:auto}.post-detail-layout{grid-template-columns:220px minmax(0,1fr);gap:19px}.composite-layout{grid-template-columns:270px minmax(0,1fr)}.content-foot{font-size:8px}.upcoming-date{min-width:80px}.upcoming-item{gap:10px}.upcoming-date strong{font-size:8px}.upcoming-item>.badge{font-size:8px;padding:3px 5px}}
+ @media(max-width:850px){body{min-width:650px}.sidebar{width:68px;flex-basis:68px}.brand-block{height:86px;padding:27px 16px 20px}.brand-type,.nav-group-title,.nav-item>span,.nav-item>em,.sidebar-foot>div:nth-child(2){display:none}.side-nav{padding:0 8px 12px}.nav-item{padding:0;justify-content:center}.nav-group{margin-bottom:15px}.nav-item>.nav-dot{position:absolute;right:6px;top:7px}.sidebar-foot{padding:16px 10px;flex-direction:column;gap:5px}.collapse-button{display:none}.topbar{padding:0 19px}.top-divider,.version-badge{display:none}.global-search{width:195px}.main-content{padding:23px 19px 0}.section-head h1{font-size:22px}.section-head p{font-size:10px}.hero-copy h2{font-size:26px}.overview-hero{grid-template-columns:1fr 40%}.two-col{grid-template-columns:1fr}.workbench-layout{grid-template-columns:1fr}.workbench-layout>.stack:first-child{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:15px}.work-post-list{max-height:490px}.relations-layout{grid-template-columns:180px minmax(0,1fr)}.check-grid{grid-template-columns:1fr}.relations-layout .toolbar .search{width:100%}.ai-layout{grid-template-columns:1fr}.ai-layout>.stack{display:grid;grid-template-columns:1fr 1fr;align-items:start}.ai-layout>.stack>.card:only-child{grid-column:span 2}.ai-report{min-height:300px}.ai-report>.empty{min-height:280px}.import-template-grid{grid-template-columns:1fr}.library-toolbar{gap:10px}.library-toolbar .btn{font-size:10px}.segmented button{font-size:9px;padding:7px 9px}.kpi{padding:13px 11px}.kpi>small{font-size:7.5px}.post-detail-layout{grid-template-columns:180px minmax(0,1fr)}.composite-layout{grid-template-columns:240px minmax(0,1fr);gap:17px}.modal-body{padding:22px}.modal-head{padding:23px 22px 18px}.modal-foot{padding:16px 22px}.settings-tabs button{font-size:10px;padding:8px 13px}.head-actions{max-width:50%}.content-foot{flex-wrap:wrap}.field input,.field select,.field textarea{font-size:11px}}
+ @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
++
++/* V7.2: browser visual automation preferences */
++.browser-automation-panel{padding:18px 20px;border:1px solid #dbe5f3;border-radius:16px;background:linear-gradient(145deg,#f5f9ff,#fff);display:grid;gap:13px}
++.browser-automation-panel h3{font-size:15px;font-weight:700;margin:0;color:#1c3766}
++.browser-automation-panel p{font-size:12px;line-height:1.6;margin:0}
++.browser-automation-panel .check{display:flex;gap:9px;align-items:flex-start;line-height:1.5}
++.browser-automation-panel input[type=checkbox]{accent-color:#007aff;margin-top:3px}
++.browser-automation-panel small{color:#66748d;line-height:1.6}
+diff --git a/src/renderer/ui.jsx b/src/renderer/ui.jsx
+index 752905d..501baa1 100644
+--- a/src/renderer/ui.jsx
++++ b/src/renderer/ui.jsx
+@@ -23,7 +23,7 @@ export function humanStatus(status) { return statusNames[status] || status || '
+ 
+ export function MuseProvider({ children }) {
+   const [state, setState] = useState(blank);
+-  const [info, setInfo] = useState({ version:'7.0.0', desktop:!!window.muse });
++  const [info, setInfo] = useState({ version:'7.2.0', desktop:!!window.muse });
+   const [secretStatus, setSecrets] = useState({ accounts:{}, keys:{} });
+   const [tasks, setTasks] = useState([]);
+   const [loading, setLoading] = useState(true);
+diff --git a/tests/v72-compat.test.cjs b/tests/v72-compat.test.cjs
+new file mode 100644
+index 0000000..e117f5b
+--- /dev/null
++++ b/tests/v72-compat.test.cjs
+@@ -0,0 +1,79 @@
++'use strict';
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const {createDomain, defaultState} = require('../src/main/domain.cjs');
++const {loginSequence} = require('../src/main/browser.cjs');
++const {installClickMarker} = require('../src/main/browser-visual.cjs');
++
++function fixture() {
++  let value = defaultState();
++  const store = {
++    read: () => structuredClone(value),
++    update: (_label, action) => { const next = structuredClone(value); action(next); value = next; return structuredClone(value); },
++  };
++  const domain = createDomain(store);
++  domain.saveEntity('accounts', {id: 'acct1', name: 'Account', email: 'account@example.invalid'});
++  for (const id of ['111', '222']) {
++    domain.saveEntity('pages', {id, name: 'Page '+id});
++    domain.setBindings(id, ['acct1']);
++  }
++  domain.saveEntity('groups', {id: '555', name: 'Community'});
++  domain.saveEntity('groups', {id: '666', name: 'Another Community'});
++  domain.setPool('111', ['555', '666']);
++  domain.setPool('222', ['555']);
++  const post = domain.saveEntity('posts', {foreign: 'Test caption', zh: '测试', drive: ''});
++  return {domain, store, post};
++}
++
++test('original V7 database structure remains and V7.2 preferences default on', () => {
++  const {domain, store} = fixture();
++  const state = store.read();
++  assert.equal(state.version, 7);
++  assert.equal(state.settings.showBrowserWindow, true);
++  assert.equal(state.settings.showClickIndicator, true);
++  assert.equal(state.settings.autoLoginOnTask, true);
++  assert.equal(state.settings.autoSelectPageIdentity, true);
++  domain.saveSettings({showBrowserWindow: false, showClickIndicator: false, previewBeforePublish: true, autoLoginOnTask: false, autoSelectPageIdentity: false});
++  assert.equal(store.read().settings.showBrowserWindow, false);
++  assert.equal(store.read().settings.autoSelectPageIdentity, false);
++});
++
++test('same post + same group can be scheduled for two different Page identities', () => {
++  const {domain,store,post} = fixture();
++  const first = domain.createJobs({entries: [{post: post.id, page: '111', target: '555', account: 'acct1'}],startAt:'2027-01-01T09:00:00Z'});
++  assert.equal(first.length, 1);
++  assert.equal(first[0].mode, 'automatic');
++  const otherPage = domain.createJobs({entries: [{post: post.id, page: '222', target: '555', account: 'acct1'}],startAt:'2027-01-01T09:05:00Z'});
++  assert.equal(otherPage.length, 1);
++  assert.notEqual(otherPage[0].id,first[0].id);
++  const otherGroup = domain.createJobs({entries: [{post: post.id, page: '111', target: '666', account: 'acct1'}],startAt:'2027-01-01T09:10:00Z'});
++  assert.equal(otherGroup.length, 1);
++  assert.throws(() => domain.createJobs({entries: [{post: post.id, page: '111', target: '555', account: 'acct1'}],startAt:'2027-01-01T09:20:00Z'}), /已发布或已排帖/);
++  assert.equal(store.read().jobs.length, 3);
++  domain.updateJob(first[0].id, {status: 'canceled'});
++  assert.equal(domain.createJobs({entries: [{post: post.id, page: '111', target: '555', account: 'acct1'}],startAt:'2027-01-01T09:25:00Z'}).length, 1);
++});
++
++test('slow login transition does not prematurely mark an account as failed', async () => {
++  let calls = 0, submits = 0, codes = 0;
++  const seed = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'; // public RFC example, not a user key
++  const result = await loginSequence({
++    credentials: {password: 'testing-only', totp: seed}, username: 'account@example.invalid',
++    inspect: async () => { calls++; return calls <= 24 ? {state: 'login'} : calls === 25 ? {state: 'otp'} : {state: 'authenticated'}; },
++    submitPassword: async () => { submits++; return true; },
++    submitOtp: async value => { codes++; assert.match(value, /^\d{6}$/); return true; },
++    clock: () => 60_000, wait: async () => {},
++  });
++  assert.equal(result.status, 'succeeded');
++  assert.equal(submits, 1);
++  assert.equal(codes, 1);
++});
++
++test('click marker is non-interactive and can be toggled off', async () => {
++  let count = 0, evalCount = 0;
++  const context = {addInitScript: async script => {count++; assert.equal(typeof script, 'function'); assert.match(script.toString(), /pointer-events:none/);}};
++  const page = {evaluate: async () => {evalCount++;}};
++  await installClickMarker(context, page, {showClickIndicator: true});
++  await installClickMarker(context, page, {showClickIndicator: false});
++  assert.equal(count, 1);assert.equal(evalCount, 1);
++});
