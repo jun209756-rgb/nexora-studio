@@ -571,7 +571,6 @@
       <div class="sidebar-links">
         <a class="side-btn primary" href="https://github.com/jun209756-rgb/nexora-studio-releases/releases/latest" target="_blank" rel="noopener">下载 Windows 安装包</a>
         <a class="side-btn" href="./NexoraStudio-User-Manual-V8.1.51.pdf" target="_blank" rel="noopener">下载全图文 PDF 手册</a>
-        <a class="side-btn" href="https://github.com/jun209756-rgb/nexora-studio" target="_blank" rel="noopener">查看 GitHub 公开源码</a>
       </div>
     </aside>
 
@@ -589,7 +588,6 @@
           <a class="btn primary" href="https://github.com/jun209756-rgb/nexora-studio-releases/releases/latest" target="_blank" rel="noopener">⬇ 下载最新版 Windows 安装包（V8.1.51）</a>
           <a class="btn green" href="./NexoraStudio-User-Manual-V8.1.51.pdf" target="_blank" rel="noopener">📄 下载同款实拍图文 PDF 手册</a>
           <a class="btn" href="./assets/app.png" download="NexoraStudio-Icon-512x512.png">🖼 下载高清 PNG 图标</a>
-          <a class="btn" href="https://github.com/jun209756-rgb/nexora-studio" target="_blank" rel="noopener">💻 访问 GitHub 公开源码</a>
         </div>
       </header>
 
@@ -1313,7 +1311,7 @@
   <div class="chapter-head">
     <span class="chapter-num">CHAPTER 13</span>
     <h2>数据安全架构与常见问题排查（FAQ）</h2>
-    <p class="chapter-lead">Nexora Studio 已完成全面应用安全审计并开源全部源码供公开审查（<code>npm audit</code> 0 漏洞，1,000+ 自动化测试全部通过）。</p>
+    <p class="chapter-lead">Nexora Studio 严格遵循本机数据隐私隔离与应用安全规范，所有版本均通过全量自动化回归测试与依赖安全核查。</p>
   </div>
 
   <h3>13.1 核心安全与隐私保障</h3>
@@ -1321,7 +1319,7 @@
     <li><strong>零云端上传</strong>：数据库（SQLite）、素材文件、账号 Cookie 与运营报表 100% 存储在你的本机磁盘，不会向开发者或任何第三方服务器上报。</li>
     <li><strong>凭据高强度本地加密</strong>：所有 Facebook 密码、2FA 密钥、Gemini/Groq API Key 均经 Electron <code>safeStorage</code>（Windows DPAPI）加密保存；导出含密钥备份时强制 AES-256-GCM + 10 位以上用户口令保护。</li>
     <li><strong>Electron 严格沙箱隔离</strong>：渲染进程全面启用 <code>contextIsolation: true</code>、<code>sandbox: true</code>、<code>nodeIntegration: false</code>，IPC 通道严格白名单校验，外部链接强校验 <code>https:</code> 与域名白名单。</li>
-    <li><strong>公开开源与透明发布</strong>：源代码完全公开在 GitHub，Windows 安装包完全由 GitHub Actions 官方托管 Runner 自动编译并自动生成 <code>SHA256SUMS.txt</code>。</li>
+    <li><strong>安装包完整性校验</strong>：每个官方 Windows 安装包均附带 <code>SHA256SUMS.txt</code> 摘要文件，软件在线更新下载后强制执行 SHA-256 双重核验，校验通过才允许覆盖升级。</li>
   </ul>
 
   <h3>13.2 常见问题快速排查（FAQ）</h3>
@@ -1342,14 +1340,13 @@
   <div class="callout success">
     <strong>官方资源直达汇总：</strong><br/>
     • 官方在线图文教程：<code>https://jun209756-rgb.github.io/nexora-studio/</code><br/>
-    • Windows 最新安装包下载：<code>https://github.com/jun209756-rgb/nexora-studio-releases/releases/latest</code><br/>
-    • 公开开源源码仓库：<code>https://github.com/jun209756-rgb/nexora-studio</code>
+    • Windows 最新安装包下载：<code>https://github.com/jun209756-rgb/nexora-studio-releases/releases/latest</code>
   </div>
 </section>
 
 
       <footer class="site-footer">
-        Nexora Studio V8.1.51 · 官方实拍图文使用教程 · 数据 100% 本机保存 · 公开源码与校验和透明可审计
+        Nexora Studio V8.1.51 · 官方实拍图文使用教程 · 数据 100% 本机保存 · SHA-256 安装包完整性校验
       </footer>
     </main>
   </div>
