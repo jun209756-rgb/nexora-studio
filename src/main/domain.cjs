@@ -37,7 +37,7 @@ const JOB_STATUSES = new Set(['draft','queued','armed','waiting_interval','runni
 //   running / awaiting_review / rechecking / posted / paused /
 //   needs_review / failed / canceled 语义不变。
 // 合法转移见 scheduler.cjs 的 JOB_TRANSITIONS。
-const SETTINGS = new Set(['timezone','collector','geminiModel','groqModel','graphVersion','aiLabel','aiVisionSendScreenshot','aiVisionBlockSensitivePages','keyRotationDays','autoCheckUpdates','updateRepo','driveFolder','browserPath','publishIntervalMinutes','defaultPageIntervalMinutes','defaultScheduleDelayMs','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost','warmUpDurationMs','backgroundCollect','zoomFactor','uiScale','groupsViewMode','accountsViewMode','poolsViewMode','customGroups','maxBrowsers','autoCloseBrowserAfterPost','autoCloseBrowserAfterDiagnostics','humanLikeSession','preflightPageLoadWaitMs','preflightContentWaitMs','preflightContentCheckCount','preflightHomeCheckWaitMs','preflightPageCheckWaitMs','preflightGroupCheckWaitMs','preflightManualPreviewMs','postPublishCheckWaitMs','postPublishDisplayCheckWaitMs','postPublishManualViewMs','schedulerEnabled','overdueMaxMinutes','overduePolicy','failedJobRetryEnabled','failedJobRetryDelayMinutes','failedJobMaxRetries','minimizeToTray','closeToTray','openAtLogin','preventSleepWhenPending']);
+const SETTINGS = new Set(['timezone','collector','geminiModel','groqModel','graphVersion','aiLabel','defaultFbAiLabel','defaultWhatsappButton','aiVisionSendScreenshot','aiVisionBlockSensitivePages','keyRotationDays','autoCheckUpdates','updateRepo','driveFolder','browserPath','publishIntervalMinutes','defaultPageIntervalMinutes','defaultScheduleDelayMs','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost','warmUpDurationMs','backgroundCollect','zoomFactor','uiScale','groupsViewMode','accountsViewMode','poolsViewMode','customGroups','maxBrowsers','autoCloseBrowserAfterPost','autoCloseBrowserAfterDiagnostics','humanLikeSession','preflightPageLoadWaitMs','preflightContentWaitMs','preflightContentCheckCount','preflightHomeCheckWaitMs','preflightPageCheckWaitMs','preflightGroupCheckWaitMs','preflightManualPreviewMs','postPublishCheckWaitMs','postPublishDisplayCheckWaitMs','postPublishManualViewMs','schedulerEnabled','overdueMaxMinutes','overduePolicy','failedJobRetryEnabled','failedJobRetryDelayMinutes','failedJobMaxRetries','minimizeToTray','closeToTray','openAtLogin','preventSleepWhenPending']);
 // V8.1.12 B 路：backgroundCollect 已废弃（采集只走账号浏览器，不再
 // 读这个键）。稳妥起见仍留在 SETTINGS 里：旧库里的存量值能正常加载，
 // settings:save 收到旧键也不报错；只是不再有任何代码读它，新库
@@ -243,7 +243,7 @@ function normalizeCustomGroups(raw) {
   return out;
 }
 function defaultState() {
-  return {...Object.fromEntries(LISTS.map(k=>[k,[]])), settings:{timezone:'Europe/Athens',collector:'',geminiModel:'',groqModel:'',graphVersion:'v27.0',aiLabel:true,aiVisionSendScreenshot:true,aiVisionBlockSensitivePages:true,keyRotationDays:90,autoCheckUpdates:true,updateRepo:'',driveFolder:'',browserPath:'',publishIntervalMinutes:15,defaultPageIntervalMinutes:15,defaultScheduleDelayMs:DEFAULT_SCHEDULE_DELAY_MS,autoThumb:true,autoMetrics:true,autoLink:true,browserLimit:1,pageLimit:1,showBrowserWindow:true,showClickIndicator:true,operationPaceMs:280,previewBeforePublish:true,autoLoginOnTask:true,autoSelectPageIdentity:true,warmUpBeforePost:true,warmUpDurationMs:DEFAULT_WARMUP_DURATION_MS,zoomFactor:1,groupsViewMode:'card',accountsViewMode:'card',poolsViewMode:'card',customGroups:{posts:[],groups:[],accounts:[]},maxBrowsers:DEFAULT_MAX_BROWSERS,autoCloseBrowserAfterPost:true,autoCloseBrowserAfterDiagnostics:true,preflightPageLoadWaitMs:DEFAULT_PREFLIGHT_PAGE_LOAD_WAIT_MS,preflightContentWaitMs:DEFAULT_PREFLIGHT_CONTENT_WAIT_MS,preflightContentCheckCount:DEFAULT_PREFLIGHT_CONTENT_CHECK_COUNT,preflightHomeCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightPageCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightGroupCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightManualPreviewMs:0,postPublishCheckWaitMs:DEFAULT_POST_PUBLISH_CHECK_WAIT_MS,postPublishDisplayCheckWaitMs:DEFAULT_POST_PUBLISH_DISPLAY_CHECK_WAIT_MS,postPublishManualViewMs:0,
+  return {...Object.fromEntries(LISTS.map(k=>[k,[]])), settings:{timezone:'Europe/Athens',collector:'',geminiModel:'',groqModel:'',graphVersion:'v27.0',aiLabel:true,defaultFbAiLabel:false,defaultWhatsappButton:false,aiVisionSendScreenshot:true,aiVisionBlockSensitivePages:true,keyRotationDays:90,autoCheckUpdates:true,updateRepo:'',driveFolder:'',browserPath:'',publishIntervalMinutes:15,defaultPageIntervalMinutes:15,defaultScheduleDelayMs:DEFAULT_SCHEDULE_DELAY_MS,autoThumb:true,autoMetrics:true,autoLink:true,browserLimit:1,pageLimit:1,showBrowserWindow:true,showClickIndicator:true,operationPaceMs:280,previewBeforePublish:true,autoLoginOnTask:true,autoSelectPageIdentity:true,warmUpBeforePost:true,warmUpDurationMs:DEFAULT_WARMUP_DURATION_MS,zoomFactor:1,groupsViewMode:'card',accountsViewMode:'card',poolsViewMode:'card',customGroups:{posts:[],groups:[],accounts:[]},maxBrowsers:DEFAULT_MAX_BROWSERS,autoCloseBrowserAfterPost:true,autoCloseBrowserAfterDiagnostics:true,preflightPageLoadWaitMs:DEFAULT_PREFLIGHT_PAGE_LOAD_WAIT_MS,preflightContentWaitMs:DEFAULT_PREFLIGHT_CONTENT_WAIT_MS,preflightContentCheckCount:DEFAULT_PREFLIGHT_CONTENT_CHECK_COUNT,preflightHomeCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightPageCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightGroupCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightManualPreviewMs:0,postPublishCheckWaitMs:DEFAULT_POST_PUBLISH_CHECK_WAIT_MS,postPublishDisplayCheckWaitMs:DEFAULT_POST_PUBLISH_DISPLAY_CHECK_WAIT_MS,postPublishManualViewMs:0,
       // V8.1.7 调度器总开关与逾期策略 (改后立即生效, 不重启):
       // schedulerEnabled 默认 true; overdueMaxMinutes 默认 60, 0 表示不补发;
       // overduePolicy 'confirm' (默认, 逾期改 paused 等人工确认) /
@@ -557,7 +557,7 @@ function checkPostForScheduling(post,mediaIds){
   if(mode==='text'&&!String(post.foreign||'').trim())return '普通文字模式（①）需要填写正文。';
   return '';
 }
-function prepareEntity(kind,input,existing) {
+function prepareEntity(kind,input,existing,settings=null) {
   if(!ENTITY_KINDS.includes(kind)||!object(input))throw new Error('不支持的资料类型。');
   const row=existing?clone(existing):{};
   const prefix={accounts:'account',posts:'post',backgrounds:'background'}[kind];
@@ -609,9 +609,10 @@ function prepareEntity(kind,input,existing) {
       else delete row.importedAt;
     }
     row.aiLabel=input.aiLabel===undefined?(existing?.aiLabel??true):Boolean(input.aiLabel);
-    // V8.1.23: 发布时在 Facebook 编辑器里开启“AI 标签”/ 专页主页“WhatsApp 按钮”（帖文库开关，默认关）。
-    row.fbAiLabel=input.fbAiLabel===undefined?(existing?.fbAiLabel===true):input.fbAiLabel===true;
-    row.whatsappButton=input.whatsappButton===undefined?(existing?.whatsappButton===true):input.whatsappButton===true;
+    // V8.1.23/V8.1.52: 发布时在 Facebook 编辑器里开启“AI 标签”/ 专页主页“WhatsApp 按钮”；
+    // 新建/导入帖文未显式传开关时，自动继承配置中心的一键默认开关（默认关）。
+    row.fbAiLabel=input.fbAiLabel===undefined?(existing?existing.fbAiLabel===true:settings?.defaultFbAiLabel===true):input.fbAiLabel===true;
+    row.whatsappButton=input.whatsappButton===undefined?(existing?existing.whatsappButton===true:settings?.defaultWhatsappButton===true):input.whatsappButton===true;
     if(input.group!==undefined)row.group=text(input.group).slice(0,40);
     else if(existing?.group!==undefined)row.group=text(existing.group).slice(0,40);
     // V8.1.8: 合成图是否同时发正文 (post 级开关, 默认关, 即文案只在图上)。
@@ -1145,7 +1146,7 @@ function isPagePublishRecord(record, state = {}) {
 
 function createDomain(store) {
   function mutate(label,fn) { let result;store.update(label,s=>{result=fn(s);});return clone(result); }
-  function upsert(s,kind,entity,indexById) { const index=indexById?(indexById.get(text(entity.id))??-1):s[kind].findIndex(r=>r.id===text(entity.id));const row=prepareEntity(kind,entity,index<0?null:s[kind][index]);if(index<0){s[kind].push(row);indexById?.set(row.id,s[kind].length-1);}else s[kind][index]=row;return row; }
+  function upsert(s,kind,entity,indexById) { const index=indexById?(indexById.get(text(entity.id))??-1):s[kind].findIndex(r=>r.id===text(entity.id));const row=prepareEntity(kind,entity,index<0?null:s[kind][index],s.settings);if(index<0){s[kind].push(row);indexById?.set(row.id,s[kind].length-1);}else s[kind][index]=row;return row; }
   return {
     store,
     saveEntity(kind,entity) { return mutate('保存资料：'+kind,s=>{
@@ -1187,7 +1188,7 @@ function createDomain(store) {
           return trackedUpsert(row);
         }
         if(kind==='posts'&&(!text(input.id)||input._importGeneratedId===true)){
-          const prepared=prepareEntity(kind,input),key=postContentKey(prepared),existing=generatedPosts.get(key);
+          const prepared=prepareEntity(kind,input,null,s.settings),key=postContentKey(prepared),existing=generatedPosts.get(key);
           row={...input,id:existing||prepared.id};
           // A previously imported post may later have been edited while keeping
           // its ID. Do not overwrite that new content on reimport of the old row.
@@ -1418,7 +1419,7 @@ function createDomain(store) {
       // V8.1.7 后台运行与托盘：缺省值按默认补齐；显式值只认布尔语义
       //（!==false 为开，===true 为开），非法值不抛错、回落到默认。
       if(s.settings.minimizeToTray===undefined)s.settings.minimizeToTray=true;else s.settings.minimizeToTray=s.settings.minimizeToTray!==false;
-      for(const key of ['closeToTray','openAtLogin','preventSleepWhenPending'])s.settings[key]=s.settings[key]===true;
+      for(const key of ['closeToTray','openAtLogin','preventSleepWhenPending','defaultFbAiLabel','defaultWhatsappButton'])s.settings[key]=s.settings[key]===true;
       migrateZoomSettings(s.settings);
   s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);return s.settings;}); },
     setPool(page,groupIds) { if(!Array.isArray(groupIds))throw new Error('小组池格式无效。');return mutate('保存专页小组池',s=>{page=String(page??'').trim();exists(s,'pages',page);const groups=[...new Set(groupIds.map(id=>String(id??'').trim()).filter(Boolean))];groups.forEach(id=>exists(s,'groups',id));s.pools=s.pools.filter(r=>r.page!==page).concat(groups.map(group=>({page,group,enabled:true})));return s.pools.filter(r=>r.page===page);}); },
@@ -1820,17 +1821,18 @@ function createDomain(store) {
         return acct;
       });
     },
-    // V8.1.23: 帖文库批量开关（发布时开启 Facebook AI 标签 / WhatsApp 按钮）。
-    setPostFlags({ids=[],patch={}}={}) {
+    // V8.1.23/V8.1.52: 帖文库开关（支持按所选 ids 或 all:true 全库一键开启/关闭 AI 标签与 WhatsApp 按钮）。
+    setPostFlags({ids=[],all=false,patch={}}={}) {
+      const applyAll=all===true;
       const idSet=new Set((Array.isArray(ids)?ids:[ids]).map(x=>String(x||'').trim()).filter(Boolean));
-      if(!idSet.size)throw new Error('请先选择帖文。');
+      if(!applyAll&&!idSet.size)throw new Error('请先选择帖文。');
       const clean={};
       for(const key of ['fbAiLabel','whatsappButton'])if(patch&&patch[key]!==undefined)clean[key]=patch[key]===true;
       if(!Object.keys(clean).length)throw new Error('没有需要修改的开关。');
-      return mutate('修改帖文发布开关',s=>{
+      return mutate(applyAll?'全库一键修改帖文发布开关':'修改帖文发布开关',s=>{
         let updatedCount=0;
-        for(const row of s.posts)if(idSet.has(row.id)){Object.assign(row,clean);updatedCount++;}
-        return {updatedCount,...clean};
+        for(const row of s.posts)if(applyAll||idSet.has(row.id)){Object.assign(row,clean);updatedCount++;}
+        return {updatedCount,all:applyAll,...clean};
       });
     },
     // ---- V8.1.30: 个人号养号中心（独立数据域 state.nurture，与专页发帖互不干扰） ----

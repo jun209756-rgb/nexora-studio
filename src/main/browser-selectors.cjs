@@ -203,30 +203,63 @@ function articleScan() {
   const alerts = [...document.querySelectorAll('[role="alert"],[role="status"]')].filter(visible);
   const successful = n => /(?:your post (?:has been |was |is )?(?:published|posted)|post (?:has been |was )?(?:published|posted)|已发布|已發佈|发布成功|發佈成功|објава.*објављена|objava.*objavljena|публикацията.*публикувана)/i.test(n.innerText || '') && !/pending|awaiting|approval|review|审核|審核|待批准|审批|одобрењ|odobrenj|одобрение/i.test(n.innerText || '');
   const pendingRe = /pending\s+(?:admin\s+)?approval|awaiting\s+(?:admin\s+)?approval|your\s+post\s+(?:has\s+been\s+submitted|is\s+pending)|manage\s+your\s+pending\s+posts|pending\s+posts?\s+in\s+this\s+group|等待管理员(?:批准|审核)|等待管理員(?:批准|審核)|待管理员(?:批准|审核)|待管理員(?:批准|審核)|等待审核|待审核|待審核|等待審核|你的(?:帖子|帖文)(?:已提交|正在等待)|待审核内容|待審核內容|查看待审核|чека\s+одобрење|čeka\s+odobrenje|објава.*на\s+чекању|objava.*na\s+čekanju/i;
-  const pendingBannerHit = (() => {
+  const videoProcessingRe = /正在处理视频|正在處理影片|视频正在处理|影片正在處理|处理完毕后.*?(?:发送通知|通知).*?(?:查看|观看)|處理完畢後.*?(?:發送通知|通知)|processing\s+(?:your\s+)?video|video\s+is\s+(?:still\s+)?being\s+processed|we(?:'|’)?ll\s+(?:let\s+you\s+know|notify\s+you|send\s+you\s+a\s+notification)\s+when\s+(?:your\s+)?video\s+is\s+ready|your\s+video\s+will\s+be\s+(?:available|ready)|obrada\s+videa|video\s+se\s+obrađuje|обрада\s+видеа|видео\s+се\s+обрађује/i;
+  let pendingBannerHit = false;
+  let videoProcessingBannerHit = false;
+  (() => {
     const mainRoot = document.querySelector('[role="main"]') || document.body;
-    if (!mainRoot) return false;
+    if (!mainRoot) return;
     const nodes = [...mainRoot.querySelectorAll('a[href*="my_pending_content"],a[href*="pending_posts"],div,span,p,h2,h3')];
     for (let i = 0; i < Math.min(nodes.length, 450); i++) {
       const n = nodes[i];
       if (!visible(n) || n.closest('[role="article"],article')) continue;
-      const href = String(n.getAttribute?.('href') || '');
-      if (/\/groups\/[^/]+\/(?:my_pending_content|pending_posts)/i.test(href)) {
-        const t = String(n.innerText || n.getAttribute?.('aria-label') || '').trim();
-        if (t && t.length <= 220 && (/pending|审核|審核|批准|одобрењ|odobrenj|чекањ|čekanj/i.test(t) || /\d+/.test(t))) return true;
+      if (!pendingBannerHit) {
+        const href = String(n.getAttribute?.('href') || '');
+        if (/\/groups\/[^/]+\/(?:my_pending_content|pending_posts)/i.test(href)) {
+          const t = String(n.innerText || n.getAttribute?.('aria-label') || '').trim();
+          if (t && t.length <= 220 && (/pending|审核|審核|批准|одобрењ|odobrenj|чекањ|čekanj/i.test(t) || /\d+/.test(t))) pendingBannerHit = true;
+        }
       }
       const txt = String(n.innerText || '').trim();
-      if (txt.length >= 4 && txt.length <= 240 && pendingRe.test(txt)) return true;
+      if (txt.length >= 4 && txt.length <= 240) {
+        if (!pendingBannerHit && pendingRe.test(txt)) pendingBannerHit = true;
+        if (!videoProcessingBannerHit && videoProcessingRe.test(txt)) videoProcessingBannerHit = true;
+      }
+      if (pendingBannerHit && videoProcessingBannerHit) break;
     }
-    return false;
   })();
   const pendingContentLinks = [...document.querySelectorAll('a[href*="my_pending_content"],a[href*="pending_posts"]')]
     .filter(visible).map(a => a.href).filter(Boolean).slice(0, 6);
+  const parseAgeMinutes = v => {
+    const t = String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!t || t.length > 80) return null;
+    if (/^(just now|a moment ago|now|刚刚|剛剛|управо сада|upravo sada)$/.test(t)) return 0;
+    let m = t.match(/^(\d+)\s*(?:s|sec|secs|second|seconds|秒)\s*(?:ago|前)?$/);
+    if (m) return Math.floor(Number(m[1]) / 60);
+    m = t.match(/^(\d+)\s*(?:m|min|mins|minute|minutes|分钟|分鐘)\s*(?:ago|前)?$/);
+    if (m) return Number(m[1]);
+    m = t.match(/^(\d+)\s*(?:h|hr|hrs|hour|hours|小时|小時)\s*(?:ago|前)?$/);
+    if (m) return Number(m[1]) * 60;
+    m = t.match(/^(\d+)\s*(?:d|day|days|天|日)\s*(?:ago|前)?$/);
+    if (m) return Number(m[1]) * 1440;
+    m = t.match(/^(?:pre|пре)\s+(\d+)\s*(?:sekundi|sekunde|секунди|секунде)$/);
+    if (m) return Math.floor(Number(m[1]) / 60);
+    m = t.match(/^(?:pre|пре)\s+(\d+)\s*(?:minuta|minutu|минута|минуту)$/);
+    if (m) return Number(m[1]);
+    m = t.match(/^(?:pre|пре)\s+(\d+)\s*(?:sat|sata|sati|сат|сата|сати)$/);
+    if (m) return Number(m[1]) * 60;
+    m = t.match(/^(?:pre|пре)\s+(\d+)\s*(?:dan|dana|дан|дана)$/);
+    if (m) return Number(m[1]) * 1440;
+    if (/^(?:yesterday\b|昨天|昨日|juče(?:\s|$)|јуче(?:\s|$))/.test(t)) return 1440;
+    if (/^\d{1,2}\s*月\s*\d{1,2}\s*日|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b/i.test(t)) return 1440;
+    return null;
+  };
   return {canonical: document.querySelector('link[rel="canonical"]')?.href || document.querySelector('meta[property="og:url"]')?.content || '',
     ogImage: document.querySelector('meta[property="og:image"]')?.content || '', hasFeed: !!document.querySelector('[role="feed"]'),
     successNotice: alerts.some(successful), alertCount: alerts.length,
     confirmationLinks: alerts.filter(successful).flatMap(n => [...n.querySelectorAll('a[href]')].map(a => a.href)),
     pendingApproval: alerts.some(n => pendingRe.test(n.innerText || '')) || pendingBannerHit,
+    videoProcessing: alerts.some(n => videoProcessingRe.test(n.innerText || '')) || videoProcessingBannerHit,
     pendingContentLinks,
     articles: roots.map((el, index) => {
       const anchors = [...el.querySelectorAll('a[href]')].filter(a => scoped(el,a) && visible(a)).slice(0,250);
@@ -262,9 +295,15 @@ function articleScan() {
         if (m) return Number(m[1]) <= 15;
         return false;
       };
-      const timestampControls = [...el.querySelectorAll('a,[role="link"],time,abbr')].filter(n=>scoped(el,n)&&visible(n)&&!n.closest(messageSelector)).filter(n=>[n.innerText,n.getAttribute('aria-label'),n.getAttribute('title')].some(v=>timePattern.test(String(v||'').trim())||recentTime(v)));
+      const timestampControls = [...el.querySelectorAll('a,[role="link"],time,abbr')].filter(n=>scoped(el,n)&&visible(n)&&!n.closest(messageSelector)).filter(n=>[n.innerText,n.getAttribute('aria-label'),n.getAttribute('title')].some(v=>timePattern.test(String(v||'').trim())||recentTime(v)||parseAgeMinutes(v)!==null));
       const timestampLinks=timestampControls.filter(n=>n.matches('a[href]'));
       const recentPostLinks=timestampLinks.filter(n=>headerAnchors.includes(n)&&postLike(n)&&[n.innerText,n.getAttribute('aria-label'),n.getAttribute('title')].some(recentTime)).map(n=>n.href);
+      const postLinkAges=[];
+      for (const n of timestampLinks) {
+        if (!headerAnchors.includes(n) || !postLike(n)) continue;
+        const ages = [n.innerText, n.getAttribute('aria-label'), n.getAttribute('title')].map(parseAgeMinutes).filter(x => x !== null);
+        if (ages.length) postLinkAges.push({link: n.href, ageMinutes: Math.min(...ages)});
+      }
       const layout={anchorCount:anchors.length,headerAnchorCount:headerAnchors.length,semanticAuthorCount:authorHeader.length,plainAuthorCount:fallback.length,messageCount:messages.length,timestampControls:timestampControls.length,timestampWithHref:timestampLinks.length};
       const hasVideo = Boolean(el.querySelector('video') || anchors.some(a => /\/(?:videos?|watch|reels?)(?:[/?]|$)/i.test(a.href || '')));
       let bodyText = messages.map(n=>n.innerText||'').join('\n');
@@ -278,7 +317,7 @@ function articleScan() {
           .filter(t => t.length >= 20 && !/^(?:Like|Comment|Share|Send|Follow|Join|赞|评论|分享|发送|关注|加入|Sviđa mi se|Komentariši|Podeli)$/i.test(t));
         if (blocks.length) bodyText = blocks.slice(0, 6).join('\n');
       }
-      return {index, links: anchors.map(a=>a.href), postLinks, recentPostLinks, layout, hasVideo,
+      return {index, links: anchors.map(a=>a.href), postLinks, recentPostLinks, postLinkAges, layout, hasVideo,
       authorLinks: [...new Set([...authorHeader,...fallback,...detailAuthorFallback].map(a=>a.href))].slice(0,15),
       authorNames: [...new Set([...authorHeader,...fallback,...detailAuthorFallback].map(a=>(a.innerText || a.getAttribute('aria-label') || '').trim()).filter(n=>n && n.length<180))].slice(0,15),
       body: bodyText,
@@ -517,24 +556,69 @@ function mediaVerificationCandidates({scan={},job,page,beforeLinks=[],expectedIm
   }
   return result;
 }
-function videoVerificationCandidates({scan={},job,page,beforeLinks=[]}) {
+const VIDEO_PROCESSING_NOTICE_RE = /正在处理视频|正在處理影片|视频正在处理|影片正在處理|处理完毕后.*?(?:发送通知|通知).*?(?:查看|观看)|處理完畢後.*?(?:發送通知|通知)|processing\s+(?:your\s+)?video|video\s+is\s+(?:still\s+)?being\s+processed|we(?:'|’)?ll\s+(?:let\s+you\s+know|notify\s+you|send\s+you\s+a\s+notification)\s+when\s+(?:your\s+)?video\s+is\s+ready|your\s+video\s+will\s+be\s+(?:available|ready)|obrada\s+videa|video\s+se\s+obrađuje|обрада\s+видеа|видео\s+се\s+обрађује/i;
+function parseRelativeAgeMinutes(v) {
+  const t = String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!t || t.length > 80) return null;
+  if (/^(just now|a moment ago|now|刚刚|剛剛|управо сада|upravo sada)$/.test(t)) return 0;
+  let m = t.match(/^(\d+)\s*(?:s|sec|secs|second|seconds|秒)\s*(?:ago|前)?$/);
+  if (m) return Math.floor(Number(m[1]) / 60);
+  m = t.match(/^(\d+)\s*(?:m|min|mins|minute|minutes|分钟|分鐘)\s*(?:ago|前)?$/);
+  if (m) return Number(m[1]);
+  m = t.match(/^(\d+)\s*(?:h|hr|hrs|hour|hours|小时|小時)\s*(?:ago|前)?$/);
+  if (m) return Number(m[1]) * 60;
+  m = t.match(/^(\d+)\s*(?:d|day|days|天|日)\s*(?:ago|前)?$/);
+  if (m) return Number(m[1]) * 1440;
+  m = t.match(/^(?:pre|пре)\s+(\d+)\s*(?:sekundi|sekunde|секунди|секунде)$/);
+  if (m) return Math.floor(Number(m[1]) / 60);
+  m = t.match(/^(?:pre|пре)\s+(\d+)\s*(?:minuta|minutu|минута|минуту)$/);
+  if (m) return Number(m[1]);
+  m = t.match(/^(?:pre|пре)\s+(\d+)\s*(?:sat|sata|sati|сат|сата|сати)$/);
+  if (m) return Number(m[1]) * 60;
+  m = t.match(/^(?:pre|пре)\s+(\d+)\s*(?:dan|dana|дан|дана)$/);
+  if (m) return Number(m[1]) * 1440;
+  if (/^(?:yesterday\b|昨天|昨日|juče(?:\s|$)|јуче(?:\s|$))/.test(t)) return 1440;
+  if (/^\d{1,2}\s*月\s*\d{1,2}\s*日|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b/i.test(t)) return 1440;
+  return null;
+}
+function isPostFreshForSubmit(ageMinutes, elapsedSinceSubmitMs, {graceMinutes = 3} = {}) {
+  if (ageMinutes === null || ageMinutes === undefined || !Number.isFinite(Number(ageMinutes))) return true;
+  const age = Number(ageMinutes);
+  if (!Number.isFinite(elapsedSinceSubmitMs) || elapsedSinceSubmitMs < 0) return age <= 15;
+  const maxAllowed = Math.max(2, Math.ceil(elapsedSinceSubmitMs / 60000) + Math.max(1, Number(graceMinutes) || 3));
+  return age <= maxAllowed;
+}
+function articleLinkAgeMinutes(article, link) {
+  const entries = Array.isArray(article?.postLinkAges) ? article.postLinkAges : [];
+  const hit = entries.find(e => e && e.link && samePost(e.link, link) && Number.isFinite(Number(e.ageMinutes)));
+  return hit ? Number(hit.ageMinutes) : null;
+}
+function videoVerificationCandidates({scan={},job,page,beforeLinks=[],maxAgeMinutes=15,requireCaptionless=false}) {
   if(scan.pendingApproval)return [];
+  const capLimit = Number.isFinite(Number(maxAgeMinutes)) ? Number(maxAgeMinutes) : 15;
   const result=[];
   for(const a of scan.articles||[]){
     if(!pageAuthorMatches(a,page))continue;
+    if(requireCaptionless && comparableCaption(a.body || '').length >= 25)continue;
     const hasVideo=Boolean(a.hasVideo||(a.links||[]).some(l=>/\/(?:videos?|watch|reels?)(?:[/?]|$)/i.test(String(l||''))));
     if(!hasVideo)continue;
     for(const link of a.postLinks??[]){
-      if(postIdentity(link)?.type!=='post'||!targetMatches(link,job,page)||beforeLinks.some(x=>samePost(link,x))||!(a.recentPostLinks||[]).some(x=>samePost(link,x)))continue;
+      if(postIdentity(link)?.type!=='post'||!targetMatches(link,job,page)||beforeLinks.some(x=>samePost(link,x)))continue;
+      const age = articleLinkAgeMinutes(a, link);
+      if (age !== null) {
+        if (age > capLimit) continue;
+      } else if (!(a.recentPostLinks||[]).some(x=>samePost(link,x))) {
+        continue;
+      }
       const normalized=reviewPostLink(link);
-      if(normalized&&!result.some(x=>samePost(x.link,link)))result.push({link:normalized,hasVideo:true});
+      if(normalized&&!result.some(x=>samePost(x.link,link)))result.push({link:normalized,hasVideo:true,ageMinutes:age});
     }
   }
   return result;
 }
 function scanEvidenceSummary({scan={},job,page,caption,beforeLinks=[]}){
   const articles=scan.articles||[],body=comparableCaption(caption);
-  return {articleCount:articles.length,hasFeed:!!scan.hasFeed,alertCount:scan.alertCount??null,successNotice:!!scan.successNotice,pendingApproval:!!scan.pendingApproval,
+  return {articleCount:articles.length,hasFeed:!!scan.hasFeed,alertCount:scan.alertCount??null,successNotice:!!scan.successNotice,pendingApproval:!!scan.pendingApproval,videoProcessing:!!scan.videoProcessing,
     currentRoute:linkKind(scan.currentURL,job,page),canonicalRoute:linkKind(scan.canonical,job,page),baselineLinkCount:beforeLinks.length,
     articleDetails:articles.slice(0,12).map((a,index)=>{
       const authors=a.authorLinks||[],headers=a.postLinks??a.links??[],links=a.links||[], authorMatched=pageAuthorMatches(a,page),captionMatched=!!body&&captionsMatchForPublished(a.body,caption);
@@ -546,9 +630,10 @@ function scanEvidenceSummary({scan={},job,page,caption,beforeLinks=[]}){
       return {index:a.index??index,authorMatched,captionMatched,bodyLength:comparableCaption(a.body).length,imageCount:(a.images||[]).length,authorKinds:countKinds(authors,job,page),authorRoutes:authors.slice(0,6).map(authorRoute),newTargetRoutes:newTargetHeaders.slice(0,6).map(diagnosticRoute),headerKinds:countKinds(headers,job,page),allLinkKinds:countKinds(links,job,page),newTargetHeaders:newTargetHeaders.length,layout:a.layout||null,rejection};
     })};
 }
-function publishedEvidence({beforeLinks, after, job, page, caption, confirmationLinks = []}) {
+function publishedEvidence({beforeLinks, after, job, page, caption, confirmationLinks = [], maxAgeMinutes = null}) {
   const before=beforeLinks||[], body=comparableCaption(caption),articles=after.articles||[];
-  const counts={articles:articles.length,confirmationLinks:confirmationLinks.length,captionPresent:!!body,matchingAuthor:0,matchingCaption:0,matchingAuthorAndCaption:0,headerLinks:0,targetLinks:0,oldLinks:0,uniqueCandidates:0,pendingApproval:!!after.pendingApproval,baselineLinks:before.length,unscopedTargetLinks:0,mediaArticles:0,successNotice:!!after.successNotice};
+  const ageCap = maxAgeMinutes !== null && maxAgeMinutes !== undefined && Number.isFinite(Number(maxAgeMinutes)) ? Number(maxAgeMinutes) : null;
+  const counts={articles:articles.length,confirmationLinks:confirmationLinks.length,captionPresent:!!body,matchingAuthor:0,matchingCaption:0,matchingAuthorAndCaption:0,headerLinks:0,targetLinks:0,oldLinks:0,staleLinks:0,uniqueCandidates:0,pendingApproval:!!after.pendingApproval,videoProcessing:!!after.videoProcessing,baselineLinks:before.length,unscopedTargetLinks:0,mediaArticles:0,successNotice:!!after.successNotice};
   const unique=links=>links.filter((link,i)=>!links.slice(0,i).some(x=>samePost(x,link)));
   const isTarget=link=>targetMatches(link,job,page), isOld=link=>before.some(old=>samePost(old,link));
   const fresh=link=>isTarget(link)&&!isOld(link);
@@ -564,7 +649,14 @@ function publishedEvidence({beforeLinks, after, job, page, caption, confirmation
     if((a.images||[]).length)counts.mediaArticles++;
     const links=a.postLinks??a.links??[];counts.headerLinks+=links.length;
     counts.unscopedTargetLinks+=(a.links||[]).filter(isTarget).length;
-    for(const link of links){if(isTarget(link)){counts.targetLinks++;if(isOld(link))counts.oldLinks++;}if(author&&text&&fresh(link))candidates.push(link);}
+    for(const link of links){
+      if(isTarget(link)){counts.targetLinks++;if(isOld(link))counts.oldLinks++;}
+      if(author&&text&&fresh(link)){
+        const age = articleLinkAgeMinutes(a, link);
+        if (ageCap !== null && age !== null && age > ageCap) { counts.staleLinks++; continue; }
+        candidates.push(link);
+      }
+    }
   }
   const matches=unique(candidates);counts.uniqueCandidates=matches.length;
   const result=(link,method)=>({link,method,counts});
@@ -594,4 +686,4 @@ function mergeArticleScans(earlier, later) {
 }
 function findPublishedLink(args) {return publishedEvidence(args).link;}
 
-module.exports = {diagnosticRoute, collectionScanSummary, SELECTORS, CREATE_ENTRY_TEXT, matchCreateEntryText, scanCreateEntry, officialFacebookURL, postIdentity, samePost, parseCount, extractMetrics, articleScan, chooseArticle, validThumbnail, selectThumbnail, facebookProfileId, composerIdentity, targetMatches, inferGroupSlugFromScan, groupKnownOwners, groupSlugFromURL, findPublishedLink, publishedEvidence, cleanPublishedLink, scanEvidenceSummary,pendingPostCandidates,mediaVerificationCandidates,videoVerificationCandidates,mergeArticleScans};
+module.exports = {diagnosticRoute, collectionScanSummary, SELECTORS, CREATE_ENTRY_TEXT, matchCreateEntryText, scanCreateEntry, officialFacebookURL, postIdentity, samePost, parseCount, extractMetrics, articleScan, chooseArticle, validThumbnail, selectThumbnail, facebookProfileId, composerIdentity, targetMatches, inferGroupSlugFromScan, groupKnownOwners, groupSlugFromURL, findPublishedLink, publishedEvidence, cleanPublishedLink, scanEvidenceSummary,pendingPostCandidates,mediaVerificationCandidates,videoVerificationCandidates,mergeArticleScans,VIDEO_PROCESSING_NOTICE_RE,parseRelativeAgeMinutes,isPostFreshForSubmit,articleLinkAgeMinutes};

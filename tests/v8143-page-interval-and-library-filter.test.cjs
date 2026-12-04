@@ -57,7 +57,7 @@ function makeMemoryStore(initialState) {
 
 test('V8.1.44: package version is 8.1.44', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.51');
+  assert.equal(pkg.version, '8.1.52');
 });
 
 test('V8.1.44: createJobs with intervalMinutes=2 and randomizeTimes=true spaces jobs by exact 2 minutes (not 3-5m) and persists intervalMinutes', () => {

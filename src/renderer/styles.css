@@ -522,6 +522,8 @@ tr.selectable-row.selected td{background:#eef5ff}
 .post-flag.whatsapp.on{background:#ecfdf3;border-color:#86d9a8;color:#15803d}
 .post-flag.whatsapp.on .post-flag-dot{background:#16a34a;box-shadow:0 0 0 3px rgba(22,163,74,.18)}
 .post-flag-batch{gap:6px}
+.global-publish-flags{align-items:center;gap:10px;padding:9px 14px;margin:0 0 14px;border-radius:12px;border:1px solid #e4ecf6;background:linear-gradient(180deg,#fbfdff,#f5f9ff)}
+.post-flag.global-flag{height:30px;padding:0 13px;font-size:12px;font-weight:550}
 .post-publish-toggles{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid #e3ebf6;border-radius:10px;background:#f8fbff}
 
 /* V8.1.29: 专页卡片并发浏览器数控制 + 一键排帖滑块与布局 */

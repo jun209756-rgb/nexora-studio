@@ -34,7 +34,7 @@ const {logDiagnosis} = require('./logger.cjs');
 const {extractPartialMetrics, inCollectRange, validatePostUrl, guessType} = require('./background-collect.cjs');
 const {
   SELECTORS, officialFacebookURL, articleScan, scanCreateEntry, chooseArticle, extractMetrics,
-  selectThumbnail, composerIdentity, publishedEvidence, targetMatches, inferGroupSlugFromScan, cleanPublishedLink, samePost, postIdentity, scanEvidenceSummary, diagnosticRoute, collectionScanSummary,pendingPostCandidates,mediaVerificationCandidates,videoVerificationCandidates,mergeArticleScans,
+  selectThumbnail, composerIdentity, publishedEvidence, targetMatches, inferGroupSlugFromScan, cleanPublishedLink, samePost, postIdentity, scanEvidenceSummary, diagnosticRoute, collectionScanSummary,pendingPostCandidates,mediaVerificationCandidates,videoVerificationCandidates,mergeArticleScans,VIDEO_PROCESSING_NOTICE_RE,parseRelativeAgeMinutes,isPostFreshForSubmit,articleLinkAgeMinutes,
 } = require('./browser-selectors.cjs');
 
 const TERMINAL = new Set(['succeeded', 'partial', 'needs_user', 'failed', 'canceled']);
@@ -109,11 +109,12 @@ const PUBLISH_STAGE_TIMEOUTS_MS = {
   'verify-submit-ready': 120000, 'submit-publish': 60000, 'fetch-link': 200000,
   'adapter-publish': 180000, 'postcheck': 200000, 'close-browser': 30000,
 };
-// V8.1.46: 视频上传与提交后转码处理比图片慢得多；为视频提供更充裕的等待时间
-// （上传等待 8 分钟、发布按钮就绪等待 8 分钟、提交后取链接轮询与探针等待 8 分钟）。
+// V8.1.46/V8.1.52: 视频上传与提交后转码处理比图片慢得多；基础等待 8 分钟，
+// 若检测到 Facebook「正在处理视频」横幅则自动延长至最长 15 分钟等待转码完毕。
 const VIDEO_UPLOAD_TIMEOUT_MS = 480000;
 const VIDEO_SUBMIT_READY_TIMEOUT_MS = 480000;
 const VIDEO_FETCH_LINK_ATTEMPTS = 480;
+const VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS = 900000;
 class StageTimeoutError extends UserActionError {
   constructor(stage, timeoutMs) {
     super(`阶段“${PUBLISH_STAGE_LABELS[stage] || stage}”超时（${timeoutMs} 毫秒），任务已停止，未提交。`, 'failed');
@@ -3557,7 +3558,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // V8.1.26: 严格限定匹配“添加 AI 标签”所在单行开关并排除“速推帖子”，绝不误开速推！
     {
       const livePost = state().posts.find(p => p.id === job.post) || null;
-      if ((livePost ? livePost.fbAiLabel : job.fbAiLabel) === true) {
+      if ((livePost ? livePost.fbAiLabel : job.fbAiLabel) === true || state().settings?.defaultFbAiLabel === true) {
         try {
           let aiSw = null;
           const aiWaitUntil = clock() + 3500;
@@ -3884,19 +3885,20 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if (await dialog.count() !== 1) throw new UserActionError('无法唯一确认发布对话框。');
     return {editor, dialog};
   }
-  // V8.1.23/V8.1.24: Facebook 编辑器里的「AI 标签」（标记你的内容）与专页「WhatsApp 按钮」。
-  // 尽力而为：找不到控件只记日志并继续发布；绝不点击“发布”。
-  const AI_LABEL_BUTTON_RE = /AI\s*(?:标签|標籤|label|info|信息|資訊|oznak|ознак)|标记你的内容|標記你的內容|Label\s*your\s*content|Označi\s*svoj\s*sadržaj/i;
-  const AI_LABEL_ON_RE = /[:：]\s*(?:开|開|on|uključeno|укључено)\s*$/i;
-  const OPTION_DONE_RE = /^(?:知道了|完成|保存|确定|確定|Done|Got it|Save|OK|Apply|应用|套用|Gotovo|Готово|Sačuvaj|Сачувај|Primeni|Примени)$/i;
-  const OPTION_BACK_RE = /^(?:返回|Back|Nazad|Назад)$/i;
-  const MORE_OPTIONS_RE = /^(?:更多|更多选项|更多選項|更多操作|更多功能|其他|More|More options|More actions|Other|Više|Još|Још|Više opcija|Још опција)$/i;
+  // V8.1.23/V8.1.24/V8.1.52: Facebook 编辑器里的「AI 标签」（标记你的内容）与专页「WhatsApp 按钮」。
+  // 尽力而为：找不到控件自动还原主编辑器并继续发布；小组帖文自动忽略 WhatsApp；绝不点击“发布”。
+  const AI_LABEL_BUTTON_RE = /AI\s*(?:标签|標籤|label|info|信息|資訊|oznak|ознак)|添加\s*AI\s*(?:标签|標籤|label|info)|标记你的内容|標記你的內容|Label\s*your\s*content|Add\s*AI\s*label|Označi\s*svoj\s*sadržaj/i;
+  const AI_LABEL_ON_RE = /[:：]\s*(?:开|開|on|已开启|已開啟|uključeno|укључено)\s*$/i;
+  const OPTION_DONE_RE = /^(?:知道了|完成|保存|储存|儲存|确定|確定|Done|Got it|Save|OK|Apply|应用|套用|Gotovo|Готово|Sačuvaj|Сачувај|Primeni|Примени)$/i;
+  const OPTION_BACK_RE = /^(?:返回|Back|Go\s*back|返回创建帖子|返回發佈|返回发帖|Nazad|Назад)$/i;
+  const OPTION_CLOSE_SUBPANEL_RE = /返回|Back|Go\s*back|关闭|關閉|Close|Nazad|Назад/i;
+  const MORE_OPTIONS_RE = /^(?:更多|更多选项|更多選項|更多操作|更多功能|发帖设置|發帖設置|帖子设置|帖子設置|贴文设置|貼文設置|其他|More|More options|More actions|Post settings|Other|Više|Još|Још|Više opcija|Још опција)$/i;
   async function controlLabel(loc) { try { return String((await loc.getAttribute('aria-label')) || (await loc.innerText({timeout: 1500})) || '').trim(); } catch { return ''; } }
-  // V8.1.26: 按开关自身标签或仅包含这一个开关的“单行容器”匹配，绝不再用整个 [role="main"] 文本
-  // 匹配多个开关（避免在 Reels 设置页把底部的“速推帖子”误判为“添加 AI 标签”）。
+  // V8.1.26/V8.1.52: 按开关自身标签或仅包含这一个开关的“单行容器”匹配，绝不再用整个 [role="main"] 文本
+  // 匹配多个开关（避免把“速推帖子”误判为“添加 AI 标签”）；兼容 switch/checkbox/menuitemcheckbox。
   async function findOptionSwitch(page, nameRe, {excludeRe = BOOST_POST_EXCLUDE_RE} = {}) {
-    const found = page.locator('[role="dialog"] [role="switch"], [role="dialog"] input[type="checkbox"], [role="main"] [role="switch"], [role="main"] input[type="checkbox"]');
-    const n = Math.min(await found.count().catch(() => 0), 24);
+    const found = page.locator('[role="dialog"] [role="switch"], [role="dialog"] input[type="checkbox"], [role="dialog"] [role="checkbox"], [role="dialog"] [role="menuitemcheckbox"], [role="main"] [role="switch"], [role="main"] input[type="checkbox"], [role="main"] [role="checkbox"]');
+    const n = Math.min(await found.count().catch(() => 0), 30);
     const items = [];
     for (let i = 0; i < n; i++) {
       const el = found.nth(i);
@@ -3905,15 +3907,15 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         const readIds = attr => String(node.getAttribute(attr) || '').split(/\s+/).filter(Boolean)
           .map(id => String(document.getElementById(id)?.innerText || '').trim()).filter(Boolean).join(' ');
         const lblEl = node.closest('label');
-        const lblText = lblEl && lblEl.querySelectorAll('[role="switch"],input[type="checkbox"]').length === 1
+        const lblText = lblEl && lblEl.querySelectorAll('[role="switch"],input[type="checkbox"],[role="checkbox"],[role="menuitemcheckbox"]').length === 1
           ? String(lblEl.innerText || '').trim() : '';
         const ownLabel = [node.getAttribute('aria-label') || '', readIds('aria-labelledby'), readIds('aria-describedby'), lblText].filter(Boolean).join(' ').trim();
         const panel = node.closest('[role="dialog"],[role="main"]');
-        const panelSwitches = panel ? panel.querySelectorAll('[role="switch"],input[type="checkbox"]').length : 0;
+        const panelSwitches = panel ? panel.querySelectorAll('[role="switch"],input[type="checkbox"],[role="checkbox"],[role="menuitemcheckbox"]').length : 0;
         let rowText = '';
         let cur = node.parentElement;
         for (let depth = 0; depth < 8 && cur && cur !== panel && cur !== document.body; depth++) {
-          const cnt = cur.querySelectorAll('[role="switch"],input[type="checkbox"]').length;
+          const cnt = cur.querySelectorAll('[role="switch"],input[type="checkbox"],[role="checkbox"],[role="menuitemcheckbox"]').length;
           if (cnt !== 1) break;
           const t = String(cur.innerText || '').replace(/\s+/g, ' ').trim();
           if (t && t.length <= 280) rowText = t;
@@ -3928,13 +3930,68 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     const picked = selectOptionSwitchCandidate(items, nameRe, excludeRe);
     return picked ? picked.candidate.el : null;
   }
-  async function optionSwitchOn(el) { return el.evaluate(n => n.getAttribute('aria-checked') === 'true' || n.checked === true).catch(() => false); }
-  async function closeOptionPanel(page) {
-    const done = await visibleRole(page, 'button', OPTION_DONE_RE);
-    if (done) { await click(page, done, '确认发布选项'); await sleep(700); return true; }
-    const back = await visibleRole(page, 'button', OPTION_BACK_RE);
-    if (back) { await click(page, back, '返回发帖编辑器'); await sleep(700); return true; }
+  async function optionSwitchOn(el) { return el.evaluate(n => n.getAttribute('aria-checked') === 'true' || n.checked === true || n.getAttribute('aria-pressed') === 'true').catch(() => false); }
+  async function toggleOptionSwitchOn(page, sw, label) {
+    if (await optionSwitchOn(sw)) return true;
+    await click(page, sw, label);
+    await sleep(500);
+    if (await optionSwitchOn(sw)) return true;
+    // 部分 Facebook 布局中 click 绑定在父级 label / 行容器或 checkbox 输入框上，尝试二次安全切换。
+    try {
+      const parentLabel = sw.locator('xpath=ancestor::label[1]');
+      if (await parentLabel.count().catch(() => 0) === 1 && await parentLabel.isVisible().catch(() => false)) {
+        await click(page, parentLabel, label + '（点击标签行）');
+        await sleep(450);
+        if (await optionSwitchOn(sw)) return true;
+      }
+    } catch {}
+    try {
+      await sw.focus?.();
+      await page.keyboard?.press('Space');
+      await sleep(450);
+      if (await optionSwitchOn(sw)) return true;
+    } catch {}
+    return await optionSwitchOn(sw);
+  }
+  async function closeOptionPanel(page, composer = null) {
+    const topDialog = page.locator('[role="dialog"]').last();
+    const roots = [topDialog, page];
+    for (const root of roots) {
+      const done = await visibleRole(root, 'button', OPTION_DONE_RE);
+      if (done) { await click(page, done, '确认发布选项'); await sleep(650); return true; }
+    }
+    for (const root of roots) {
+      const back = await visibleRole(root, 'button', OPTION_BACK_RE);
+      if (back) { await click(page, back, '返回发帖编辑器'); await sleep(650); return true; }
+    }
+    // 兜底：若子面板只提供带 aria-label 的返回/关闭按钮，绝不点击主编辑器对话框自带的关闭按钮。
+    try {
+      const dialogCount = await page.locator('[role="dialog"]').count().catch(() => 0);
+      const btn = await scanOptionControl(topDialog, OPTION_CLOSE_SUBPANEL_RE);
+      if (btn) {
+        const lbl = await controlLabel(btn);
+        const isOnlyMainClose = dialogCount <= 1 && /^(?:关闭|關閉|Close)$/i.test(lbl);
+        if (!isOnlyMainClose) {
+          await click(page, btn, '退出发帖选项子面板');
+          await sleep(650);
+          return true;
+        }
+      }
+      if (dialogCount > 1 && composer && !(await composer.editor.isVisible().catch(() => false))) {
+        await page.keyboard?.press('Escape');
+        await sleep(500);
+        return true;
+      }
+    } catch {}
     return false;
+  }
+  async function restoreComposerEditor(page, composer, maxSteps = 3) {
+    for (let i = 0; i < maxSteps; i++) {
+      if (await composer.editor.isVisible().catch(() => false)) return true;
+      const closed = await closeOptionPanel(page, composer);
+      if (!closed) break;
+    }
+    return await composer.editor.isVisible().catch(() => false);
   }
   async function scanOptionControl(root, nameRe) {
     for (const role of ['button', 'menuitem', 'listitem']) {
@@ -3943,59 +4000,118 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     if (typeof root.locator !== 'function') return null;
     const items = root.locator('[role="button"],button,[role="menuitem"],[role="listitem"]');
-    const n = Math.min(await items.count().catch(() => 0), 40);
+    const n = Math.min(await items.count().catch(() => 0), 48);
     for (let i = 0; i < n; i++) {
       const el = items.nth(i);
       if (!(await el.isVisible().catch(() => false))) continue;
       const label = await controlLabel(el);
-      if (!label || label.length > 80 || SELECTORS.submitNames.test(label)) continue;
+      if (!label || label.length > 90 || SELECTORS.submitNames.test(label)) continue;
       if (nameRe.test(label)) return el;
     }
     return null;
   }
   async function findOptionButton(page, composer, nameRe, label) {
     let btn = await scanOptionControl(composer.dialog, nameRe);
-    if (btn) return btn;
+    if (btn) return {btn, openedMore: false};
     const more = await scanOptionControl(composer.dialog, MORE_OPTIONS_RE);
-    if (!more) return null;
-    await click(page, more, '展开更多发帖选项（' + label + '）'); await sleep(900);
-    btn = await scanOptionControl(page.locator('[role="dialog"]').last(), nameRe) || await scanOptionControl(page, nameRe);
-    return btn;
+    if (!more) return {btn: null, openedMore: false};
+    await click(page, more, '展开更多发帖选项（' + label + '）');
+    await sleep(850);
+    const topDialog = page.locator('[role="dialog"]').last();
+    btn = await scanOptionControl(topDialog, nameRe) || await scanOptionControl(page, nameRe);
+    if (!btn) {
+      // 部分小组编辑器里「AI 标签」位于「添加到你的帖子」列表下方，尝试在子面板内部温和滚动一次。
+      await topDialog.evaluate(d => {
+        const scroller = [...d.querySelectorAll('div')].find(el => el.scrollHeight > el.clientHeight + 40 && getComputedStyle(el).overflowY !== 'visible') || d;
+        scroller.scrollTop = Math.min(scroller.scrollHeight, scroller.scrollTop + 420);
+      }).catch(() => {});
+      await sleep(350);
+      btn = await scanOptionControl(topDialog, nameRe) || await scanOptionControl(page, nameRe);
+    }
+    if (!btn) {
+      // 关键：在「更多」子面板中未找到该选项时，必须先退回主编辑器，绝不能把编辑器留在子面板里导致发布中断！
+      await restoreComposerEditor(page, composer, 2);
+      return {btn: null, openedMore: false};
+    }
+    return {btn, openedMore: true};
   }
   async function enableComposerAiLabel(task, page, composer) {
-    const btn = await findOptionButton(page, composer, AI_LABEL_BUTTON_RE, 'AI 标签');
+    const AI_SW_RE = /AI|标记你的内容|標記你的內容|label\s*your\s*content/i;
+    // 情况 0：部分布局里编辑器已经直接渲染了 AI 标签开关，直接打开即可。
+    const directSw = await findOptionSwitch(page, AI_SW_RE);
+    if (directSw) {
+      await step(task, page, '开启 Facebook「AI 标签」');
+      const ok = await toggleOptionSwitchOn(page, directSw, '打开 AI 标签开关');
+      return ok ? 'on' : 'switch-not-toggled';
+    }
+    const found = await findOptionButton(page, composer, AI_LABEL_BUTTON_RE, 'AI 标签');
+    const btn = found?.btn || null;
     if (!btn) return 'button-not-found';
-    if (AI_LABEL_ON_RE.test(await controlLabel(btn))) return 'already-on';
+    const beforeLabel = await controlLabel(btn);
+    if (AI_LABEL_ON_RE.test(beforeLabel)) {
+      if (found.openedMore) await restoreComposerEditor(page, composer, 2);
+      return 'already-on';
+    }
     await step(task, page, '开启 Facebook「AI 标签」');
-    await click(page, btn, '打开 AI 标签设置'); await sleep(900);
-    const sw = await findOptionSwitch(page, /AI/i);
+    await click(page, btn, '打开 AI 标签设置');
+    await sleep(500);
+    // 情况 1：部分小组编辑器直接点击「AI 标签：关」胶囊即可就地切换为「AI 标签：开」
+    if (await composer.editor.isVisible().catch(() => false)) {
+      const pillAfter = await scanOptionControl(composer.dialog, AI_LABEL_BUTTON_RE);
+      if (pillAfter && AI_LABEL_ON_RE.test(await controlLabel(pillAfter))) return 'on';
+    }
+    // 情况 2：打开了「AI 标签」设置子面板/弹窗 —— 轮询最多 3.6 秒等待开关渲染，防止重视频上传后动画延迟漏检
+    let sw = null;
+    const waitUntil = clock() + 3600;
+    while (clock() < waitUntil) {
+      checkCanceled(task);
+      sw = await findOptionSwitch(page, AI_SW_RE);
+      if (sw) break;
+      await sleep(300);
+    }
     let result = 'switch-not-found';
     if (sw) {
-      if (!(await optionSwitchOn(sw))) { await click(page, sw, '打开 AI 标签开关'); await sleep(600); }
-      result = (await optionSwitchOn(sw)) ? 'on' : 'switch-not-toggled';
+      const turnedOn = await toggleOptionSwitchOn(page, sw, '打开 AI 标签开关');
+      result = turnedOn ? 'on' : 'switch-not-toggled';
     }
-    if (!(await composer.editor.isVisible().catch(() => false))) await closeOptionPanel(page);
-    if (!(await composer.editor.isVisible().catch(() => false))) await closeOptionPanel(page);
+    await restoreComposerEditor(page, composer, 3);
+    // 回到主编辑器后，二次确认小组编辑器顶部的「AI 标签：开」胶囊状态
+    if (result !== 'on' && await composer.editor.isVisible().catch(() => false)) {
+      const pillFinal = await scanOptionControl(composer.dialog, AI_LABEL_BUTTON_RE);
+      if (pillFinal && AI_LABEL_ON_RE.test(await controlLabel(pillFinal))) result = 'on';
+    }
     return result;
   }
   async function enableComposerWhatsapp(task, page, composer) {
     const WA = /WhatsApp/i;
-    const btn = await findOptionButton(page, composer, WA, 'WhatsApp');
-    if (!btn) return 'button-not-found';
+    const found = await findOptionButton(page, composer, WA, 'WhatsApp');
+    const btn = found?.btn || null;
+    if (!btn) return 'not-available-skipped';
     await step(task, page, '添加 WhatsApp 按钮');
-    await click(page, btn, '添加 WhatsApp 按钮'); await sleep(1000);
-    const sw = await findOptionSwitch(page, WA);
-    if (sw && !(await optionSwitchOn(sw))) { await click(page, sw, '打开 WhatsApp 按钮开关'); await sleep(600); }
-    if (!(await composer.editor.isVisible().catch(() => false))) await closeOptionPanel(page);
-    if (!(await composer.editor.isVisible().catch(() => false))) await closeOptionPanel(page);
+    await click(page, btn, '添加 WhatsApp 按钮');
+    await sleep(700);
+    let sw = null;
+    const waitUntil = clock() + 2400;
+    while (clock() < waitUntil) {
+      checkCanceled(task);
+      sw = await findOptionSwitch(page, WA);
+      if (sw) break;
+      if (await composer.editor.isVisible().catch(() => false)) break;
+      await sleep(300);
+    }
+    if (sw) await toggleOptionSwitchOn(page, sw, '打开 WhatsApp 按钮开关');
+    await restoreComposerEditor(page, composer, 3);
     const text = await composer.dialog.innerText({timeout: 2000}).catch(() => '');
     return WA.test(text) ? 'added' : 'clicked-unverified';
   }
-  async function applyComposerPublishOptions(task, page, composer, {aiLabel = false, whatsapp = false} = {}) {
-    const out = {aiLabel: aiLabel ? 'pending' : 'off', whatsapp: whatsapp ? 'pending' : 'off'};
-    if (aiLabel) { try { out.aiLabel = await enableComposerAiLabel(task, page, composer); } catch (error) { if (error instanceof TaskCanceled) throw error; out.aiLabel = 'error:' + safeError(error).slice(0, 160); } }
-    if (whatsapp) { try { out.whatsapp = await enableComposerWhatsapp(task, page, composer); } catch (error) { if (error instanceof TaskCanceled) throw error; out.whatsapp = 'error:' + safeError(error).slice(0, 160); } }
-    const note = [aiLabel ? 'AI 标签：' + ({on: '已开启', 'already-on': '已开启'}[out.aiLabel] || '未能自动开启（' + out.aiLabel + '）') : '', whatsapp ? 'WhatsApp 按钮：' + ({added: '已添加'}[out.whatsapp] || '未能确认（' + out.whatsapp + '）') : ''].filter(Boolean).join('；');
+  async function applyComposerPublishOptions(task, page, composer, {aiLabel = false, whatsapp = false, isGroup = false} = {}) {
+    const out = {aiLabel: aiLabel ? 'pending' : 'off', whatsapp: whatsapp ? (isGroup ? 'ignored-group' : 'pending') : 'off'};
+    if (aiLabel) { try { out.aiLabel = await enableComposerAiLabel(task, page, composer); } catch (error) { if (error instanceof TaskCanceled) throw error; out.aiLabel = 'error:' + safeError(error).slice(0, 160); await restoreComposerEditor(page, composer, 2).catch(() => {}); } }
+    if (whatsapp && !isGroup) { try { out.whatsapp = await enableComposerWhatsapp(task, page, composer); } catch (error) { if (error instanceof TaskCanceled) throw error; out.whatsapp = 'error:' + safeError(error).slice(0, 160); await restoreComposerEditor(page, composer, 2).catch(() => {}); } }
+    const note = [
+      aiLabel ? 'AI 标签：' + ({on: '已开启', 'already-on': '已开启'}[out.aiLabel] || '未能自动开启（' + out.aiLabel + '）') : '',
+      whatsapp ? 'WhatsApp 按钮：' + ({added: '已添加', 'ignored-group': '小组帖文不支持，已自动忽略', 'not-available-skipped': '当前编辑器无 WhatsApp 按钮，已自动忽略'}[out.whatsapp] || '未能确认（' + out.whatsapp + '）') : '',
+    ].filter(Boolean).join('；');
     if (note) await step(task, page, note);
     return out;
   }
@@ -5627,9 +5743,17 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         baselineScrolls++;
       } catch (error) { logger?.info('发布前基线滚动加载失败', JSON.stringify({taskId: task.id, jobId: id, scroll: n + 1, error: safeError(error).slice(0, 200)})); break; }
     }
-    beforeLinks = [];
-    for (const l of [...before.articles.flatMap(a => a.links||[]), ...(before.confirmationLinks || [])]) if (!beforeLinks.some(x => samePost(x, l))) beforeLinks.push(l);
     learnGroupAliases(before);
+    // V8.1.52: 基线同时合并当前信息流链接 + 本目标已保存的历史发布记录/任务链接，
+    // 防止小组信息流按“最相关”懒加载导致已存在的旧帖被误当成“刚发布的新帖”。
+    const knownTargetLinks = [
+      ...(state().records || []).map(r => r?.link).filter(l => l && targetMatches(l, jobMatch, pageEntity)),
+      ...(state().jobs || []).filter(j => j && j.id !== id && j.link).map(j => j.link).filter(l => targetMatches(l, jobMatch, pageEntity)),
+    ];
+    beforeLinks = [];
+    for (const l of [...before.articles.flatMap(a => a.links||[]), ...(before.confirmationLinks || []), ...knownTargetLinks]) {
+      if (l && !beforeLinks.some(x => samePost(x, l))) beforeLinks.push(l);
+    }
     // V8.1.5 任务 3: 内容阶段 (近期真实帖文 + 小组规则/发布权限 +
     // 重复内容检查), 用刚取到的基线扫描判断; 重复或待审核即停,
     // 未提交。旧的“发布前内容预检”日志保留在下面, 只作参考。
@@ -6070,14 +6194,19 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       stages.exit('upload-media', true, {state: uploadWait.state, imageCount: uploadWait.imageCount || 0, videoCount: uploadWait.videoCount || 0});
     }
     checkCanceled(task);
-    // V8.1.23: 帖文库开关 —— 发布时开启 Facebook「AI 标签」/ 专页主页「WhatsApp 按钮」（按最新开关执行）。
+    // V8.1.23/V8.1.52: 帖文库开关 + 全局一键默认开关 —— 发布时开启 Facebook「AI 标签」/ 专页主页「WhatsApp 按钮」；
+    // 小组帖文不支持 WhatsApp 按钮时自动忽略，绝不阻断发布。
     {
       const livePost = state().posts.find(p => p.id === job.post) || null;
-      const wantAiLabel = (livePost ? livePost.fbAiLabel : job.fbAiLabel) === true;
-      const wantWhatsapp = job.target === '@page' && (livePost ? livePost.whatsappButton : job.whatsappButton) === true;
-      if (wantAiLabel || wantWhatsapp) {
-        const options = await applyComposerPublishOptions(task, page, composer, {aiLabel: wantAiLabel, whatsapp: wantWhatsapp});
-        logger?.info('发布选项开关', JSON.stringify({taskId: task.id, jobId: id, ...options, sourceFile: 'src/main/browser.cjs', sourceFunction: 'applyComposerPublishOptions'}));
+      const liveSettings = state().settings || {};
+      const wantAiLabel = (livePost ? livePost.fbAiLabel : job.fbAiLabel) === true || liveSettings.defaultFbAiLabel === true;
+      const postWhatsappOn = job.target === '@page' && (livePost ? livePost.whatsappButton : job.whatsappButton) === true;
+      const wantWhatsapp = postWhatsappOn || (job.target === '@page' && liveSettings.defaultWhatsappButton === true);
+      const ignoredGroupWhatsapp = Boolean(group) && ((livePost ? livePost.whatsappButton : job.whatsappButton) === true || liveSettings.defaultWhatsappButton === true);
+      if (wantAiLabel || wantWhatsapp || ignoredGroupWhatsapp) {
+        const options = await applyComposerPublishOptions(task, page, composer, {aiLabel: wantAiLabel, whatsapp: wantWhatsapp || ignoredGroupWhatsapp, isGroup: Boolean(group)});
+        logger?.info('发布选项开关', JSON.stringify({taskId: task.id, jobId: id, isGroup: Boolean(group), ...options, sourceFile: 'src/main/browser.cjs', sourceFunction: 'applyComposerPublishOptions'}));
+        if (!(await composer.editor.isVisible().catch(() => false))) await restoreComposerEditor(page, composer, 3);
         if (!(await composer.editor.isVisible().catch(() => false))) throw new UserActionError('设置 AI 标签 / WhatsApp 按钮后发帖编辑器未恢复，已停止，未提交。', 'failed');
       }
     }
@@ -6160,7 +6289,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // 的一部分 —— 链接核对仍在后面, 标记 + 信号两者缺一不可。
     task.submissionAttempted = true;
     task.publishSubmission = {state: 'submitted', confirmed: true, method: 'web-composer', at: stamp()};
-    setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), error: '已进入提交阶段，结果未确认前不会自动重发。'}, '发布提交前标记');
+    const preSubmitBaselineLinks = [...new Set(beforeLinks.map(l => cleanPublishedLink(l)).filter(Boolean))].slice(0, 120);
+    setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), preSubmitBaselineLinks, error: '已进入提交阶段，结果未确认前不会自动重发。'}, '发布提交前标记');
     // Never dismiss or navigate the verified composer at the submit boundary.
     // A blocked click is left for review rather than retried or forced.
     stages.enter('submit-publish');
@@ -6168,31 +6298,55 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     checkCanceled(task);ensureOfficial(page);
     await withStageTimeout(click(page, postButton, '发布帖文'), PUBLISH_STAGE_TIMEOUTS_MS['submit-publish'], 'submit-publish');
     stages.exit('submit-publish', true, {method: 'web-composer'});
-    // V8.1.46: 视频上传与后台转码处理耗时较长；提交后轮询上限放宽至 8 分钟
-    // （480 次 x 1s），并定期通过只读探针标签页检查按时间排序小组流、本专页小组
-    // 发帖页（/groups/<id>/user/<actingId>/）与待审核列表，不刷新原提交页以防打断上传。
+    // V8.1.46/V8.1.52: 视频上传与后台转码处理耗时较长；默认 8 分钟（480 次），若检测到 Facebook
+    // “正在处理视频，处理完毕后我们会给你发送通知”横幅则自动延长至 15 分钟；期间定期通过只读探针页
+    // 检查按时间排序小组流、本专页小组发帖页、通知列表与待审核列表，并在“正在处理视频”消失后立即探测。
     stages.enter('fetch-link');
     let link = '', evidence = {method:'not-yet-scanned',counts:{}},lastScan=null,lastScanError='',attempts=0,scanFailures=0;
     const verifyStarted=Date.now(), imageChecks=new Map(), reviewCandidates=new Map();let pendingObserved=false;
+    let videoProcessingObserved = false, wasVideoProcessing = false, lastProbeAt = 0;
     const postCheckWaitMs = clampPostPublishCheckWaitMs(state().settings?.postPublishCheckWaitMs, DEFAULT_POST_PUBLISH_CHECK_WAIT_MS);
     const maxAttempts = isVideoJob ? VIDEO_FETCH_LINK_ATTEMPTS : Math.max(1, Math.ceil(postCheckWaitMs / 1000));
-    const logAttempts = isVideoJob ? [0,4,14,29,44,89,134,179,239,299,359,419,479] : [0,4,14,29,44];
-    await step(task,page,'已提交一次，正在核对发布结果和帖文链接'+(isVideoJob?`（视频处理较慢，最多等约 ${Math.round(maxAttempts / 60)} 分钟）`:''));
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if(attempt)await sleep(1000);
+    const baseLimitMs = isVideoJob ? VIDEO_FETCH_LINK_ATTEMPTS * 1000 : Math.max(1000, postCheckWaitMs);
+    const effectiveLimitMs = () => (isVideoJob && videoProcessingObserved) ? Math.max(baseLimitMs, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS) : baseLimitMs;
+    const maxLoopAttempts = () => (isVideoJob && videoProcessingObserved) ? Math.max(maxAttempts, Math.ceil(VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS / 1000)) : maxAttempts;
+    const logAttempts = isVideoJob ? [0,4,14,29,44,89,134,179,239,299,359,419,479,599,719,839,899] : [0,4,14,29,44];
+    await step(task,page,'已提交一次，正在核对发布结果和帖文链接'+(isVideoJob?`（视频处理较慢，最多等约 ${Math.round(maxAttempts / 60)} 分钟；如出现“正在处理视频”将自动延长至 ${Math.round(VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS / 60000)} 分钟）`:''));
+    for (let attempt = 0; attempt < maxLoopAttempts(); attempt++) {
+      if (attempt) {
+        if (Date.now() - verifyStarted >= effectiveLimitMs()) break;
+        await sleep(1000);
+      }
       if (stopped || task.cancelRequested) break;
       ensureOfficial(page);attempts++;
+      const elapsedMs = Math.max(0, Date.now() - verifyStarted);
+      const freshMaxAgeMinutes = Math.max(2, Math.ceil(elapsedMs / 60000) + 3);
+      let processingNow = false, processingJustFinished = false;
       try {
         const after = await page.evaluate(articleScan);after.currentURL=page.url();lastScan=after;
         // V8.1.23: 发布前就已存在的“待管理员批准”横幅不能当成本次已发布的证据。
         if (after.pendingApproval && before?.pendingApproval) after.pendingApproval = false;
         if (group && !link) learnGroupAliases(after);
-        evidence = publishedEvidence({beforeLinks,after,job:jobMatch,page:pageEntity,caption,confirmationLinks:after.confirmationLinks||[]});
-        link = evidence.link;
-        for(const candidate of pendingPostCandidates({scan:after,job:jobMatch,page:pageEntity,beforeLinks}))if(reviewCandidates.size<12||reviewCandidates.has(candidate.link))reviewCandidates.set(candidate.link,{...candidate,source:'post-submit-new'});
-        // V8.1.46: 纯视频无正文帖文 —— 提交后出现唯一一条本专页刚发布的含视频新帖即可确认。
+        processingNow = Boolean(isVideoJob && after.videoProcessing);
+        if (processingNow && !videoProcessingObserved) {
+          videoProcessingObserved = true;
+          logger?.info('检测到视频正在处理提示，延长链接核对等待上限', JSON.stringify({taskId: task.id, jobId: id, target: job.target, attempt: attempt + 1, elapsedMs, notice: after.videoProcessingText || '', extendedTimeoutMs: VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS}));
+          await step(task, page, `Facebook 提示“正在处理视频”，将持续等待转码完成后自动取回帖文链接（最长约 ${Math.round(VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS / 60000)} 分钟）…`);
+        }
+        processingJustFinished = Boolean(isVideoJob && wasVideoProcessing && !processingNow);
+        wasVideoProcessing = processingNow;
+        evidence = publishedEvidence({beforeLinks,after,job:jobMatch,page:pageEntity,caption,confirmationLinks:after.confirmationLinks||[],maxAgeMinutes:freshMaxAgeMinutes});
+        link = evidence.link ? (/\?/.test(evidence.link) ? cleanPublishedLink(evidence.link) : evidence.link) : '';
+        if (link) evidence = {...evidence, link};
+        for(const candidate of pendingPostCandidates({scan:after,job:jobMatch,page:pageEntity,beforeLinks})){
+          const art = (after.articles || []).find(a => (a.links || []).some(l => samePost(l, candidate.link)));
+          const candAge = art ? articleLinkAgeMinutes(art, candidate.link) : null;
+          if (Number.isFinite(candAge) && candAge > freshMaxAgeMinutes) continue;
+          if(reviewCandidates.size<12||reviewCandidates.has(candidate.link))reviewCandidates.set(candidate.link,{...candidate,source:'post-submit-new'});
+        }
+        // V8.1.46/V8.1.52: 纯视频无正文帖文 —— 提交后出现唯一一条本专页刚发布的含视频且无长正文新帖即可确认。
         if(!link&&!pendingObserved&&!after.pendingApproval&&isVideoJob&&!comparableCaption(captionWithoutPromo)){
-          const videoCands=videoVerificationCandidates({scan:after,job:jobMatch,page:pageEntity,beforeLinks});
+          const videoCands=videoVerificationCandidates({scan:after,job:jobMatch,page:pageEntity,beforeLinks,maxAgeMinutes:freshMaxAgeMinutes,requireCaptionless:true});
           if(videoCands.length===1){
             link=cleanPublishedLink(videoCands[0].link);
             evidence={...evidence,link,method:'verified-author-recent-new-video'};
@@ -6285,24 +6439,53 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       }
       if (link || logAttempts.includes(attempt)) logger?.info('发布链接识别诊断',JSON.stringify({taskId:task.id,jobId:id,attempt:attempt+1,elapsedMs:Date.now()-verifyStarted,method:evidence.method,scanFailures,...evidence.counts}));
       if(link)break;
-      // V8.1.46: 小组视频转码完成后 Facebook 往往不把新帖自动插入旧页面 DOM，且小组默认按“最相关”排序。
-      // 在不刷新原提交标签页（避免中断后台上传）的前提下，每 35 秒用临时只读探针页检查：
+      // V8.1.46/V8.1.52: 小组视频转码完成后 Facebook 往往不把新帖自动插入旧页面 DOM，且小组默认按“最相关”排序。
+      // 在不刷新原提交标签页（避免中断后台上传）的前提下，用临时只读探针页检查：
       // 1) 小组按时间排序信息流 (?sorting_setting=CHRONOLOGICAL)
       // 2) 本专页在该小组的发帖列表 (/groups/<id>/user/<actingId>/)
-      // 3) 小组待审核列表 (/groups/<id>/my_pending_content)
-      if (isVideoJob && group && !link && !pendingObserved && attempt >= 24 && (attempt === 24 || (attempt - 24) % 35 === 0)) {
+      // 3) Facebook 通知列表 (/notifications/ —— 处理完毕后系统发的“视频已可查看”通知)
+      // 4) 小组待审核列表 (/groups/<id>/my_pending_content)
+      // 当“正在处理视频”横幅刚消失时立即探测；仍在处理时每 ~50 秒探测一次；其余每 35 秒探测一次。
+      const shouldProbeGroupVideo = isVideoJob && group && !link && !pendingObserved && (
+        processingJustFinished ||
+        (!processingNow && attempt >= 24 && (attempt === 24 || (attempt - 24) % 35 === 0)) ||
+        (processingNow && attempt >= 45 && ((Date.now() - lastProbeAt >= 50000) || attempt === 45 || (attempt - 45) % 50 === 0))
+      );
+      if (shouldProbeGroupVideo) {
+        if (processingJustFinished) {
+          logger?.info('视频正在处理横幅已消失，立即探测最新帖文链接', JSON.stringify({taskId: task.id, jobId: id, groupId: group.id, attempt: attempt + 1, elapsedMs}));
+          await sleep(2200);
+        }
+        lastProbeAt = Date.now();
         const waitedSec = Math.round((Date.now() - verifyStarted) / 1000);
-        await step(task, page, `视频处理中，正在通过只读页面核对最新小组视频链接（已等待 ${waitedSec} 秒，最多等约 ${Math.round(maxAttempts / 60)} 分钟）…`);
-        const probed = await probeGroupVideoSources(task, {context, submitPage: page, group, jobMatch, pageEntity, beforeLinks, caption, captionWithoutPromo, reviewCandidates});
+        const limitMin = Math.round(effectiveLimitMs() / 60000);
+        await step(task, page, (processingJustFinished ? '视频处理已完成，正在立即取回小组视频帖文链接' : (processingNow ? 'Facebook 正在处理视频，正在通过只读页面与通知检查是否已可查看' : '视频处理中，正在通过只读页面核对最新小组视频链接')) + `（已等待 ${waitedSec} 秒，最多等约 ${limitMin} 分钟）…`);
+        const probed = await probeGroupVideoSources(task, {
+          context, submitPage: page, group, jobMatch, pageEntity, beforeLinks, caption, captionWithoutPromo, reviewCandidates,
+          learnGroupAliases, maxAgeMinutes: freshMaxAgeMinutes, videoProcessingObserved: videoProcessingObserved || processingNow, elapsedSinceSubmitMs: Date.now() - verifyStarted,
+        });
         if (probed?.link) {
-          link = probed.link;
+          link = cleanPublishedLink(probed.link);
           evidence = {...evidence, link, method: probed.method || 'group-video-probe-verified'};
           logger?.info('小组视频只读探针确认发布链接', JSON.stringify({taskId: task.id, jobId: id, groupId: group.id, attempt: attempt + 1, elapsedMs: Date.now() - verifyStarted, link, method: evidence.method}));
           break;
         }
+      } else if (isVideoJob && !group && !link && !pendingObserved && (processingJustFinished || (videoProcessingObserved && attempt >= 45 && (Date.now() - lastProbeAt >= 50000)))) {
+        if (processingJustFinished) await sleep(2200);
+        lastProbeAt = Date.now();
+        const probed = await probePageVideoNotification(task, {
+          context, jobMatch, pageEntity, beforeLinks, caption, captionWithoutPromo, maxAgeMinutes: freshMaxAgeMinutes,
+        });
+        if (probed?.link) {
+          link = cleanPublishedLink(probed.link);
+          evidence = {...evidence, link, method: probed.method || 'notifications-video-ready-verified'};
+          logger?.info('专页视频通知探针确认发布链接', JSON.stringify({taskId: task.id, jobId: id, attempt: attempt + 1, elapsedMs: Date.now() - verifyStarted, link, method: evidence.method}));
+          break;
+        }
       } else if (isVideoJob && !link && attempt > 0 && attempt % 30 === 0) {
         const waitedSec = Math.round((Date.now() - verifyStarted) / 1000);
-        await step(task, page, `视频处理中，持续核对帖文链接（已等待 ${waitedSec} 秒，最多等约 ${Math.round(maxAttempts / 60)} 分钟）…`);
+        const limitMin = Math.round(effectiveLimitMs() / 60000);
+        await step(task, page, (processingNow ? 'Facebook 正在处理视频，等待处理完毕后自动取回链接' : '视频处理中，持续核对帖文链接') + `（已等待 ${waitedSec} 秒，最多等约 ${limitMin} 分钟）…`);
       }
     }
     // The feed scan never saw the post (video still processing, or the feed
@@ -6310,7 +6493,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // permalink from the post's own page instead. The submission is never
     // retried; this only reads what Facebook already published.
     if (!link && !pendingObserved && reviewCandidates.size) {
+      const detailMaxAgeMinutes = Math.max(3, Math.ceil((Date.now() - verifyStarted) / 60000) + 4);
       const candidates = [...reviewCandidates.values()]
+        .filter(c => c?.link && !beforeLinks.some(b => samePost(b, c.link)))
         .sort((x, y) => (Number(Boolean(y.recent)) - Number(Boolean(x.recent))) || (Number(Boolean(y.hasVideo)) - Number(Boolean(x.hasVideo))) || (Number(Boolean(y.authorMatched)) - Number(Boolean(x.authorMatched))))
         .slice(0, 5);
       await step(task, page, '信息流里暂未看到新帖文，正在打开候选帖文取表头链接…');
@@ -6323,12 +6508,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           if (await expandSeeMoreInPage(page)) await sleep(350);
           const detail = await page.evaluate(articleScan);
           detail.currentURL = page.url();
-          // V8.1.10/V8.1.46: 按表头链接 / 作者匹配选文章；小组视频详情页偶发折叠正文
-          // 或在剧场布局省略作者链接，使用 captionsMatchForPublished 并在信息流已核对
-          // 作者且详情页 authorUnknown 时结合正文与同帖校验确认。
+          // V8.1.10/V8.1.46/V8.1.52: 按表头链接 / 作者匹配选文章，同时校验发布时间新鲜度，
+          // 防止打开信息流里原本就存在的旧帖文并误保存为本次发布链接。
           const assessment = assessPostCheckAuthor(detail, candidate.link, pageEntity);
           const first = assessment.article;
           if (!first) continue;
+          const detailAge = articleLinkAgeMinutes(first, candidate.link);
+          const detailTooOld = Number.isFinite(detailAge) && detailAge > detailMaxAgeMinutes;
           const hasCaption = !!comparableCaption(caption);
           let authorOk = assessment.authorOk || (candidate.authorMatched === true && assessment.authorUnknown === true);
           let captionOk = !hasCaption || captionsMatchForPublished(first.body || '', caption);
@@ -6339,14 +6525,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             if (videoEv?.captionOk) captionOk = true;
           }
           const headerLink = (first.postLinks || []).find(l => samePost(l, candidate.link)) || detail.canonical || candidate.link;
-          // A caption is required proof here (or verified video proof for captionless video posts).
-          if (hasCaption && authorOk && captionOk && samePost(headerLink, candidate.link)) {
+          if (!detailTooOld && hasCaption && authorOk && captionOk && samePost(headerLink, candidate.link) && !beforeLinks.some(b => samePost(b, headerLink))) {
             link = cleanPublishedLink(headerLink);
             evidence = {...evidence, link, method: 'opened-post-header-link'};
             logger?.info('点进帖文取到表头链接', JSON.stringify({taskId: task.id, jobId: id, link}));
             break;
           }
-          if (isVideoJob && !comparableCaption(captionWithoutPromo) && authorOk && (first.hasVideo || candidate.hasVideo) && samePost(headerLink, candidate.link)) {
+          const bodyLen = comparableCaption(first.body || '').length;
+          if (!detailTooOld && isVideoJob && !comparableCaption(captionWithoutPromo) && bodyLen < 25 && authorOk && (first.hasVideo || candidate.hasVideo) && samePost(headerLink, candidate.link) && !beforeLinks.some(b => samePost(b, headerLink))) {
             link = cleanPublishedLink(headerLink);
             evidence = {...evidence, link, method: 'opened-video-post-header-link'};
             logger?.info('点进视频帖文取到表头链接', JSON.stringify({taskId: task.id, jobId: id, link}));
@@ -6354,14 +6540,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           }
           // Media-only image job: the detail page's single article can
           // still prove the post by strict image comparison.
-          if (!comparableCaption(captionWithoutPromo) && file && String(job.assetMime || '').startsWith('image/') && typeof media.verifyPublishedImage === 'function') {
+          if (!detailTooOld && !comparableCaption(captionWithoutPromo) && file && String(job.assetMime || '').startsWith('image/') && typeof media.verifyPublishedImage === 'function') {
             const single = mediaVerificationCandidates({scan: detail, job: jobMatch, page: pageEntity, beforeLinks: [], expectedImageCount: Math.max(1, files.length)});
             if (single.length === 1) {
               const proof = await verifyCandidateImageMatch(files.length ? files : [file], single[0], imageChecks);
               if (authorOk && pixelConfirms(proof)) { link = cleanPublishedLink(single[0].link); evidence = {...evidence, link, method: proof.matched ? 'opened-post-image-match' : 'opened-post-image-near-match'}; break; }
             }
           }
-          logger?.info('候选帖文点进后未通过核对', JSON.stringify({taskId: task.id, jobId: id, candidate: candidate.link, authorOk, authorUnknown: assessment.authorUnknown, articleIndex: assessment.articleIndex, matchedVia: assessment.matchedVia, captionOk, bodyLength: comparableCaption(first.body || '').length, hasVideo: Boolean(first.hasVideo), pixel: pixelSummary(imageProofFor(imageChecks, candidate.link))}));
+          logger?.info('候选帖文点进后未通过核对', JSON.stringify({taskId: task.id, jobId: id, candidate: candidate.link, authorOk, authorUnknown: assessment.authorUnknown, articleIndex: assessment.articleIndex, matchedVia: assessment.matchedVia, captionOk, detailAgeMinutes: detailAge, detailTooOld, bodyLength: bodyLen, hasVideo: Boolean(first.hasVideo), pixel: pixelSummary(imageProofFor(imageChecks, candidate.link))}));
         } catch (error) {
           if (error instanceof TaskCanceled) throw error;
           logger?.error('点进候选帖文失败', JSON.stringify({taskId: task.id, jobId: id, candidate: candidate.link, error: safeError(error).slice(0, 500)}));
@@ -6646,9 +6832,107 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       return null;
     }
   }
-  // V8.1.46: 小组视频提交后的非侵入式只读探针 —— 不刷新原提交标签页（避免中断视频上传），
-  // 另开临时只读标签页检查小组最新排序流、本专页在小组的发帖列表及待审核列表。
-  async function probeGroupVideoSources(task, {context, submitPage, group, jobMatch, pageEntity, beforeLinks = [], caption = '', captionWithoutPromo = '', reviewCandidates = new Map()} = {}) {
+  // V8.1.52: Facebook 在视频后台转码完成后会发一条“视频已处理完毕，帖子即可查看”通知。
+  // 在临时只读探针页打开 /notifications/ 提取目标小组/专页的新帖链接并点进核对作者、正文/视频与时间新鲜度。
+  async function probeNotificationsForPublishedPost(task, {probePage, jobMatch, pageEntity, beforeLinks = [], caption = '', captionWithoutPromo = '', isVideoJob = true, maxAgeMinutes = 15} = {}) {
+    if (!probePage || typeof probePage.goto !== 'function') return null;
+    try {
+      await probePage.goto('https://www.facebook.com/notifications/', {waitUntil: 'domcontentloaded', timeout: 30000});
+      await sleep(1600);
+      ensureOfficial(probePage);
+      checkCanceled(task || {});
+      const rows = await probePage.evaluate(() => {
+        const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
+        const root = document.querySelector('[role="main"]') || document.body;
+        const links = [...root.querySelectorAll('a[href]')].filter(visible);
+        const out = [];
+        const seen = new Set();
+        for (const a of links) {
+          const href = a.href || '';
+          if (!href || !href.startsWith('https://www.facebook.com/') || seen.has(href)) continue;
+          seen.add(href);
+          const text = String(a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          if (!text) continue;
+          out.push({href, text: text.slice(0, 400)});
+          if (out.length >= 45) break;
+        }
+        return out;
+      }).catch(() => []);
+      const videoHintRe = /视频|影片|video|处理完毕|處理完畢|可以查看|可以观看|ready\s+to\s+view|is\s+ready|finished\s+processing|发布了|發佈了|posted/i;
+      const staleHintRe = /(?:小时|小時|天前|周前|个月|年前|昨天|yesterday|\b\d+\s*(?:h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)\b)/i;
+      const candidates = [];
+      const seenClean = new Set();
+      for (const row of rows) {
+        const idInfo = postIdentity(row.href);
+        if (!idInfo || idInfo.type !== 'post') continue;
+        if (!targetMatches(row.href, jobMatch, pageEntity)) continue;
+        const clean = cleanPublishedLink(row.href);
+        if (!clean || seenClean.has(clean) || beforeLinks.some(b => samePost(b, clean))) continue;
+        if (maxAgeMinutes < 55 && staleHintRe.test(row.text)) continue;
+        seenClean.add(clean);
+        candidates.push({href: clean, priority: videoHintRe.test(row.text) ? 1 : 0});
+      }
+      candidates.sort((x, y) => y.priority - x.priority);
+      const hasCaption = !!comparableCaption(caption);
+      for (const cand of candidates.slice(0, 3)) {
+        checkCanceled(task || {});
+        try {
+          await probePage.goto(cand.href, {waitUntil: 'domcontentloaded', timeout: 35000});
+          await sleep(1600);
+          ensureOfficial(probePage);
+          if (await expandSeeMoreInPage(probePage)) await sleep(300);
+          const detail = await probePage.evaluate(articleScan);
+          detail.currentURL = probePage.url();
+          const assessment = assessPostCheckAuthor(detail, cand.href, pageEntity);
+          const first = assessment.article;
+          if (!first) continue;
+          const age = articleLinkAgeMinutes(first, cand.href);
+          if (Number.isFinite(age) && age > maxAgeMinutes) continue;
+          let authorOk = assessment.authorOk;
+          let captionOk = !hasCaption || captionsMatchForPublished(first.body || '', caption);
+          if (isVideoJob && (!authorOk || !captionOk)) {
+            await expandReelCaptionIfTruncated(probePage).catch(() => {});
+            const videoEv = await inspectOpenedReelPage(probePage, pageEntity, caption, {isBrandNewId: true}).catch(() => null);
+            if (videoEv?.authorOk) authorOk = true;
+            if (videoEv?.captionOk) captionOk = true;
+          }
+          const headerLink = (first.postLinks || []).find(l => samePost(l, cand.href)) || detail.canonical || cand.href;
+          if (!samePost(headerLink, cand.href) || beforeLinks.some(b => samePost(b, headerLink))) continue;
+          if (hasCaption && authorOk && captionOk) {
+            return {link: cleanPublishedLink(headerLink), method: 'notifications-video-ready-verified'};
+          }
+          if (isVideoJob && !comparableCaption(captionWithoutPromo) && authorOk && first.hasVideo && comparableCaption(first.body || '').length < 25) {
+            return {link: cleanPublishedLink(headerLink), method: 'notifications-video-ready-verified'};
+          }
+        } catch (err) {
+          if (err instanceof TaskCanceled) throw err;
+        }
+      }
+      return null;
+    } catch (error) {
+      if (error instanceof TaskCanceled) throw error;
+      logger?.info('通知列表视频探针跳过', JSON.stringify({taskId: task?.id || null, jobId: jobMatch?.id || null, detail: (logger?.clean || redact)(String(error?.message || error)).slice(0, 200)}));
+      return null;
+    }
+  }
+  async function probePageVideoNotification(task, {context, jobMatch, pageEntity, beforeLinks = [], caption = '', captionWithoutPromo = '', maxAgeMinutes = 15} = {}) {
+    if (!context || typeof context.newPage !== 'function') return null;
+    let probePage = null;
+    try {
+      probePage = await context.newPage();
+      return await probeNotificationsForPublishedPost(task, {probePage, jobMatch, pageEntity, beforeLinks, caption, captionWithoutPromo, isVideoJob: true, maxAgeMinutes});
+    } catch (error) {
+      if (error instanceof TaskCanceled) throw error;
+      return null;
+    } finally {
+      if (probePage && !isPageClosed(probePage)) {
+        try { await probePage.close(); } catch {}
+      }
+    }
+  }
+  // V8.1.46/V8.1.52: 小组视频提交后的非侵入式只读探针 —— 不刷新原提交标签页（避免中断视频上传），
+  // 另开临时只读标签页检查小组最新排序流、本专页在小组的发帖列表、Facebook 通知与待审核列表。
+  async function probeGroupVideoSources(task, {context, submitPage, group, jobMatch, pageEntity, beforeLinks = [], caption = '', captionWithoutPromo = '', reviewCandidates = new Map(), learnGroupAliases = null, maxAgeMinutes = 15, videoProcessingObserved = false, elapsedSinceSubmitMs = 0} = {}) {
     if (!group?.id || !context || typeof context.newPage !== 'function') return null;
     // 若原提交弹窗仍在且正在显示上传进度条，不干扰、等待下一轮
     try {
@@ -6680,29 +6964,40 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           if (await expandSeeMoreInPage(probePage)) await sleep(300);
           const probeScan = await probePage.evaluate(articleScan);
           probeScan.currentURL = probePage.url();
-          learnGroupAliases(probeScan);
+          if (typeof learnGroupAliases === 'function') learnGroupAliases(probeScan);
           for (const cand of pendingPostCandidates({scan: probeScan, job: jobMatch, page: pageEntity, beforeLinks})) {
+            const art = (probeScan.articles || []).find(a => (a.links || []).some(l => samePost(l, cand.link)));
+            const candAge = art ? articleLinkAgeMinutes(art, cand.link) : null;
+            if (Number.isFinite(candAge) && candAge > maxAgeMinutes) continue;
             if (reviewCandidates.size < 12 || reviewCandidates.has(cand.link)) {
               reviewCandidates.set(cand.link, {...cand, source: target.kind});
             }
           }
-          const ev = publishedEvidence({beforeLinks, after: probeScan, job: jobMatch, page: pageEntity, caption, confirmationLinks: probeScan.confirmationLinks || []});
+          const ev = publishedEvidence({beforeLinks, after: probeScan, job: jobMatch, page: pageEntity, caption, confirmationLinks: probeScan.confirmationLinks || [], maxAgeMinutes});
           if (ev.link) {
             return {link: cleanPublishedLink(ev.link), method: `${target.kind}:${ev.method}`};
           }
           if (!comparableCaption(captionWithoutPromo)) {
-            const videoCands = videoVerificationCandidates({scan: probeScan, job: jobMatch, page: pageEntity, beforeLinks});
+            const videoCands = videoVerificationCandidates({scan: probeScan, job: jobMatch, page: pageEntity, beforeLinks, maxAgeMinutes, requireCaptionless: true});
             if (videoCands.length === 1) {
               return {link: cleanPublishedLink(videoCands[0].link), method: `${target.kind}:verified-author-recent-new-video`};
             }
           }
         } catch (err) {
           if (err instanceof TaskCanceled) throw err;
-          logger?.info('小组视频只读探针单项跳过', JSON.stringify({taskId: task?.id || null, jobId: jobMatch?.id || null, kind: target.kind, error: safeError(err).slice(0, 200)}));
+          logger?.info('小组视频只读探针单项跳过', JSON.stringify({taskId: task?.id || null, jobId: jobMatch?.id || null, kind: target.kind, error: safeError(err).slice(0, 200), detail: (logger?.clean || redact)(String(err?.message || err)).slice(0, 200)}));
         }
       }
 
-      // 同时检查一次小组待审核列表，视频进审时不必白等 8 分钟
+      // V8.1.52: 当观察到“正在处理视频”横幅或等待超过 45 秒时，只读查询 /notifications/ 检查处理完毕通知
+      if (videoProcessingObserved || elapsedSinceSubmitMs >= 45000) {
+        const notifHit = await probeNotificationsForPublishedPost(task, {
+          probePage, jobMatch, pageEntity, beforeLinks, caption, captionWithoutPromo, isVideoJob: true, maxAgeMinutes,
+        });
+        if (notifHit?.link) return notifHit;
+      }
+
+      // 同时检查一次小组待审核列表，视频进审时不必白等
       const pendingHit = await detectGroupPendingContent(task, {page: probePage, job: jobMatch, pageEntity, groupId: group.id, caption, isRecheck: false});
       if (pendingHit?.found && pendingHit.link) {
         return {link: pendingHit.link, method: pendingHit.method || 'pending-approval-published'};
@@ -6899,16 +7194,27 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     let method='recheck-link-verified';
     const isVideoRecheck = String(job.assetMime || '').startsWith('video/') || job.publishMode === 'video' || job.publishMode === 'reels';
     const submittedMs = Date.parse(job.submissionAttemptedAt || '');
-    const withinRecheckHour = Number.isFinite(submittedMs) && (Date.now() - submittedMs) <= 60 * 60 * 1000;
+    const elapsedSinceSubmitMs = Number.isFinite(submittedMs) ? Math.max(0, Date.now() - submittedMs) : null;
+    const withinRecheckHour = elapsedSinceSubmitMs !== null && elapsedSinceSubmitMs <= 60 * 60 * 1000;
+    const recheckMaxAgeMinutes = elapsedSinceSubmitMs !== null
+      ? Math.max(5, Math.ceil(elapsedSinceSubmitMs / 60000) + 5)
+      : 60;
+    // V8.1.52: 合并发布前基线链接 + 历史记录链接 + 其他任务已保存链接，绝不把提交前已存在的旧帖误判为本次新帖！
     const recordedLinks = (state().records || []).map(r => r.link).filter(Boolean);
+    const otherJobLinks = (state().jobs || []).filter(j => j && j.id !== job.id && j.link).map(j => j.link);
+    const preSubmitBaseline = Array.isArray(job.preSubmitBaselineLinks) ? job.preSubmitBaselineLinks : [];
+    const recheckExcludeLinks = [];
+    for (const l of [...preSubmitBaseline, ...recordedLinks, ...otherJobLinks]) {
+      if (l && !recheckExcludeLinks.some(x => samePost(x, l))) recheckExcludeLinks.push(l);
+    }
     // 1) Caption jobs: feed evidence (author + caption, including truncated feed caption) counts when
-    // the matched link is recent OR was submitted within the last hour and not yet saved in records.
-    const evidence=publishedEvidence({beforeLinks:[],after:scan,job:jobRecheck,page:pageEntity,caption,confirmationLinks:scan.confirmationLinks||[]});
-    const recentCandidates=pendingPostCandidates({scan,job:jobRecheck,page:pageEntity,beforeLinks:[]});
-    if(evidence.link&&(recentCandidates.some(c=>c.recent&&samePost(c.link,evidence.link))||(withinRecheckHour&&!recordedLinks.some(r=>samePost(r,evidence.link)))))link=evidence.link;
-    // 1b) Captionless video jobs: single recent video post by this Page in the target group
+    // the matched link is NOT in pre-submit baseline/records AND matches submit freshness window.
+    const evidence=publishedEvidence({beforeLinks:recheckExcludeLinks,after:scan,job:jobRecheck,page:pageEntity,caption,confirmationLinks:scan.confirmationLinks||[],maxAgeMinutes:recheckMaxAgeMinutes});
+    const recentCandidates=pendingPostCandidates({scan,job:jobRecheck,page:pageEntity,beforeLinks:recheckExcludeLinks});
+    if(evidence.link&&(recentCandidates.some(c=>c.recent&&samePost(c.link,evidence.link))||(withinRecheckHour&&!recheckExcludeLinks.some(r=>samePost(r,evidence.link)))))link=cleanPublishedLink(evidence.link);
+    // 1b) Captionless video jobs: single recent captionless video post by this Page in the target group
     if(!link&&isVideoRecheck&&!comparableCaption(captionWithoutPromo)){
-      const videoCands=videoVerificationCandidates({scan,job:jobRecheck,page:pageEntity,beforeLinks:recordedLinks});
+      const videoCands=videoVerificationCandidates({scan,job:jobRecheck,page:pageEntity,beforeLinks:recheckExcludeLinks,maxAgeMinutes:recheckMaxAgeMinutes,requireCaptionless:true});
       if(videoCands.length===1)link=cleanPublishedLink(videoCands[0].link);
     }
     // 2) Media-only jobs: pixel proof on a feed candidate that already
@@ -6916,22 +7222,22 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // pass; tier 2 (near match) also confirms: Facebook recompresses to WebP.
     if(!link&&!comparableCaption(captionWithoutPromo)&&file&&String(job.assetMime||'').startsWith('image/')&&typeof media.verifyPublishedImage==='function'){
       const expectedImageCount=Math.max(1,files.length);
-      for(const candidate of mediaVerificationCandidates({scan,job:jobRecheck,page:pageEntity,beforeLinks:[],expectedImageCount})){
+      for(const candidate of mediaVerificationCandidates({scan,job:jobRecheck,page:pageEntity,beforeLinks:recheckExcludeLinks,expectedImageCount})){
         checkCanceled(task);
         const proof=await verifyCandidateImageMatch(files,candidate);
         logger?.info('重新核查图片核对',JSON.stringify({taskId:task.id,jobId:job.id,link:candidate.link,expectedImageCount,...pixelSummary(proof)}));
-        if(pixelConfirms(proof)){link=candidate.link;break;}
+        if(pixelConfirms(proof)){link=cleanPublishedLink(candidate.link);break;}
       }
     }
     // 3) Open each saved review candidate (plus fresh scan candidates) and verify on its own page:
-    // unified author check + caption (including truncated feed caption) or video/pixel proof.
+    // unified author check + freshness + caption (including truncated feed caption) or video/pixel proof.
     if(!link){
       const mergedCandidates = [];
       const seenCand = new Set();
       for (const c of [...(job.reviewCandidates || []), ...recentCandidates]) {
         if (!c?.link || postIdentity(c.link)?.type !== 'post' || !targetMatches(c.link, jobRecheck, pageEntity)) continue;
         const clean = cleanPublishedLink(c.link);
-        if (!clean || seenCand.has(clean)) continue;
+        if (!clean || seenCand.has(clean) || recheckExcludeLinks.some(x => samePost(x, clean))) continue;
         seenCand.add(clean);
         mergedCandidates.push({...c, link: clean});
       }
@@ -6946,6 +7252,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const assessment=assessPostCheckAuthor(detail,candidate.link,pageEntity);
           const first=assessment.article;
           if(!first)continue;
+          const detailAge=articleLinkAgeMinutes(first,candidate.link);
+          const detailTooOld=Number.isFinite(detailAge)&&detailAge>recheckMaxAgeMinutes;
           let authorOk=assessment.authorOk||(candidate.authorMatched===true&&assessment.authorUnknown===true);
           let captionOk=!comparableCaption(caption)||captionsMatchForPublished(first.body||'',caption);
           if(isVideoRecheck&&(!authorOk||!captionOk)){
@@ -6955,20 +7263,25 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             if(videoEv?.captionOk)captionOk=true;
           }
           const headerLink=(first.postLinks||[]).find(l=>samePost(l,candidate.link))||detail.canonical||candidate.link;
-          if(comparableCaption(caption)&&authorOk&&captionOk&&samePost(headerLink,candidate.link)){link=cleanPublishedLink(headerLink);break;}
-          if(isVideoRecheck&&!comparableCaption(captionWithoutPromo)&&authorOk&&(first.hasVideo||candidate.hasVideo)&&samePost(headerLink,candidate.link)){link=cleanPublishedLink(headerLink);break;}
-          if(!comparableCaption(caption)&&authorOk&&file&&String(job.assetMime||'').startsWith('image/')&&typeof media.verifyPublishedImage==='function'){
+          const bodyLen=comparableCaption(first.body||'').length;
+          if(!detailTooOld&&comparableCaption(caption)&&authorOk&&captionOk&&samePost(headerLink,candidate.link)&&!recheckExcludeLinks.some(x=>samePost(x,headerLink))){link=cleanPublishedLink(headerLink);break;}
+          if(!detailTooOld&&isVideoRecheck&&!comparableCaption(captionWithoutPromo)&&bodyLen<25&&authorOk&&(first.hasVideo||candidate.hasVideo)&&samePost(headerLink,candidate.link)&&!recheckExcludeLinks.some(x=>samePost(x,headerLink))){link=cleanPublishedLink(headerLink);break;}
+          if(!detailTooOld&&!comparableCaption(caption)&&authorOk&&file&&String(job.assetMime||'').startsWith('image/')&&typeof media.verifyPublishedImage==='function'){
             const single=mediaVerificationCandidates({scan:detail,job:jobRecheck,page:pageEntity,beforeLinks:[],expectedImageCount:Math.max(1,files.length)});
             if(single.length===1){
               const proof=await verifyCandidateImageMatch(files,single[0]);
               if(pixelConfirms(proof)){link=cleanPublishedLink(single[0].link);break;}
             }
           }
-          logger?.info('重新核查候选未通过',JSON.stringify({taskId:task.id,jobId:job.id,candidate:candidate.link,authorOk,authorUnknown:assessment.authorUnknown,articleIndex:assessment.articleIndex,matchedVia:assessment.matchedVia,captionOk,bodyLength:comparableCaption(first.body||'').length,hasVideo:Boolean(first.hasVideo)}));
+          logger?.info('重新核查候选未通过',JSON.stringify({taskId:task.id,jobId:job.id,candidate:candidate.link,authorOk,authorUnknown:assessment.authorUnknown,articleIndex:assessment.articleIndex,matchedVia:assessment.matchedVia,captionOk,detailAgeMinutes:detailAge,detailTooOld,bodyLength:bodyLen,hasVideo:Boolean(first.hasVideo)}));
         }catch(error){
           if(error instanceof TaskCanceled)throw error;
           logger?.info('重新核查候选打开失败',JSON.stringify({taskId:task.id,jobId:job.id,candidate:candidate.link,error:safeError(error).slice(0,200)}));
         }
+      }
+      if(!link&&isVideoRecheck){
+        const notifHit=await probeNotificationsForPublishedPost(task,{probePage:page,jobMatch:jobRecheck,pageEntity,beforeLinks:recheckExcludeLinks,caption,captionWithoutPromo,isVideoJob:true,maxAgeMinutes:recheckMaxAgeMinutes});
+        if(notifHit?.link){link=cleanPublishedLink(notifHit.link);method=notifHit.method||'notifications-video-ready-verified';}
       }
       try{await page.goto(targetURL,{waitUntil:'domcontentloaded',timeout:45000});}catch{}
     }
@@ -7154,12 +7467,19 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     try {
       activePages.delete(accountId);
       generations.set(accountId, (generations.get(accountId) || 0) + 1);
-      // 关浏览器最多等 10 秒, 超时按关闭失败记日志, 不卡住队列释放。
+      // V8.1.52: 含视频页面关浏览器偶尔超过 10 秒，放宽至 20 秒并在后台收尾后自动清理句柄，不卡队列。
       let timer;
-      const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('关闭浏览器超时 (10 秒)。')), 10000); timer.unref?.(); });
+      const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('关闭浏览器超时 (20 秒)。')), 20000); timer.unref?.(); });
       let browserResult = {browserClosed: null, residual: false};
+      const closeStep = overrides.closeContext ? (async () => { await overrides.closeContext(); return {browserClosed: null, residual: false}; })() : closeContextAndBrowser(context, {task, accountId, phase});
+      closeStep.then(() => {
+        if (contexts.get(accountId) === context) {
+          contexts.delete(accountId);
+          accountSessionState.delete(accountId);
+          purgeRegistryForAccount(accountId);
+        }
+      }).catch(() => {});
       try {
-        const closeStep = overrides.closeContext ? (async () => { await overrides.closeContext(); return {browserClosed: null, residual: false}; })() : closeContextAndBrowser(context, {task, accountId, phase});
         browserResult = await Promise.race([closeStep, timeout]);
       } finally { clearTimeout(timer); }
       contexts.delete(accountId);
@@ -7182,6 +7502,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       logger?.info('浏览器关闭后释放并发名额', JSON.stringify({taskId: task.id, jobId: task.jobId, accountId, releaseBy: 'pump-finally', running: queue.status().running, waiting: queue.status().waiting, sourceFile: 'src/main/browser.cjs', sourceFunction: 'applyCloseDecision'}));
       return true;
     } catch (error) {
+      if (isContextClosed(context) && contexts.get(accountId) === context) {
+        contexts.delete(accountId);
+        accountSessionState.delete(accountId);
+        purgeRegistryForAccount(accountId);
+      }
       task.autoClosedBrowser = false;
       if (task.autoCloseDecision) task.autoCloseDecision.browserReleaseResult = 'failed';
       const reason = String(error?.message || error || '关闭浏览器失败').slice(0, 400);
@@ -8543,4 +8868,4 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   return service;
 }
 
-module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, discoverBrowser, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};
+module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, discoverBrowser, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};

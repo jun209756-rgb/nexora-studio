@@ -67,7 +67,7 @@ function makeFakeContext(name) {
 }
 
 test('V8.1.44: package version is 8.1.44', () => {
-  assert.equal(pkg.version, '8.1.51');
+  assert.equal(pkg.version, '8.1.52');
 });
 
 test('V8.1.44: openUrlsInLastActiveWindow targets the most recently activated open account browser and falls back cleanly when none open', async t => {
