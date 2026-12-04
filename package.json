@@ -1,6 +1,6 @@
 {
   "name": "muse-publish-desktop",
-  "version": "8.1.50",
+  "version": "8.1.51",
   "description": "Nexora Studio · AI 智能运营工作台",
   "author": "Nexora Studio",
   "private": true,
@@ -37,7 +37,8 @@
   },
   "nexoraUpdate": {
     "repo": "jun209756-rgb/nexora-studio-releases",
-    "channel": "stable"
+    "channel": "stable",
+    "docsUrl": "https://jun209756-rgb.github.io/nexora-studio/"
   },
   "build": {
     "appId": "com.nexorastudio.desktop.app",

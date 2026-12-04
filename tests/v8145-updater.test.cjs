@@ -328,6 +328,7 @@ test('release workflow and preload bridge enforce security invariants', () => {
     'update:install',
     'update:open-folder',
     'update:open-release',
+    'docs:open',
   ]) {
     assert.ok(preload.includes(`'${method}'`), `preload.cjs must whitelist ${method}`);
   }
@@ -351,6 +352,8 @@ test('release workflow and preload bridge enforce security invariants', () => {
   assert.match(appSrc, /function UpdatePromptModal\(/);
   assert.match(appSrc, /promptedUpdateVersionRef/);
   assert.match(appSrc, /立即更新并重启/);
+  assert.match(appSrc, /docs:open/);
+  assert.match(mainSrc, /https:\/\/jun209756-rgb\.github\.io\/nexora-studio\//);
 });
 
 test('makeElectronManualFetch handles 302 redirects, streaming chunks, pseudo-headers, mid-stream abort, and updater integration', async () => {

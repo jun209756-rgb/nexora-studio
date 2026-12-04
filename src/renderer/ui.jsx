@@ -298,6 +298,7 @@ const paths = {
   folder:'M3 6h7l2 3h9v11H3z M3 6V4h7l2 2h7v3', globe:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18 M12 3c-5 5-5 13 0 18 M12 3c5 5 5 13 0 18',
   eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   chevron:'M9 5l7 7-7 7', video:'M3 5h13v14H3z M16 10l6-4v12l-6-4', shield:'M12 2l9 4v6c0 6-9 10-9 10S3 18 3 12V6z M8 12l3 3 5-6',
+  book:'M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5z M4 18.5A2.5 2.5 0 0 1 6.5 16H20',
 };
 export function Icon({ name='page', size=18, ...props }) { return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}><path d={paths[name] || paths.page}/></svg>; }
 export function Button({icon,children,variant='',className='',...props}) {return <button className={`btn ${variant} ${className}`} type="button" {...props}>{icon && <Icon name={icon}/>}<span>{children}</span></button>;}

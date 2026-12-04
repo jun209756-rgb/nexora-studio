@@ -220,5 +220,5 @@ test('V8.1.44: switch-identity confirms already-active Page via classic dropdown
 
 test('V8.1.44: package version is 8.1.44', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.50');
+  assert.equal(pkg.version, '8.1.51');
 });

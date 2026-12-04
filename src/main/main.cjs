@@ -26,6 +26,7 @@ const {createNurtureScheduler, parseNurturePostsImport, pickRandomNurturePost, n
 const {createUpdater, verifyAllowedGitHubUrl} = require('./updater.cjs');
 
 const PICKER='https://proproller-5-post-background-picker.pages.dev/';
+const OFFICIAL_DOCS_URL='https://jun209756-rgb.github.io/nexora-studio/';
 const argv=process.argv.slice(1),arg=name=>argv.find(v=>v.startsWith(name+'='))?.slice(name.length+1)||'';
 const smoke=argv.includes('--muse-smoke-test');
 let smokeDir='',smokeReport='',smokeToken='';
@@ -308,7 +309,7 @@ async function dispatch(method,p){
   if(closing)throw Error('软件正在退出');
   if(restoring&&!['bootstrap','tasks:list','diagnostics:export'].includes(method))throw Error('正在恢复工作区，请稍后再操作');
   switch(method){
-    case 'bootstrap':return{state:rendererState(),secretStatus:vault.status(store.read().settings?.keyRotationDays),tasks:allTasks(),queue:browser?.queueStatus()||null,runtimeLogs:logger.recent(),updateStatus:updater?.getState()||null,info:{version:app.getVersion(),dataPath:dataDir,platform:process.platform,desktop:true}};
+    case 'bootstrap':return{state:rendererState(),secretStatus:vault.status(store.read().settings?.keyRotationDays),tasks:allTasks(),queue:browser?.queueStatus()||null,runtimeLogs:logger.recent(),updateStatus:updater?.getState()||null,info:{version:app.getVersion(),dataPath:dataDir,docsUrl:OFFICIAL_DOCS_URL,platform:process.platform,desktop:true}};
     case 'entity:save':{const saved=domain.saveEntity(p.kind,p.entity);if(p.kind==='pages')schedulePageAvatars([saved.id]);if(p.kind==='accounts')scheduleAccountAvatars([saved.id]);if(p.kind==='posts'&&saved.bgId)schedulePostBackgrounds([saved.bgId]);return saved;}
     case 'entity:delete':{
       if(p.kind==='accounts'&&allTasks().some(t=>['queued','running'].includes(t.status)&&(t.accountId===p.id||t.accountIds?.includes(p.id))))throw Error('请先停止此账号的任务');
@@ -622,6 +623,12 @@ async function dispatch(method,p){
       return{opened:sysUrls.length,target:'system-browser'};
     }
     case 'clipboard:copy':if(typeof p.text!=='string'||p.text.length>1024*1024)throw Error('复制内容过大或格式无效');await clipboard.writeText(p.text);return{copied:true};
+    case 'docs:open':{
+      const safe=verifyAllowedGitHubUrl(OFFICIAL_DOCS_URL,new Set(['jun209756-rgb.github.io']));
+      if(!safe.pathname.startsWith('/nexora-studio/'))throw Error('官方文档地址无效。');
+      await shell.openExternal(safe.href);
+      return{opened:true,url:safe.href};
+    }
     case 'update:status':return updater?.getState()||null;
     case 'update:check':return updater.check({repo:p.repo!==undefined?p.repo:undefined});
     case 'update:download':{const res=updater.startDownload();return res.state;}

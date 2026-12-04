@@ -928,6 +928,15 @@ export function ConfigView({openModal, tabRequest}) {
       {activeTab==='backup'&&<Card title={groupTitle(6,'数据备份、在线更新与错误诊断')} description="在线检查并升级新版本；资料、设置、排帖、记录和素材可以一起导出。">
         <div className="pad stack">
           <SoftwareUpdateCard/>
+          <Card title="官方在线图文使用教程" description="涵盖从安装配置、账号/专页/小组池、6 大发布模式与合成图、全自动排帖、个人号养号、数据采集到 AI 洞察的全模块真实界面截图教程，并提供 PDF 手册下载。" actions={<Badge tone="blue">在线文档</Badge>}>
+            <div className="pad row wrap" style={{gap:10}}>
+              <div className="spacer" style={{minWidth:260}}>
+                <small>官方教程网址（GitHub Pages）</small>
+                <code className="path-box">{info.docsUrl||'https://jun209756-rgb.github.io/nexora-studio/'}</code>
+              </div>
+              <Button icon="book" variant="primary" onClick={()=>run('docs:open')}>打开在线图文教程</Button>
+            </div>
+          </Card>
           <div className="backup-hero"><div className="backup-symbol"><Icon name="shield" size={38}/></div><div><div className="eyebrow">YOUR WORK, KEPT TOGETHER</div><h2>把整个工作区带在身边。</h2><p>资料、设置、排帖、记录和素材可以一起导出。</p></div><Button icon="download" variant="primary" onClick={()=>openModal({type:'backup',mode:'export'})}>导出完整备份</Button></div>
           <div className="three-col">
             <Card title="恢复工作区备份" description="支持 .musebackup 备份文件。"><div className="pad stack"><Icon name="upload" size={30}/><p>恢复前保留当前工作区副本；导入的未完成排帖会暂停，等待你核对后启动。</p><Button icon="upload" onClick={()=>openModal({type:'backup',mode:'import'})}>选择备份恢复</Button></div></Card>

@@ -1,0 +1,1439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Nexora Studio V8.1.51 — 官方全流程实拍图文教程</title>
+<meta name="description" content="Nexora Studio AI 智能运营工作台完整使用教程，包含全部软件模块真实界面截图、6 大发布模式、AI 一键排帖、个人号养号中心、精准采集与自动更新详解。" />
+<link rel="icon" type="image/png" href="./assets/app.png" />
+<style>
+  :root {
+    --bg: #f6f8fc;
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --text-2: #334155;
+    --muted: #64748b;
+    --blue: #2563eb;
+    --blue-dark: #1d4ed8;
+    --blue-soft: #eff6ff;
+    --blue-border: #bfdbfe;
+    --green: #059669;
+    --green-soft: #ecfdf5;
+    --shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
+    --radius: 16px;
+    --sidebar-w: 288px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-size: 15px;
+    line-height: 1.72;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 0.88em;
+    background: #f1f5f9;
+    color: #1e293b;
+    padding: 2px 6px;
+    border-radius: 6px;
+    border: 1px solid #e2e8f0;
+    word-break: break-all;
+  }
+
+  /* Top Mobile Header */
+  .mobile-bar {
+    display: none;
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .mobile-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); }
+  .mobile-brand img { width: 28px; height: 28px; border-radius: 7px; }
+  .menu-btn {
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* Layout */
+  .shell {
+    display: flex;
+    max-width: 1460px;
+    margin: 0 auto;
+    min-height: 100vh;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: var(--sidebar-w);
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    padding: 22px 16px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 6px 8px;
+  }
+  .brand img {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    box-shadow: 0 6px 16px rgba(37, 99, 235, 0.22);
+  }
+  .brand strong { display: block; font-size: 17px; letter-spacing: -0.2px; color: var(--text); }
+  .brand strong span { color: var(--blue); }
+  .brand small { display: block; font-size: 12px; color: var(--muted); }
+
+  .search-box input {
+    width: 100%;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-2);
+    font-size: 13px;
+    color: var(--text);
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .search-box input:focus {
+    border-color: var(--blue);
+    background: #fff;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  }
+
+  .toc { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .nav-link {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    color: var(--text-2);
+    font-size: 13.2px;
+    line-height: 1.4;
+    transition: background .12s, color .12s;
+  }
+  .nav-link:hover { background: var(--blue-soft); color: var(--blue-dark); text-decoration: none; }
+  .nav-link.active { background: var(--blue-soft); color: var(--blue-dark); font-weight: 600; }
+  .nav-num {
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--blue);
+    background: #dbeafe;
+    padding: 1px 6px;
+    border-radius: 6px;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+  .nav-link.hidden-item { display: none; }
+
+  .sidebar-links {
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .side-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    color: var(--text);
+    background: var(--surface-2);
+    transition: all .15s;
+  }
+  .side-btn:hover { background: #eef2ff; border-color: #c7d2fe; text-decoration: none; }
+  .side-btn.primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .side-btn.primary:hover { background: var(--blue-dark); }
+
+  /* Main Content */
+  .main {
+    flex: 1;
+    min-width: 0;
+    padding: 28px 42px 70px;
+  }
+
+  /* Hero */
+  .hero {
+    background: linear-gradient(135deg, #ffffff 0%, #eff6ff 55%, #eef2ff 100%);
+    border: 1px solid var(--blue-border);
+    border-radius: 22px;
+    padding: 32px 34px;
+    box-shadow: var(--shadow);
+    margin-bottom: 28px;
+  }
+  .hero-top {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .hero-icon {
+    width: 68px;
+    height: 68px;
+    border-radius: 18px;
+    box-shadow: 0 12px 28px rgba(37, 99, 235, 0.26);
+  }
+  .hero-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+  }
+  .hero h1 {
+    margin: 0;
+    font-size: 28px;
+    line-height: 1.25;
+    letter-spacing: -0.4px;
+    color: var(--text);
+  }
+  .hero p.hero-sub {
+    margin: 12px 0 22px;
+    color: var(--text-2);
+    font-size: 15.5px;
+    max-width: 820px;
+  }
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border-radius: 11px;
+    font-size: 14px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    transition: transform .12s, box-shadow .12s, background .12s;
+  }
+  .btn:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08); text-decoration: none; }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.primary:hover { background: var(--blue-dark); }
+  .btn.green { background: var(--green); border-color: var(--green); color: #fff; }
+  .btn.green:hover { background: #047857; }
+
+  /* Chapter Cards */
+  .chapter {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 30px 34px;
+    margin-bottom: 24px;
+    box-shadow: var(--shadow);
+    scroll-margin-top: 20px;
+  }
+  .chapter-head { border-bottom: 1px solid #eef2f7; padding-bottom: 16px; margin-bottom: 20px; }
+  .chapter-num {
+    display: inline-block;
+    font-family: Consolas, monospace;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    color: var(--blue);
+    background: var(--blue-soft);
+    border: 1px solid var(--blue-border);
+    padding: 2px 10px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+  }
+  .chapter h2 { margin: 0 0 8px; font-size: 22px; color: var(--text); }
+  .chapter-lead { margin: 0; color: var(--text-2); font-size: 15px; }
+  .chapter h3 {
+    margin: 24px 0 10px;
+    font-size: 16.5px;
+    color: var(--text);
+    padding-left: 11px;
+    border-left: 3.5px solid var(--blue);
+  }
+  .detail-list, .step-list { margin: 10px 0 16px; padding-left: 22px; }
+  .detail-list li, .step-list li { margin-bottom: 8px; color: var(--text-2); }
+  .detail-list li ul { margin-top: 6px; padding-left: 20px; }
+
+  /* KPI Strip */
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 16px 0 20px;
+  }
+  .kpi-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 16px;
+  }
+  .kpi-box strong { display: block; font-size: 14.5px; color: var(--blue-dark); margin-bottom: 4px; }
+  .kpi-box span { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+
+  /* Diagrams */
+  .diagram-box {
+    background: #fcfdff;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px 10px;
+    margin: 18px 0;
+    overflow-x: auto;
+  }
+  .diagram-title { font-size: 13px; font-weight: 700; color: var(--text-2); margin-bottom: 8px; }
+
+  /* Tables */
+  .spec-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0 20px;
+    font-size: 13.8px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .spec-table th {
+    background: #f1f5f9;
+    color: var(--text);
+    text-align: left;
+    padding: 10px 14px;
+    font-weight: 700;
+    border-bottom: 1px solid var(--border);
+  }
+  .spec-table td {
+    padding: 10px 14px;
+    border-bottom: 1px solid #eef2f7;
+    color: var(--text-2);
+    vertical-align: top;
+  }
+  .spec-table tr:last-child td { border-bottom: none; }
+  .spec-table tr:nth-child(even) td { background: #fafcff; }
+
+  /* Callouts */
+  .callout {
+    border-radius: 12px;
+    padding: 14px 18px;
+    margin: 16px 0;
+    font-size: 14px;
+    line-height: 1.65;
+  }
+  .callout.info { background: var(--blue-soft); border: 1px solid var(--blue-border); color: #1e3a8a; }
+  .callout.success { background: var(--green-soft); border: 1px solid #a7f3d0; color: #065f46; }
+
+  /* Real App Screenshot Frame */
+  .shot-card {
+    margin: 18px 0 22px;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    background: #ffffff;
+    overflow: hidden;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+    cursor: zoom-in;
+    transition: transform .16s, box-shadow .16s, border-color .16s;
+  }
+  .shot-card:hover {
+    transform: translateY(-2px);
+    border-color: #93c5fd;
+    box-shadow: 0 16px 38px rgba(37, 99, 235, 0.14);
+  }
+  .shot-chrome {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    background: #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 12px;
+    color: #475569;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .dot.red { background: #f87171; }
+  .dot.yellow { background: #fbbf24; }
+  .dot.green { background: #34d399; }
+  .shot-chrome-title { margin-left: 6px; font-weight: 600; color: #334155; }
+  .shot-zoom-hint {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--blue);
+    background: #dbeafe;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .shot-img-wrap { background: #f8fafc; }
+  .shot-img-wrap img { display: block; width: 100%; height: auto; }
+  .shot-card figcaption {
+    padding: 11px 16px;
+    font-size: 13px;
+    color: #475569;
+    background: #fafcff;
+    border-top: 1px solid #eef2f7;
+    line-height: 1.55;
+  }
+  .shot-card figcaption strong { color: var(--text); }
+
+  /* Lightbox */
+  .lightbox {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    background: rgba(15, 23, 42, 0.86);
+    backdrop-filter: blur(8px);
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox-bar {
+    width: min(1320px, 95vw);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #fff;
+    font-size: 14px;
+    gap: 12px;
+  }
+  .lightbox-actions { display: flex; gap: 8px; }
+  .lb-btn {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    border-radius: 8px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .lb-btn:hover { background: rgba(255, 255, 255, 0.25); }
+  .lightbox img {
+    max-width: min(1360px, 95vw);
+    max-height: 82vh;
+    border-radius: 12px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    background: #fff;
+  }
+
+  /* Footer */
+  .site-footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    padding: 20px 0 10px;
+  }
+
+  @media (max-width: 1080px) {
+    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .main { padding: 20px 22px 54px; }
+  }
+  @media (max-width: 860px) {
+    .mobile-bar { display: flex; }
+    .sidebar {
+      position: fixed;
+      left: -320px;
+      top: 0;
+      z-index: 80;
+      transition: left .2s ease;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
+    }
+    .sidebar.open { left: 0; }
+    .chapter { padding: 20px 18px; }
+    .hero { padding: 22px 18px; }
+    .hero h1 { font-size: 22px; }
+    .kpi-strip { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <div class="mobile-bar">
+    <div class="mobile-brand">
+      <img src="./assets/app.png" alt="Nexora Studio 图标" />
+      <span>Nexora Studio V8.1.51 教程</span>
+    </div>
+    <button class="menu-btn" id="menuToggle" type="button">目录导航</button>
+  </div>
+
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <img src="./assets/app.png" alt="Nexora Studio 图标" />
+        <div>
+          <strong>Nexora<span>Studio</span></strong>
+          <small>V8.1.51 · 全模块图文教程</small>
+        </div>
+      </div>
+
+      <div class="search-box">
+        <input id="tocFilter" type="search" placeholder="搜索章节或功能关键词…" aria-label="搜索教程目录" />
+      </div>
+
+      <nav class="toc" id="tocNav" aria-label="教程章节目录">
+        
+    <a class="nav-link" href="#sec-1" data-target="sec-1">
+      <span class="nav-num">01</span>
+      <span class="nav-title">软件简介与全局界面</span>
+    </a>
+    <a class="nav-link" href="#sec-2" data-target="sec-2">
+      <span class="nav-num">02</span>
+      <span class="nav-title">安装、首次配置与在线教程入口</span>
+    </a>
+    <a class="nav-link" href="#sec-3" data-target="sec-3">
+      <span class="nav-num">03</span>
+      <span class="nav-title">账号管理：登录、2FA 加密与身份核对</span>
+    </a>
+    <a class="nav-link" href="#sec-4" data-target="sec-4">
+      <span class="nav-num">04</span>
+      <span class="nav-title">专页、小组与专页小组池绑定</span>
+    </a>
+    <a class="nav-link" href="#sec-5" data-target="sec-5">
+      <span class="nav-num">05</span>
+      <span class="nav-title">背景图库：彩底样式与本地缓存</span>
+    </a>
+    <a class="nav-link" href="#sec-6" data-target="sec-6">
+      <span class="nav-num">06</span>
+      <span class="nav-title">帖文库：6 大发布模式、导入与本地合成图</span>
+    </a>
+    <a class="nav-link" href="#sec-7" data-target="sec-7">
+      <span class="nav-num">07</span>
+      <span class="nav-title">排帖调度：单帖精排、AI 一键排帖与执行队列</span>
+    </a>
+    <a class="nav-link" href="#sec-8" data-target="sec-8">
+      <span class="nav-num">08</span>
+      <span class="nav-title">个人号养号中心（全部 4 大子板块）</span>
+    </a>
+    <a class="nav-link" href="#sec-9" data-target="sec-9">
+      <span class="nav-num">09</span>
+      <span class="nav-title">发布记录、精准互动采集与数据分析</span>
+    </a>
+    <a class="nav-link" href="#sec-10" data-target="sec-10">
+      <span class="nav-num">10</span>
+      <span class="nav-title">AI 内容洞察与智能排帖反哺</span>
+    </a>
+    <a class="nav-link" href="#sec-11" data-target="sec-11">
+      <span class="nav-num">11</span>
+      <span class="nav-title">配置中心全部 6 大标签页详解</span>
+    </a>
+    <a class="nav-link" href="#sec-12" data-target="sec-12">
+      <span class="nav-num">12</span>
+      <span class="nav-title">在线自动更新、静默重启与运行日志</span>
+    </a>
+    <a class="nav-link" href="#sec-13" data-target="sec-13">
+      <span class="nav-num">13</span>
+      <span class="nav-title">数据安全架构与常见问题排查（FAQ）</span>
+    </a>
+      </nav>
+
+      <div class="sidebar-links">
+        <a class="side-btn primary" href="https://github.com/jun209756-rgb/nexora-studio-releases/releases/latest" target="_blank" rel="noopener">下载 Windows 安装包</a>
+        <a class="side-btn" href="./NexoraStudio-User-Manual-V8.1.51.pdf" target="_blank" rel="noopener">下载全图文 PDF 手册</a>
+        <a class="side-btn" href="https://github.com/jun209756-rgb/nexora-studio" target="_blank" rel="noopener">查看 GitHub 公开源码</a>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="hero">
+        <div class="hero-top">
+          <img class="hero-icon" src="./assets/app.png" alt="Nexora Studio 图标" />
+          <div>
+            <div class="hero-badge">OFFICIAL USER GUIDE · V8.1.51 · 26 张真实软件界面全覆盖</div>
+            <h1>Nexora Studio 全流程实拍图文教程</h1>
+          </div>
+        </div>
+        <p class="hero-sub">本教程收录软件 <strong>全部板块与核心弹窗的真实界面截图</strong>，从首次安装、账号加密验证、专页小组池配置、6 大发布模式与合成图、AI 一键批量排帖、个人号养号中心、精准互动采集到在线静默更新，手把手带你一次跑通全流程。任意截图均可点击放大查看原图。</p>
+        <div class="hero-actions">
+          <a class="btn primary" href="https://github.com/jun209756-rgb/nexora-studio-releases/releases/latest" target="_blank" rel="noopener">⬇ 下载最新版 Windows 安装包（V8.1.51）</a>
+          <a class="btn green" href="./NexoraStudio-User-Manual-V8.1.51.pdf" target="_blank" rel="noopener">📄 下载同款实拍图文 PDF 手册</a>
+          <a class="btn" href="./assets/app.png" download="NexoraStudio-Icon-512x512.png">🖼 下载高清 PNG 图标</a>
+          <a class="btn" href="https://github.com/jun209756-rgb/nexora-studio" target="_blank" rel="noopener">💻 访问 GitHub 公开源码</a>
+        </div>
+      </header>
+
+      
+<!-- ===================== SECTION 1 ===================== -->
+<section id="sec-1" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 01</span>
+    <h2>软件简介与全局界面总览</h2>
+    <p class="chapter-lead">Nexora Studio（V8.1.51）是一款面向多专页、多小组运营团队打造的 <strong>Windows 本地桌面端 AI 智能运营工作台</strong>。所有账号凭据、SQLite 工作区数据库、浏览器独立 Profile 与素材缓存全部保存在本机，不经过任何第三方中转服务器。</p>
+  </div>
+
+  <div class="kpi-strip">
+    <div class="kpi-box"><strong>6 大发布模式</strong><span>文字 / 图文多图 / 彩帖 / 视频 / 合成图 / Reels</span></div>
+    <div class="kpi-box"><strong>全专页防重 + 零重发</strong><span>同帖同位置全局锁定，疑似已提交绝不重发</span></div>
+    <div class="kpi-box"><strong>独立个人号养号中心</strong><span>养号控制台 / 专属库 / 队列 / 时段策略隔离</span></div>
+    <div class="kpi-box"><strong>数据采集 + AI 洞察</strong><span>精准采集赞评转并反哺批量排帖方向</span></div>
+  </div>
+
+  
+<div class="diagram-box">
+  <div class="diagram-title">流程图 1｜从 0 到首次全自动发帖（标准 6 步闭环）</div>
+  <svg viewBox="0 0 920 128" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="6步快速上手流程">
+    <defs>
+      <linearGradient id="gBlue" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#eff6ff"/><stop offset="100%" stop-color="#dbeafe"/></linearGradient>
+      <linearGradient id="gGreen" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ecfdf5"/><stop offset="100%" stop-color="#d1fae5"/></linearGradient>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#3b82f6"/></marker>
+    </defs>
+    <g font-family="Microsoft YaHei, PingFang SC, sans-serif">
+      <rect x="6" y="16" width="132" height="94" rx="12" fill="url(#gBlue)" stroke="#93c5fd" stroke-width="1.4"/>
+      <text x="72" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#1d4ed8">① 安装并设时区</text>
+      <text x="72" y="64" text-anchor="middle" font-size="10" fill="#334155">配置中心 Tab 1</text>
+      <text x="72" y="81" text-anchor="middle" font-size="10" fill="#334155">核对业务时区与间隔</text>
+      <line x1="138" y1="63" x2="158" y2="63" stroke="#3b82f6" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="162" y="16" width="132" height="94" rx="12" fill="url(#gBlue)" stroke="#93c5fd" stroke-width="1.4"/>
+      <text x="228" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#1d4ed8">② 加账号并验证</text>
+      <text x="228" y="64" text-anchor="middle" font-size="10" fill="#334155">密码/2FA 本机加密</text>
+      <text x="228" y="81" text-anchor="middle" font-size="10" fill="#334155">启动登录验证通过</text>
+      <line x1="294" y1="63" x2="314" y2="63" stroke="#3b82f6" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="318" y="16" width="132" height="94" rx="12" fill="url(#gBlue)" stroke="#93c5fd" stroke-width="1.4"/>
+      <text x="384" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#1d4ed8">③ 建专页与小组池</text>
+      <text x="384" y="64" text-anchor="middle" font-size="10" fill="#334155">勾选专页投放小组</text>
+      <text x="384" y="81" text-anchor="middle" font-size="10" fill="#334155">绑定主备发帖账号</text>
+      <line x1="450" y1="63" x2="470" y2="63" stroke="#3b82f6" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="474" y="16" width="132" height="94" rx="12" fill="url(#gBlue)" stroke="#93c5fd" stroke-width="1.4"/>
+      <text x="540" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#1d4ed8">④ 导帖文并同步</text>
+      <text x="540" y="64" text-anchor="middle" font-size="10" fill="#334155">CSV / Google 表格</text>
+      <text x="540" y="81" text-anchor="middle" font-size="10" fill="#334155">一键缓存图文视频</text>
+      <line x1="606" y1="63" x2="626" y2="63" stroke="#3b82f6" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="630" y="16" width="132" height="94" rx="12" fill="url(#gBlue)" stroke="#93c5fd" stroke-width="1.4"/>
+      <text x="696" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#1d4ed8">⑤ 单帖/一键排帖</text>
+      <text x="696" y="64" text-anchor="middle" font-size="10" fill="#334155">全专页防重 + AI 引导</text>
+      <text x="696" y="81" text-anchor="middle" font-size="10" fill="#334155">到点自动定时发布</text>
+      <line x1="762" y1="63" x2="782" y2="63" stroke="#3b82f6" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="786" y="16" width="128" height="94" rx="12" fill="url(#gGreen)" stroke="#6ee7b7" stroke-width="1.4"/>
+      <text x="850" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#047857">⑥ 采数据与 AI 复盘</text>
+      <text x="850" y="64" text-anchor="middle" font-size="10" fill="#334155">精准回填赞评转</text>
+      <text x="850" y="81" text-anchor="middle" font-size="10" fill="#334155">AI 洞察反哺排帖</text>
+    </g>
+  </svg>
+</div>
+
+  <h3>1.1 工作区概览与界面布局</h3>
+  <p>打开软件后默认进入<strong>「工作区概览」</strong>，界面采用清晰的四区布局，所有模块均可通过左侧导航栏一键切换：</p>
+  <ul class="detail-list">
+    <li><strong>左侧导航栏（4 大功能区）</strong>：工作空间（工作区概览、帖文库、专页排帖）、身份与资源（专页管理、小组管理、专页小组池、账号管理、可折叠的「个人号养号中心」4 个子页、背景图库）、结果与洞察（发布记录与采集、数据分析、AI 内容洞察）、工作区（配置中心、运行日志）。</li>
+    <li><strong>顶部全局工具栏</strong>：右侧依次集成<strong>全局搜索（Ctrl/⌘ + K）</strong>、<strong>任务中心</strong>（实时查看浏览器并发与同步进度）、<strong>错误终端</strong>、<strong>使用教程</strong>（一键打开本在线图文教程网站）、<strong>新版本提醒胶囊</strong>（检测到新版本时出现）以及<strong>版本号按钮（V8.1.51）</strong>。</li>
+    <li><strong>左下角工作区状态栏</strong>：显示 <code>SQLite · 本地保存</code> 绿点连接状态，支持一键折叠左侧栏以腾出更宽的操作视野。</li>
+    <li><strong>主仪表盘核心指标</strong>：一屏展示内容素材数、专页与小组数、待发布排帖数、累计已知互动数，以及下方「接下来的排帖」和「小组互动概览」快速入口。</li>
+  </ul>
+
+  
+<figure class="shot-card" data-shot="01-overview.png" data-title="图 1 · 工作区概览（主界面）">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 工作区概览（主界面）</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/01-overview.png" alt="工作区概览（主界面）" loading="lazy" />
+  </div>
+  <figcaption><strong>图 1｜工作区概览（主界面）</strong>：启动后首屏展示核心运营指标、快速导入与排帖入口；右上角「使用教程」按钮随时直达本在线图文教程，「发现新版」胶囊和版本号按钮直达更新中心。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 2 ===================== -->
+<section id="sec-2" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 02</span>
+    <h2>安装、首次配置与在线教程入口</h2>
+    <p class="chapter-lead">软件支持 Windows 10 / 11 64 位系统，首次安装完成后约 3 分钟即可完成基础环境初始化；后续升级支持软件内弹窗一键静默覆盖重启。</p>
+  </div>
+
+  <h3>2.1 安装包获取与安装步骤</h3>
+  <ol class="step-list">
+    <li>前往官方公开 Releases 下载最新安装包：<code>NexoraStudio-Setup-8.1.51.exe</code>（支持直接覆盖旧版本安装，<strong>不会删除本机账号、帖文、排帖和历史记录</strong>）。</li>
+    <li>双击安装包，按向导完成安装并勾选「运行 Nexora Studio」。若 Windows Defender 弹出未知发布者提示，点击「更多信息」→「仍要运行」（所有发布包均附带 <code>SHA256SUMS.txt</code> 公开校验和供核验）。</li>
+    <li>本机数据默认保存在 <code>%LOCALAPPDATA%\MusePublishV7\data</code>，包含 SQLite 数据库、媒体缩略图缓存及各账号独立 Chromium 会话目录。</li>
+  </ol>
+
+  <h3>2.2 软件内一键打开本教程（两种入口）</h3>
+  <ul class="detail-list">
+    <li><strong>入口一（顶部栏常驻）</strong>：在任意页面点击右上角 <strong>「使用教程」</strong> 按钮，系统默认浏览器将立即打开官方在线图文教程网站 <code>https://jun209756-rgb.github.io/nexora-studio/</code>。</li>
+    <li><strong>入口二（配置中心 Tab 6）</strong>：进入「配置中心」→「6 备份、更新与诊断」，在「官方在线图文使用教程」卡片中可查看官方网址并一键打开。</li>
+  </ul>
+
+  
+<figure class="shot-card" data-shot="22b-config-tutorial.png" data-title="图 2 · 配置中心 · 官方在线图文教程与完整备份入口">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 配置中心 · 官方在线图文教程与完整备份入口</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/22b-config-tutorial.png" alt="配置中心 · 官方在线图文教程与完整备份入口" loading="lazy" />
+  </div>
+  <figcaption><strong>图 2｜配置中心 · 官方在线图文教程与完整备份入口</strong>：配置中心第 6 个标签页集中提供在线更新下载、自动提醒开关、官方在线图文教程网址入口，以及「一键导出完整工作区备份」按钮。</figcaption>
+</figure>
+
+  <div class="callout info">
+    <strong>首次打开必做的 2 项基础设置：</strong>进入「配置中心 → 1 发布任务设置」确认你的<strong>业务时区</strong>（如 <code>Asia/Shanghai</code> 或 <code>Europe/Athens</code>），以及<strong>同专页发布间隔</strong>（建议 15–30 分钟），随后点击保存即可开始录入账号和专页。
+  </div>
+</section>
+
+<!-- ===================== SECTION 3 ===================== -->
+<section id="sec-3" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 03</span>
+    <h2>账号管理：独立会话、凭据加密与身份核对</h2>
+    <p class="chapter-lead">每个 Facebook 账号都拥有完全隔离的独立持久化 Chromium Profile，登录态互不干扰；密码与 2FA 验证器密钥通过 Windows DPAPI 加密保存，绝不明文落盘或传给前端。</p>
+  </div>
+
+  <h3>3.1 添加账号与批量导入</h3>
+  <ol class="step-list">
+    <li>点击左侧导航<strong>「账号管理」</strong>，可点击右上角<strong>「添加账号」</strong>逐个录入，或点击<strong>「导入账号」</strong>从 CSV / Google 表格批量导入。</li>
+    <li>批量导入标准表头（支持表头顺序任意调整，点击导入弹窗中的「复制表头」可直接粘贴到表格第一行）：<br/>
+      <code>账号名称 | 登录用户名 | 登录密码 | 二步验证 | Facebook账号ID | 用途（可选） | 导入日志</code>
+    </li>
+    <li><strong>安全暂存机制</strong>：通过 Google 表格或 CSV 预览账号时，密码和二步验证密钥仅暂存在主进程内存中（前端不回显明文），点击「确认导入」后直接加密写入本机凭据库。</li>
+    <li>支持填写<strong>「账号分组」</strong>（如「主发帖组」「养号培育组」）和<strong>「账号备注」</strong>，方便团队区分主力号、备用号和养号培育号。</li>
+  </ol>
+
+  <h3>3.2 启动验证、二步验证与打开独立浏览器</h3>
+  <ul class="detail-list">
+    <li><strong>启动登录 / 验证</strong>：账号保存后，点击卡片上的「验证」或顶部「逐个验证账号」。若已保存密码与 Base32 格式二步验证密钥，软件自动填充并生成 6 位 TOTP 动态码完成登录；如遇图形验证码或新设备审核，任务会暂停并保留可见浏览器窗口等你手动处理完成后继续。</li>
+    <li><strong>身份核对（防发错身份）</strong>：软件通过校验真实的 Facebook <code>i_user</code> Cookie 与专页 <code>actingId</code> 来确认当前发布身份，并支持「零菜单直发」——发帖前核对通过才会进入编辑器，核对失败立即停止，绝不误用个人号发成专页帖。</li>
+    <li><strong>独立浏览器直达</strong>：随时点击账号行上的「打开浏览器」即可打开该账号的专属持久化浏览器查看消息、处理申诉或人工发帖。</li>
+  </ul>
+
+  
+<figure class="shot-card" data-shot="10-accounts.png" data-title="图 3 · 账号管理界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 账号管理界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/10-accounts.png" alt="账号管理界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 3｜账号管理界面</strong>：展示所有账号的验证状态（已验证/待验证）、所属分组、角色备注、已绑定专页数量、头像与快捷操作栏；支持按分组筛选、批量验证与批量改组。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 4 ===================== -->
+<section id="sec-4" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 04</span>
+    <h2>专页管理、小组管理与专页小组池绑定</h2>
+    <p class="chapter-lead">先录入「专页」和「小组」，再在「专页小组池」中建立 <strong>专页 ↔ 小组投放池</strong> 与 <strong>专页 ↔ 发帖账号主备链</strong>，后续排帖时软件会自动过滤可用位置和账号。</p>
+  </div>
+
+  <h3>4.1 专页管理</h3>
+  <ul class="detail-list">
+    <li>点击左侧<strong>「专页管理」</strong>，点击「添加专页」或「导入专页」（表头：<code>专页ID | 专页名称 | 专页链接 | 导入日志</code>）。</li>
+    <li>每个专页支持单独设置<strong>「同时运行浏览器数量」</strong>（上限等于该专页已绑定的账号数），实现多账号并行发帖加速；也支持点击「刷新头像」按专页 ID 自动同步最新头像。</li>
+    <li>可记录专页对应的 Facebook 实际名称（<code>fbName</code>）与 <code>actingId</code>，确保每次切身份和发布都有据可查。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="07-pages.png" data-title="图 4 · 专页管理界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 专页管理界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/07-pages.png" alt="专页管理界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 4｜专页管理界面</strong>：集中管理所有 Facebook 专页的数字 ID、显示名称、链接、头像与并发浏览器上限，并支持一键导入和头像批量同步。</figcaption>
+</figure>
+
+  <h3>4.2 小组管理</h3>
+  <ul class="detail-list">
+    <li>点击左侧<strong>「小组管理」</strong>，支持手动添加或批量导入（表头：<code>头像 | 小组链接 | 小组ID | 小组名称 | 小组总人数 | 导入日志</code>）。</li>
+    <li>支持按<strong>小组分组</strong>（如「美食核心组」「家居好物组」）、<strong>自定义标签</strong>（如「高互动」「视频友好」「需审核」）筛选，并按<strong>小组总人数</strong>或<strong>历史已发布次数</strong>排序，优先把优质素材排往大流量活跃小组。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="08-groups.png" data-title="图 5 · 小组管理界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 小组管理界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/08-groups.png" alt="小组管理界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 5｜小组管理界面</strong>：完整呈现每个目标小组的头像、成员总数、所属分组、运营标签与历史发布次数，顶部支持分组筛选、批量改组与一键导入。</figcaption>
+</figure>
+
+  <h3>4.3 专页小组池（核心关系配置）</h3>
+  <p>点击左侧<strong>「专页小组池」</strong>，左侧选择某个专页，右侧完成两项关键勾选：</p>
+  <ol class="step-list">
+    <li><strong>绑定发帖账号（支持多账号主备容错）</strong>：勾选有权以该专页身份发帖的 1 个或多个账号。排帖时按勾选顺序执行——<strong>第 1 个账号优先发，若遇冷却/受限则自动切换下一个备用账号</strong>，同一条排帖绝不重复发两次。</li>
+    <li><strong>勾选投放小组池</strong>：从右侧小组列表中勾选允许该专页投放的小组（支持按分组/关键词快速勾选）。只有加入该专页小组池且处于启用状态的小组，才会在排帖弹窗中出现。</li>
+  </ol>
+  
+<figure class="shot-card" data-shot="09-pools.png" data-title="图 6 · 专页小组池（专页 ↔ 小组 &amp; 账号绑定）">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 专页小组池（专页 ↔ 小组 &amp; 账号绑定）</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/09-pools.png" alt="专页小组池（专页 ↔ 小组 &amp; 账号绑定）" loading="lazy" />
+  </div>
+  <figcaption><strong>图 6｜专页小组池（专页 ↔ 小组 &amp; 账号绑定）</strong>：左选专页、右配投放小组池与多账号绑定链；支持按小组分组批量筛选和快速全选，一目了然掌握每个专页的投放矩阵。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 5 ===================== -->
+<section id="sec-5" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 05</span>
+    <h2>背景图库：彩底样式 ID 与本地缓存</h2>
+    <p class="chapter-lead">「背景图库」同时服务于 <strong>模式 3（彩帖：Facebook 原生彩色背景）</strong> 与 <strong>模式 5（合成图：本地上下拼接图顶部图案）</strong>，严格按样式 ID 一一对应，绝不随机乱配背景。</p>
+  </div>
+
+  <ul class="detail-list">
+    <li><strong>挑选背景样式 ID</strong>：点击顶部<strong>「打开背景选择网站」</strong>挑选心仪样式并复制其纯数字样式 ID（即 Facebook <code>text_format_preset_id</code>），点击「添加背景」或批量导入（表头：<code>背景图ID | 背景图名称 | 图片链接 | 导入日志</code>）。</li>
+    <li><strong>模式 3（彩帖）vs 模式 5（合成图）的关键区别</strong>：
+      <ul>
+        <li><strong>模式 3 彩帖</strong>：预览图仅供你在软件内直观查看样式；发布时 Facebook 直接按样式 ID 原生渲染彩色背景，不上传预览图。</li>
+        <li><strong>模式 5 合成图</strong>：软件从本地缓存的背景图中提取顶部图案，自动渲染居中正文（自动判断亮底深字/暗底白字），并与下半部分的原始图片无损上下拼合成一张 PNG 发布。</li>
+      </ul>
+    </li>
+    <li>点击背景卡片上的「缓存预览图」即可把样式图缓存到本机，离线也能瞬间预览与拼图。</li>
+  </ul>
+
+  
+<figure class="shot-card" data-shot="15-backgrounds.png" data-title="图 7 · 背景图库界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 背景图库界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/15-backgrounds.png" alt="背景图库界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 7｜背景图库界面</strong>：集中管理已收藏的彩色背景样式 ID、分类标签、本地缓存预览图与建议文字颜色，并内置背景选择网站直达入口与批量导入功能。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 6 ===================== -->
+<section id="sec-6" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 06</span>
+    <h2>帖文库：6 大发布模式、批量导入与本地合成图</h2>
+    <p class="chapter-lead">「帖文库」是日常运营最常停留的内容中枢：把文案、中文对照、Google Drive 多图/视频/Reels 封面链接集中整理，一次同步到本地缓存，排帖时自动带上对应素材。</p>
+  </div>
+
+  <h3>6.1 6 大发布模式对照表</h3>
+  <table class="spec-table">
+    <thead>
+      <tr><th>编号 / 模式</th><th>表格「帖文类型」写法</th><th>必填字段</th><th>核心行为说明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>1 文字帖</strong></td><td><code>文字帖</code> 或 <code>1</code></td><td>引导语正文</td><td>纯文本发帖，不加任何彩色背景，可选附带推广链接。</td></tr>
+      <tr><td><strong>2 图文帖</strong></td><td><code>图文帖</code> / <code>图片</code> / <code>2</code></td><td>Drive 图片链接（支持多图）</td><td>支持单图或多图（单单元格换行/逗号填多个链接），文案逐字照发不加彩底。</td></tr>
+      <tr><td><strong>3 彩帖</strong></td><td><code>彩帖</code> / <code>彩色背景文字</code> / <code>3</code></td><td>引导语 + 背景图 ID</td><td>直接适配 Facebook 原生彩色背景样式 ID 渲染，绝不把字画进图片。</td></tr>
+      <tr><td><strong>4 视频帖</strong></td><td><code>视频帖</code> / <code>视频</code> / <code>4</code></td><td>Drive 视频链接</td><td>专页主页与小组均支持；内置最高 8 分钟大视频上传与后台转码稳态等待。</td></tr>
+      <tr><td><strong>5 合成图</strong></td><td><code>合成图</code> / <code>5</code></td><td>背景图 ID + 引导语 + 图片</td><td>顶部背景+居中文字 与 下半部分原图（不裁剪不拉伸）自动合成单张高清 PNG 发布。</td></tr>
+      <tr><td><strong>6 Reels</strong></td><td><code>Reels</code> / <code>6</code></td><td>Drive 视频 + 可选封面链接</td><td>发往专页主页自动走 Facebook Reels 流程并上传自定义封面；若排往小组自动降级为视频帖。</td></tr>
+    </tbody>
+  </table>
+
+  <h3>6.2 帖文库主界面与批量管理</h3>
+  <ul class="detail-list">
+    <li><strong>多维筛选</strong>：顶部支持按素材类型（全部 / 图片 / 视频与 Reels / 文字帖 / 彩帖 / 待补缩略图）、按发布状态（未发布且未排帖 / 已发布 / 排帖待发布）、按<strong>帖文分组</strong>与按<strong>导入日期范围</strong>快速过滤。</li>
+    <li><strong>单卡片快捷开关</strong>：每张帖文卡片上可直接切换 Facebook <strong>「AI 标签」</strong> 开关与专页主页 <strong>「WhatsApp 按钮」</strong> 开关（支持批量勾选后一键开启/关闭），同时清晰显示 <code>已发 N 次</code> 与 <code>已排 N 次</code> 徽章。</li>
+    <li><strong>一键同步素材与缩略图</strong>：导入 Google Drive 链接后点击右上角「一键同步素材与缩略图」，软件自动下载原文件并生成高清缩略图缓存到本地；支持「一键清理未使用帖文」释放磁盘空间。</li>
+    <li><strong>批量导入标准表头</strong>：<code>分组（可选） | 引导语 | 中文引导语（参考，不发布） | 引导语编号 | 推广链接 | 背景图ID | 封面（Reels/视频可选） | Google Drive 素材链接 | 帖文类型（可选） | 备注（可选） | 导入日志</code>。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="02-library.png" data-title="图 8 · 帖文库主界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 帖文库主界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/02-library.png" alt="帖文库主界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 8｜帖文库主界面</strong>：卡片网格直观展示全部 6 种模式的帖文缩略图、导入时间、分组、AI 标签/WhatsApp 开关、已发/已排计数及同步状态；勾选任意多条即可点击「一键排帖」。</figcaption>
+</figure>
+
+  <h3>6.3 新建 / 编辑帖文弹窗</h3>
+  <p>点击「新建帖文」或卡片上的「编辑」按钮即可打开编辑器：引导语原文发布时<strong>逐字照发、零改写</strong>；中文引导语仅作内部参考绝不外发；可粘贴多个 Google Drive 链接实现多图帖，或填入自定义 Reels 封面链接，并在弹窗底部实时查看软件模拟预览。</p>
+  
+<figure class="shot-card" data-shot="03-post-editor.png" data-title="图 9 · 新建 / 编辑帖文弹窗">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 新建 / 编辑帖文弹窗</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/03-post-editor.png" alt="新建 / 编辑帖文弹窗" loading="lazy" />
+  </div>
+  <figcaption><strong>图 9｜新建 / 编辑帖文弹窗</strong>：完整配置发布模式、帖文分组、实际发布正文、中文对照文案、Google Drive 单图/多图/视频链接、Reels 自定义封面与推广链接。</figcaption>
+</figure>
+
+  <h3>6.4 本地图片拼接编辑器（模式 5 合成图专属）</h3>
+  <p>对于模式 5（合成图），点击卡片上的<strong>「本地拼接」</strong>即可进入可视化拼接编辑器（若排帖时未手动生成，系统也会在排帖前自动为你生成）：</p>
+  <ul class="detail-list">
+    <li>左侧精细调节：顶部图案 ID、上方文字、字体（无衬线/衬线/微软雅黑）、字号上限、字重、文字颜色（支持按背景亮度自动选黑/白）、行距、边距、背景区域高度，以及是否勾选「发布时正文再发一遍引导语」（默认不勾，避免重复）。</li>
+    <li>右侧实时预览最终拼接 PNG 效果与精确像素尺寸，支持「下载拼接图」留档或直接点「使用拼接图安排发布」。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="04-composite-editor.png" data-title="图 10 · 本地图片拼接编辑器（实时渲染预览）">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 本地图片拼接编辑器（实时渲染预览）</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/04-composite-editor.png" alt="本地图片拼接编辑器（实时渲染预览）" loading="lazy" />
+  </div>
+  <figcaption><strong>图 10｜本地图片拼接编辑器（实时渲染预览）</strong>：左侧调节顶部背景图案、字体字号与留白参数，右侧即时生成高清上下拼接 PNG 预览，下半部分原图严格保持原比例不裁剪不拉伸。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 7 ===================== -->
+<section id="sec-7" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 07</span>
+    <h2>排帖调度：单帖精排、AI 一键排帖与专页排帖队列</h2>
+    <p class="chapter-lead">软件提供「单帖精准排帖」和「多帖 AI 一键批量排帖」两种方式，底层共享 <strong>跨专页全局防重</strong>、<strong>同专页自然间隔顺延</strong> 与 <strong>结果不明绝不重发</strong> 三重安全防线。</p>
+  </div>
+
+  <h3>7.1 单帖「安排发布」双栏弹窗</h3>
+  <p>在帖文库任意卡片点击<strong>「排帖」</strong>，打开双栏排帖视图：</p>
+  <ul class="detail-list">
+    <li><strong>左栏（内容与时间）</strong>：实时展示信息流/照片详情模拟预览、导入时间与历史发帖次数；下方通过快捷时间胶囊（立即执行、3/5/10/15/30 分钟后、今天/明天指定时间或自定义日历）设置首条开始时间与同专页间隔，并立即预览每条任务的预计执行时间。</li>
+    <li><strong>右栏（专页、账号与位置）</strong>：点头像切换发布专页，勾选主备发帖账号（支持一键「核对身份」），在「专页主页」和可搜索排序的小组列表中勾选目标位置。<strong>已被任意专页排过或发过的位置会自动显示锁图标禁止重复勾选</strong>。</li>
+    <li><strong>执行方式可选</strong>：「自动提交 · 先核对专页身份」（到点全自动完成）或「浏览器准备 · 由我最后确认」（帮你填好文案上传好素材，由你人工点击最后发布）。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="05-schedule-modal.png" data-title="图 11 · 单帖「安排发布」双栏弹窗">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 单帖「安排发布」双栏弹窗</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/05-schedule-modal.png" alt="单帖「安排发布」双栏弹窗" loading="lazy" />
+  </div>
+  <figcaption><strong>图 11｜单帖「安排发布」双栏弹窗</strong>：左栏预览帖文与排定时间间隔，右栏选定专页、主备账号与目标小组；注意图中专页主页因已排帖自动上锁并标灰，彻底杜绝重复投放。</figcaption>
+</figure>
+
+  <h3>7.2 多帖批量「一键排帖」（支持 AI 方向智能介入）</h3>
+  <p>在帖文库勾选多条帖文后点击<strong>「一键排帖」</strong>，非常适合日常规模化铺量：</p>
+  <ol class="step-list">
+    <li><strong>AI 方向智能排帖</strong>：顶部自动接入本机历史真实互动矩阵，默认开启<strong>「按 AI 方向智能排帖」</strong>（优先把高匹配素材分配给主力放量专页/小组，同时保留约 20% 探索比例避免刷单）；点击<strong>「让 AI 实时介入制定本批排帖方向」</strong>还能调用 Gemini / Groq 为当前批次实时打分并推荐黄金发帖时段。</li>
+    <li><strong>每条帖文发布次数（1–10 次滑块）</strong>：拖动滑块决定每条帖文安排发几个不同目标位置，系统自动避开全部已发/已排位置，且每条帖文在专页主页全局最多只发 1 次。</li>
+    <li><strong>一键创建留在当前页</strong>：点击右下角「开始一键排帖（创建 N 条）」后，所有任务进入调度队列按时间自然错峰执行，界面保留在帖文库方便你继续排下一批。</li>
+  </ol>
+  
+<figure class="shot-card" data-shot="05b-bulk-schedule-modal.png" data-title="图 12 · 批量「一键排帖」弹窗（AI 方向智能排帖）">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 批量「一键排帖」弹窗（AI 方向智能排帖）</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/05b-bulk-schedule-modal.png" alt="批量「一键排帖」弹窗（AI 方向智能排帖）" loading="lazy" />
+  </div>
+  <figcaption><strong>图 12｜批量「一键排帖」弹窗（AI 方向智能排帖）</strong>：内置真实互动矩阵分析与 AI 实时介入入口，配合 1–10 次滑块与多专页多小组随机避重算法，几秒内完成整日或整周排帖计划。</figcaption>
+</figure>
+
+  <h3>7.3 专页排帖与实时调度队列</h3>
+  
+<div class="diagram-box">
+  <div class="diagram-title">流程图 2｜自动发布安全护栏与零重复发帖机制</div>
+  <svg viewBox="0 0 920 138" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="发布安全护栏生命周期">
+    <defs>
+      <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/></marker>
+    </defs>
+    <g font-family="Microsoft YaHei, PingFang SC, sans-serif">
+      <rect x="8" y="24" width="142" height="84" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+      <text x="79" y="50" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">等待定时 / 间隔</text>
+      <text x="79" y="70" text-anchor="middle" font-size="9.5" fill="#475569">armed / waiting_interval</text>
+      <text x="79" y="88" text-anchor="middle" font-size="9.5" fill="#64748b">实时倒计时 · 锁同专页间隔</text>
+      <line x1="150" y1="66" x2="176" y2="66" stroke="#475569" stroke-width="1.8" marker-end="url(#arr2)"/>
+
+      <rect x="180" y="24" width="160" height="84" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.3"/>
+      <text x="260" y="48" text-anchor="middle" font-size="11" font-weight="700" fill="#1d4ed8">发布前预检与身份核对</text>
+      <text x="260" y="68" text-anchor="middle" font-size="9.5" fill="#334155">校验专页 actingId / i_user</text>
+      <text x="260" y="86" text-anchor="middle" font-size="9.5" fill="#334155">近期查重 · 遇异常安全暂停</text>
+      <line x1="340" y1="66" x2="366" y2="66" stroke="#475569" stroke-width="1.8" marker-end="url(#arr2)"/>
+
+      <rect x="370" y="24" width="154" height="84" rx="10" fill="#eef2ff" stroke="#a5b4fc" stroke-width="1.3"/>
+      <text x="447" y="48" text-anchor="middle" font-size="11" font-weight="700" fill="#4338ca">写入文案与上传素材</text>
+      <text x="447" y="68" text-anchor="middle" font-size="9.5" fill="#334155">零改写逐字填文 · 多图/视频</text>
+      <text x="447" y="86" text-anchor="middle" font-size="9.5" fill="#334155">锁定 submissionAttemptedAt</text>
+      <line x1="524" y1="66" x2="554" y2="44" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr2)"/>
+      <line x1="524" y1="66" x2="554" y2="90" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr2)"/>
+
+      <rect x="558" y="8" width="162" height="54" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.3"/>
+      <text x="639" y="31" text-anchor="middle" font-size="11" font-weight="700" fill="#047857">核验到真实永久链接</text>
+      <text x="639" y="49" text-anchor="middle" font-size="9.5" fill="#065f46">标记「已发布」写入记录库</text>
+
+      <rect x="558" y="72" width="162" height="56" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.3"/>
+      <text x="639" y="94" text-anchor="middle" font-size="11" font-weight="700" fill="#b45309">结果暂不明确 → 待核查</text>
+      <text x="639" y="112" text-anchor="middle" font-size="9.5" fill="#92400e">绝不自动重发！支持只读复查</text>
+
+      <line x1="720" y1="35" x2="748" y2="62" stroke="#16a34a" stroke-width="1.6" marker-end="url(#arr2)"/>
+      <line x1="720" y1="100" x2="748" y2="72" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr2)"/>
+
+      <rect x="752" y="24" width="160" height="84" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.3"/>
+      <text x="832" y="48" text-anchor="middle" font-size="11" font-weight="700" fill="#15803d">全专页防重 + 互动采集</text>
+      <text x="832" y="68" text-anchor="middle" font-size="9.5" fill="#334155">永久锁定同帖同目标位置</text>
+      <text x="832" y="86" text-anchor="middle" font-size="9.5" fill="#334155">进入发布记录与数据分析</text>
+    </g>
+  </svg>
+</div>
+  <p>切换到左侧<strong>「专页排帖」</strong>，随时掌控所有任务的实时倒计时与运行状态：</p>
+  <ul class="detail-list">
+    <li><strong>顶部调度状态条</strong>：清晰展示后台调度器运行状态、待执行数、运行中数、今日已发数与「需要核查」红点提醒。</li>
+    <li><strong>待核查（<code>needs_review</code>）保护机制</strong>：如果某条视频或图文已点击发布但 Facebook 转码/响应较慢导致未能立刻抓到链接，任务会进入「待核查」且<strong>绝不自动重发</strong>。你只需点「重新核查链接（只读不重发）」让软件自动回查，或核对后点「回填实际链接」。</li>
+    <li><strong>批量管理</strong>：支持按状态、专页、账号搜索过滤，批量改时间、暂停/恢复、启动草稿、一键清理已结束或取消的任务。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="06-schedule.png" data-title="图 13 · 专页排帖与调度队列界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 专页排帖与调度队列界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/06-schedule.png" alt="专页排帖与调度队列界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 13｜专页排帖与调度队列界面</strong>：实时展示每条任务的倒计时、发布专页与目标小组、使用账号、当前状态（等待定时 / 等待间隔 / 待核查 / 已发布）及单行快捷操作按钮。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 8 ===================== -->
+<section id="sec-8" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 08</span>
+    <h2>个人号养号中心（全部 4 大子板块）</h2>
+    <p class="chapter-lead">新号或备用号直接高频发广告容易触发风控。「个人号养号中心」采用与专页业务完全隔离的数据与队列设计，通过定时拟人浏览信息流、自然概率点赞与低频个人动态发帖，稳步提升账号权重与健康度。</p>
+  </div>
+
+  <h3>8.1 养号控制台</h3>
+  <p>展开左侧<strong>「个人号养号中心」→「养号控制台」</strong>，统一管理所有参与养号的个人账号：按「养号分组」（如新号预热组、日常活跃组）分类，为每个账号独立开关「自动养号」、配置该账号专属的个人发帖小组池，或点击单账号「立即拟人浏览」随时手动跑一轮养号动作。</p>
+  
+<figure class="shot-card" data-shot="11-nurture-console.png" data-title="图 14 · 个人号养号中心 · 养号控制台">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 个人号养号中心 · 养号控制台</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/11-nurture-console.png" alt="个人号养号中心 · 养号控制台" loading="lazy" />
+  </div>
+  <figcaption><strong>图 14｜个人号养号中心 · 养号控制台</strong>：一屏掌控全局自动养号开关、当前活跃时间段、各账号养号状态与分组配置，支持单账号一键启动浏览测试或配置专属小组池。</figcaption>
+</figure>
+
+  <h3>8.2 养号专属帖文库</h3>
+  <p>进入<strong>「养号专属帖文库」</strong>，专门存放生活化、自然分享类的养号日常图文（与正式业务帖文库物理隔离，绝不混发），支持独立分组、新建/导入素材、缓存缩略图，以及直接挑选素材为指定养号账号安排发帖。</p>
+  
+<figure class="shot-card" data-shot="12-nurture-library.png" data-title="图 15 · 个人号养号中心 · 养号专属帖文库">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 个人号养号中心 · 养号专属帖文库</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/12-nurture-library.png" alt="个人号养号中心 · 养号专属帖文库" loading="lazy" />
+  </div>
+  <figcaption><strong>图 15｜个人号养号中心 · 养号专属帖文库</strong>：独立管理面向个人主页与生活化小组的养号日常内容，支持分组归类、素材预览与快速加入养号排帖队列。</figcaption>
+</figure>
+
+  <h3>8.3 养号排帖队列</h3>
+  <p>进入<strong>「养号排帖队列」</strong>，查看各个人号发往 <code>个人主页 (@personal)</code> 或指定小组的待执行/已完成发帖记录，支持修改时间、暂停、取消及直达查看已发布的真实帖子链接。</p>
+  
+<figure class="shot-card" data-shot="13-nurture-queue.png" data-title="图 16 · 个人号养号中心 · 养号排帖队列">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 个人号养号中心 · 养号排帖队列</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/13-nurture-queue.png" alt="个人号养号中心 · 养号排帖队列" loading="lazy" />
+  </div>
+  <figcaption><strong>图 16｜个人号养号中心 · 养号排帖队列</strong>：按账号清晰追踪每一条个人号定时动态与小组帖文的计划时间、执行状态和已发布回执链接。</figcaption>
+</figure>
+
+  <h3>8.4 时间段与策略设置</h3>
+  <p>进入<strong>「时间段与策略设置」</strong>，精细设定拟人养号规则：开启/关闭自动模式、选择养号模式（仅浏览 / 浏览+发帖）、控制最大并发浏览器数、单账号每日发帖上限与单时段上限、单次随机浏览时长区间（如 8–15 分钟）、随机点赞概率（如 35%），并自定义多个活跃时间窗（如早间活跃 09:00–11:30、晚间活跃 19:30–22:00）。</p>
+  
+<figure class="shot-card" data-shot="14-nurture-settings.png" data-title="图 17 · 个人号养号中心 · 时间段与策略设置">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 个人号养号中心 · 时间段与策略设置</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/14-nurture-settings.png" alt="个人号养号中心 · 时间段与策略设置" loading="lazy" />
+  </div>
+  <figcaption><strong>图 17｜个人号养号中心 · 时间段与策略设置</strong>：全面自定义活跃时间窗、每日与单时段发帖上限、随机浏览分钟区间及自然点赞概率，让账号行为贴近真人日常习惯。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 9 ===================== -->
+<section id="sec-9" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 09</span>
+    <h2>发布记录、精准互动采集与数据分析</h2>
+    <p class="chapter-lead">每一次成功发布都会沉淀到「发布记录与采集」，自动回采目标帖子的真实点赞、评论与分享数据（带历史快照轨迹），并在「数据分析」中自动汇总为可视化排行榜。</p>
+  </div>
+
+  <h3>9.1 发布记录与互动数据采集</h3>
+  <ul class="detail-list">
+    <li><strong>一键精准采集</strong>：勾选单条或多条已发布记录，点击「采集所选」或「采集全部」。底层 Playwright 采集引擎严格锚定目标帖子正文对应的 DOM 文章节点，<strong>彻底杜绝把推荐帖或同页其他帖子的互动数误写进本条记录</strong>。</li>
+    <li><strong>历史成长曲线</strong>：同一条帖子多次采集会自动记录时间点快照（如发布后 5 小时 vs 24 小时互动增长），点击记录详情可查看完整采集历史。</li>
+    <li><strong>人工补录与修正</strong>：若某条帖子是你人工发布或需手动核正，可随时点击「补录发布链接」或「修正互动数据」直接入库。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="16-records.png" data-title="图 18 · 发布记录与采集界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 发布记录与采集界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/16-records.png" alt="发布记录与采集界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 18｜发布记录与采集界面</strong>：完整留存每条已发布帖子的缩略图、发布模式、专页/目标位置、真实 Facebook 永久链接，以及精准采集回来的点赞、评论、分享三项完整数据。</figcaption>
+</figure>
+
+  <h3>9.2 数据分析报表</h3>
+  <p>切换到左侧<strong>「数据分析」</strong>，按时间范围、专页或发布类型实时统计总发布量、总互动量、三项数据完整率，并自动生成<strong>专页互动排行</strong>、<strong>高互动小组排行榜</strong>与<strong>内容类型表现对比</strong>，帮你一眼识别高产出流量阵地。</p>
+  
+<figure class="shot-card" data-shot="17-analytics.png" data-title="图 19 · 数据分析界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 数据分析界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/17-analytics.png" alt="数据分析界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 19｜数据分析界面</strong>：直观汇总各专页、各目标小组及不同发布模式（图文/合成图/Reels/彩帖等）的累计互动与单帖均效，为选品和排帖提供真实数据依据。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 10 ===================== -->
+<section id="sec-10" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 10</span>
+    <h2>AI 内容洞察与智能排帖反哺</h2>
+    <p class="chapter-lead">基于你本机沉淀的真实发布记录与互动数据，直接调用 <strong>Google Gemini</strong> 或 <strong>Groq</strong> 大模型生成爆款归因报告、高转化话题总结和下一步选题/排帖建议，并可一键反哺给「一键排帖」。</p>
+  </div>
+
+  <ol class="step-list">
+    <li><strong>先配 AI 密钥</strong>：在「配置中心 → 4 AI 与接口密钥」中填入 1 个或多个 Gemini / Groq API Key（支持多 Key 自动轮询防限额，密钥全部本机加密保存）。</li>
+    <li><strong>选择分析维度</strong>：进入左侧<strong>「AI 内容洞察」</strong>，选择模型提供方（Gemini / Groq）、筛选待分析的专页和时间范围，点击「生成 AI 内容洞察报告」。</li>
+    <li><strong>内容 AI 自动打标</strong>：在「帖文库」勾选帖文后点击「为所选生成 AI 标签」，软件会为文案自动提取主题与情绪标签（仅存于本机用于归类分析，不会发到 Facebook）。</li>
+    <li><strong>洞察结果自动赋能排帖</strong>：历史 AI 洞察报告与真实互动矩阵会自动注入到第 7 章的「一键排帖」弹窗中，让系统自动偏向高爆款组合和黄金发帖时段。</li>
+  </ol>
+
+  
+<figure class="shot-card" data-shot="18-ai.png" data-title="图 20 · AI 内容洞察界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — AI 内容洞察界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/18-ai.png" alt="AI 内容洞察界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 20｜AI 内容洞察界面</strong>：选择模型通道与数据范围一键生成深度运营复盘报告，提炼爆款共性、推荐高潜力小组组合，并留存历次洞察报告随时对比。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 11 ===================== -->
+<section id="sec-11" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 11</span>
+    <h2>配置中心全部 6 大标签页详解</h2>
+    <p class="chapter-lead">「配置中心」将全站设置清晰划分为 6 个模块化标签页，修改后立即保存到本机 SQLite，无需繁琐的配置文件编辑。</p>
+  </div>
+
+  <h3>11.1 Tab 1 · 发布任务设置 &amp; Tab 2 · 浏览器与并发</h3>
+  <ul class="detail-list">
+    <li><strong>Tab 1（发布任务设置）</strong>：配置业务时区、默认同专页发布间隔（分钟）、默认排帖延迟时间（如 3 分钟）、发布前页面加载与近期内容查重时长、发布后结果核查时长（视频/大图建议保留默认 45 秒以上）、发布前后可选人工预览暂停时间，以及「后台定时发布（总开关）」。</li>
+    <li><strong>Tab 2（浏览器与并发）</strong>：设置全局最大同时运行浏览器上限（按电脑内存合理设置，16GB 建议 2–4 个）、发布后自动关闭浏览器窗口开关、最小化到系统托盘、有待发任务时阻止系统休眠、开机自启等桌面常驻策略。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="19-config-publish.png" data-title="图 21 · 配置中心 · Tab 1 发布任务设置">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 配置中心 · Tab 1 发布任务设置</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/19-config-publish.png" alt="配置中心 · Tab 1 发布任务设置" loading="lazy" />
+  </div>
+  <figcaption><strong>图 21｜配置中心 · Tab 1 发布任务设置</strong>：精细调控业务时区、同专页间隔、发布前查重与发布后结果核验等待时长，顶部总开关可随时一键暂停或恢复全站自动调度。</figcaption>
+</figure>
+
+  <h3>11.2 Tab 3 · Google 表格与网盘</h3>
+  <p>配置 Google 服务账号（Service Account JSON 密钥文件）或 OAuth 授权后，你可以直接粘贴私有 Google 表格链接一键导入专页/小组/账号/帖文并自动把「导入日志」写回表格，也能高速稳定下载 Google Drive 里的私密图片、多图和视频文件。</p>
+  
+<figure class="shot-card" data-shot="20-config-google.png" data-title="图 22 · 配置中心 · Tab 3 Google 表格与网盘">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 配置中心 · Tab 3 Google 表格与网盘</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/20-config-google.png" alt="配置中心 · Tab 3 Google 表格与网盘" loading="lazy" />
+  </div>
+  <figcaption><strong>图 22｜配置中心 · Tab 3 Google 表格与网盘</strong>：导入并校验 Google Service Account JSON 或连接 OAuth 账号，展示服务账号邮箱（把表格和 Drive 文件夹共享给该邮箱即可一键直读）。</figcaption>
+</figure>
+
+  <h3>11.3 Tab 4 · AI 与接口密钥 &amp; Tab 5 · 界面与显示</h3>
+  <ul class="detail-list">
+    <li><strong>Tab 4（AI 与接口密钥）</strong>：支持添加多条 Gemini API Key 与 Groq API Key（自动轮询、支持逐条连通性测试和一键删改），同时支持保存可选的 Facebook 专页头像 Token；所有密钥均通过系统安全加密库保存。</li>
+    <li><strong>Tab 5（界面与显示）</strong>：自由调节整窗缩放比例（60%–175%，也支持直接按 <code>Ctrl + 滚轮</code> 或 <code>Ctrl + / - / 0</code> 实时缩放），适配笔记本小屏与 4K 大屏。</li>
+  </ul>
+  
+<figure class="shot-card" data-shot="21-config-ai.png" data-title="图 23 · 配置中心 · Tab 4 AI 与接口密钥">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 配置中心 · Tab 4 AI 与接口密钥</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/21-config-ai.png" alt="配置中心 · Tab 4 AI 与接口密钥" loading="lazy" />
+  </div>
+  <figcaption><strong>图 23｜配置中心 · Tab 4 AI 与接口密钥</strong>：集中管理多条 Gemini / Groq API 密钥池及测试状态，所有密钥均脱敏展示并经 Windows 本机加密保护。</figcaption>
+</figure>
+
+  <h3>11.4 Tab 6 · 备份、更新与诊断</h3>
+  <p>第 6 个标签页集中了软件全生命周期维护能力：在线版本检查与更新仓库配置（默认直连公开 GitHub Releases）、官方在线图文教程入口、完整工作区加密备份导出/恢复（<code>.musebackup</code> 文件），以及一键导出脱敏诊断包。</p>
+  
+<figure class="shot-card" data-shot="22-config-backup-update.png" data-title="图 24 · 配置中心 · Tab 6 备份、更新与诊断">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 配置中心 · Tab 6 备份、更新与诊断</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/22-config-backup-update.png" alt="配置中心 · Tab 6 备份、更新与诊断" loading="lazy" />
+  </div>
+  <figcaption><strong>图 24｜配置中心 · Tab 6 备份、更新与诊断</strong>：显示当前版本、生效 Release 仓库、上次检查时间、「立即检查更新」按钮及「自动检查新版本并弹窗提醒」开关。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 12 ===================== -->
+<section id="sec-12" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 12</span>
+    <h2>在线自动更新、静默重启与运行日志</h2>
+    <p class="chapter-lead">从 V8.1.50 起，Nexora Studio 具备完整的「后台定时检查 → 主动弹窗提醒 → 双源 SHA-256 强校验 → 无向导静默覆盖并自动重启」更新闭环。</p>
+  </div>
+
+  <h3>12.1 自动发现新版本与静默升级流程</h3>
+  <ol class="step-list">
+    <li><strong>自动静默巡检</strong>：软件启动 5 秒后、之后运行期间每 30 分钟以及电脑休眠唤醒后，自动查询 GitHub Releases 最新版（可在配置中心 Tab 6 随时关闭或改为手动检查）。</li>
+    <li><strong>主动弹窗通知</strong>：一旦检测到新版本，界面会主动弹出<strong>「发现新版本」</strong>窗口（关闭后顶部栏也会保留蓝色「发现新版」提醒胶囊），展示版本号变化、安装包大小、SHA-256 核验状态和更新说明。</li>
+    <li><strong>安全下载与校验</strong>：点击「立即下载更新」后可继续在软件内正常排帖（支持后台下载和随时取消）；下载完成瞬间自动对比官方 <code>SHA256SUMS.txt</code> 与 GitHub Asset Digest 双重摘要，校验失败拒绝安装。</li>
+    <li><strong>无弹窗静默重启</strong>：校验通过后点击「立即更新并重启」，软件自动退出并在后台以静默模式覆盖升级（不再弹出传统安装向导），约 5–15 秒后自动重启直接进入最新版本号，全部数据原样保留。</li>
+  </ol>
+  
+<figure class="shot-card" data-shot="24-update-modal.png" data-title="图 25 · 发现新版本主动弹窗提示">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 发现新版本主动弹窗提示</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/24-update-modal.png" alt="发现新版本主动弹窗提示" loading="lazy" />
+  </div>
+  <figcaption><strong>图 25｜发现新版本主动弹窗提示</strong>：清晰呈现当前版本与目标版本对比、安装包体积、SHA-256 核验徽章与更新日志，点击即可下载并在校验通过后无感静默重启升级。</figcaption>
+</figure>
+
+  <h3>12.2 运行日志与错误终端</h3>
+  <p>点击左侧<strong>「运行日志」</strong>可按级别（全部 / 信息 / 警告 / 错误）和关键词检索系统调度、发布核验、采集和更新记录；点击顶部栏「错误终端」可快速定位最近异常；点击「导出诊断文件」可生成已自动脱敏（不含密码和密钥）的排查报告。</p>
+  
+<figure class="shot-card" data-shot="23-logs.png" data-title="图 26 · 运行日志界面">
+  <div class="shot-chrome">
+    <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+    <span class="shot-chrome-title">Nexora Studio V8.1.51 — 运行日志界面</span>
+    <span class="shot-zoom-hint">点击放大查看原图</span>
+  </div>
+  <div class="shot-img-wrap">
+    <img src="./screenshots/23-logs.png" alt="运行日志界面" loading="lazy" />
+  </div>
+  <figcaption><strong>图 26｜运行日志界面</strong>：按时间倒序记录调度扫描、身份核对、素材同步、互动采集与更新校验轨迹，支持按级别过滤与一键导出脱敏诊断包。</figcaption>
+</figure>
+</section>
+
+<!-- ===================== SECTION 13 ===================== -->
+<section id="sec-13" class="chapter">
+  <div class="chapter-head">
+    <span class="chapter-num">CHAPTER 13</span>
+    <h2>数据安全架构与常见问题排查（FAQ）</h2>
+    <p class="chapter-lead">Nexora Studio 已完成全面应用安全审计并开源全部源码供公开审查（<code>npm audit</code> 0 漏洞，1,000+ 自动化测试全部通过）。</p>
+  </div>
+
+  <h3>13.1 核心安全与隐私保障</h3>
+  <ul class="detail-list">
+    <li><strong>零云端上传</strong>：数据库（SQLite）、素材文件、账号 Cookie 与运营报表 100% 存储在你的本机磁盘，不会向开发者或任何第三方服务器上报。</li>
+    <li><strong>凭据高强度本地加密</strong>：所有 Facebook 密码、2FA 密钥、Gemini/Groq API Key 均经 Electron <code>safeStorage</code>（Windows DPAPI）加密保存；导出含密钥备份时强制 AES-256-GCM + 10 位以上用户口令保护。</li>
+    <li><strong>Electron 严格沙箱隔离</strong>：渲染进程全面启用 <code>contextIsolation: true</code>、<code>sandbox: true</code>、<code>nodeIntegration: false</code>，IPC 通道严格白名单校验，外部链接强校验 <code>https:</code> 与域名白名单。</li>
+    <li><strong>公开开源与透明发布</strong>：源代码完全公开在 GitHub，Windows 安装包完全由 GitHub Actions 官方托管 Runner 自动编译并自动生成 <code>SHA256SUMS.txt</code>。</li>
+  </ul>
+
+  <h3>13.2 常见问题快速排查（FAQ）</h3>
+  <table class="spec-table">
+    <thead>
+      <tr><th style="width:28%">常见现象</th><th>原因说明与标准处理步骤</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>排帖弹窗提示「专页未绑定账号」或没有小组</strong></td><td>尚未在「专页小组池」完成绑定。点击左侧「专页小组池」→ 选中该专页 → 勾选至少 1 个已验证账号和目标小组即可。</td></tr>
+      <tr><td><strong>同一帖文无法再次排往某个小组（显示锁图标）</strong></td><td>这是跨专页全局防重保护：该帖文此前已经发过或正在排往该位置。如需重排失败任务，请先在「专页排帖」取消对应失败任务。</td></tr>
+      <tr><td><strong>任务进入「待核查（needs_review）」</strong></td><td>说明发布按钮已点击但 Facebook 返回慢（常见于大视频转码）。软件为防止重复发帖主动停下：点击「重新核查链接（只读不重发）」即可自动取回链接，绝不重发。</td></tr>
+      <tr><td><strong>Google Drive 素材同步失败</strong></td><td>① 请确认不是文件夹链接（必须是单个文件链接）；② 私有文件需在「配置中心 → Tab 3」配置服务账号并把 Drive 文件/文件夹共享给该服务账号邮箱。</td></tr>
+      <tr><td><strong>账号登录时弹出验证码或设备确认</strong></td><td>属于 Facebook 正常安全质询。此时不要关闭浏览器窗口，直接在弹出的可见窗口中人工完成验证，验证通过后会话自动保存供后续复用。</td></tr>
+      <tr><td><strong>换新电脑如何无损迁移全部数据？</strong></td><td>在旧电脑进入「配置中心 → Tab 6」点击「导出完整备份」（按需勾选素材和加密凭据并设置 10 位以上密码），拷贝 <code>.musebackup</code> 到新电脑导入恢复即可。</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout success">
+    <strong>官方资源直达汇总：</strong><br/>
+    • 官方在线图文教程：<code>https://jun209756-rgb.github.io/nexora-studio/</code><br/>
+    • Windows 最新安装包下载：<code>https://github.com/jun209756-rgb/nexora-studio-releases/releases/latest</code><br/>
+    • 公开开源源码仓库：<code>https://github.com/jun209756-rgb/nexora-studio</code>
+  </div>
+</section>
+
+
+      <footer class="site-footer">
+        Nexora Studio V8.1.51 · 官方实拍图文使用教程 · 数据 100% 本机保存 · 公开源码与校验和透明可审计
+      </footer>
+    </main>
+  </div>
+
+  <!-- Full-resolution Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="截图原图预览">
+    <div class="lightbox-bar">
+      <strong id="lbTitle"></strong>
+      <div class="lightbox-actions">
+        <button class="lb-btn" id="lbPrev" type="button">← 上一张</button>
+        <button class="lb-btn" id="lbNext" type="button">下一张 →</button>
+        <button class="lb-btn" id="lbClose" type="button">关闭 (Esc)</button>
+      </div>
+    </div>
+    <img id="lbImg" src="" alt="" />
+  </div>
+
+<script>
+(() => {
+  // Mobile sidebar drawer
+  const sidebar = document.getElementById('sidebar');
+  const menuBtn = document.getElementById('menuToggle');
+  if (menuBtn) {
+    menuBtn.addEventListener('click', () => sidebar.classList.toggle('open'));
+  }
+
+  // Filter TOC & sections search helper
+  const filterInput = document.getElementById('tocFilter');
+  const navLinks = [...document.querySelectorAll('.nav-link')];
+  const sections = [...document.querySelectorAll('.chapter')];
+  if (filterInput) {
+    filterInput.addEventListener('input', () => {
+      const q = filterInput.value.trim().toLowerCase();
+      navLinks.forEach(a => {
+        const sec = document.getElementById(a.dataset.target);
+        const match = !q || a.textContent.toLowerCase().includes(q) || (sec && sec.textContent.toLowerCase().includes(q));
+        a.classList.toggle('hidden-item', !match);
+      });
+    });
+  }
+
+  // Close mobile sidebar after clicking a TOC item
+  navLinks.forEach(a => a.addEventListener('click', () => sidebar.classList.remove('open')));
+
+  // Scroll-spy active section highlight
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        navLinks.forEach(l => l.classList.toggle('active', l.dataset.target === e.target.id));
+      }
+    });
+  }, { rootMargin: '-18% 0px -70% 0px' });
+  sections.forEach(s => observer.observe(s));
+
+  // Screenshot Lightbox
+  const cards = [...document.querySelectorAll('.shot-card')];
+  const lb = document.getElementById('lightbox');
+  const lbImg = document.getElementById('lbImg');
+  const lbTitle = document.getElementById('lbTitle');
+  let curIdx = 0;
+
+  function openLb(idx) {
+    curIdx = (idx + cards.length) % cards.length;
+    const card = cards[curIdx];
+    const img = card.querySelector('img');
+    lbImg.src = img.src;
+    lbImg.alt = img.alt;
+    lbTitle.textContent = card.dataset.title + '（' + (curIdx + 1) + ' / ' + cards.length + '）';
+    lb.classList.add('open');
+  }
+  function closeLb() { lb.classList.remove('open'); }
+
+  cards.forEach((c, idx) => c.addEventListener('click', () => openLb(idx)));
+  document.getElementById('lbPrev').addEventListener('click', () => openLb(curIdx - 1));
+  document.getElementById('lbNext').addEventListener('click', () => openLb(curIdx + 1));
+  document.getElementById('lbClose').addEventListener('click', closeLb);
+  lb.addEventListener('click', e => { if (e.target === lb) closeLb(); });
+  document.addEventListener('keydown', e => {
+    if (!lb.classList.contains('open')) return;
+    if (e.key === 'Escape') closeLb();
+    if (e.key === 'ArrowLeft') openLb(curIdx - 1);
+    if (e.key === 'ArrowRight') openLb(curIdx + 1);
+  });
+})();
+</script>
+</body>
+</html>
