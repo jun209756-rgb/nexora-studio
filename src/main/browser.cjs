@@ -4150,7 +4150,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if (whatsapp && !isGroup) { try { out.whatsapp = await enableComposerWhatsapp(task, page, composer); } catch (error) { if (error instanceof TaskCanceled) throw error; out.whatsapp = 'error:' + safeError(error).slice(0, 160); await restoreComposerEditor(page, composer, 2).catch(() => {}); } }
     const note = [
       aiLabel ? 'AI 标签：' + ({on: '已开启', 'already-on': '已开启'}[out.aiLabel] || '未能自动开启（' + out.aiLabel + '）') : '',
-      whatsapp ? 'WhatsApp 按钮：' + ({added: '已添加', 'ignored-group': '小组帖文不支持，已自动忽略', 'not-available-skipped': '当前编辑器无 WhatsApp 按钮，已自动忽略'}[out.whatsapp] || '未能确认（' + out.whatsapp + '）') : '',
+      (whatsapp && out.whatsapp !== 'ignored-group' && out.whatsapp !== 'not-available-skipped')
+        ? 'WhatsApp 按钮：' + ({added: '已添加'}[out.whatsapp] || '未能确认（' + out.whatsapp + '）')
+        : '',
     ].filter(Boolean).join('；');
     if (note) await step(task, page, note);
     return out;

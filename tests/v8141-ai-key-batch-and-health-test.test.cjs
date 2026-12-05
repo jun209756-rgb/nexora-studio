@@ -49,7 +49,7 @@ function plainStore(settings = {}) {
 }
 
 test('V8.1.44: package version is 8.1.44', () => {
-  assert.equal(pkg.version, '8.1.53');
+  assert.equal(pkg.version, '8.1.54');
 });
 
 test('V8.1.44: parseBatchKeyList parses multi-separator batch paste, strips list prefixes/quotes, and deduplicates', () => {
