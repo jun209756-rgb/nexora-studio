@@ -1336,7 +1336,7 @@ function buildPublishDetailLog({task = {}, job = {}, link = '', postcheck = null
 }
 
 function createBrowserService({store, vault, dataDir, media, emit = () => {}, logger, ai = null, onTaskDone = null, launchContext, allowLiveNavFallback = !launchContext, sleep = delay, clock = Date.now, delayedCloseRangeMs = [DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS], rng = Math.random}) {
-  const tasks = new Map(), contexts = new Map(), generations = new Map(), activePages = new Map(), draftPages = new Map(), accountActivatedAt = new Map();
+  const tasks = new Map(), contexts = new Map(), contextHeadless = new Map(), generations = new Map(), activePages = new Map(), draftPages = new Map(), accountActivatedAt = new Map();
   let activationSeq = 0;
   function touchAccountWindow(accountId) {
     const key = String(accountId || '').trim();
@@ -1388,7 +1388,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   }
   function isAccountBusyInQueue(accountId) {
     const q = queue.status();
-    return [...(q.runningTasks || []), ...(q.waitingTasks || [])].some(t => (t.accountIds || []).includes(accountId));
+    return [...(q.runningTasks || []), ...(q.waitingTasks || [])].some(t => {
+      const live = t.taskId ? tasks.get(t.taskId) : null;
+      if (live && !RUNNING.has(live.status)) return false;
+      return (t.accountIds || []).includes(accountId);
+    });
   }
   function scheduleDelayedAutoClose(accountId, {reason = 'auto-close', taskId = '', minMs = null, maxMs = null} = {}) {
     const key = String(accountId || '');
@@ -1430,7 +1434,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       } catch (error) {
         logger?.warn('延迟自动关闭浏览器异常', JSON.stringify({accountId: key, taskId, reason, error: safeError(error).slice(0, 300), sourceFile: 'src/main/browser.cjs', sourceFunction: 'scheduleDelayedAutoClose'}));
       } finally {
-        if (contexts.get(key) === ctx) contexts.delete(key);
+        if (contexts.get(key) === ctx) { contexts.delete(key); contextHeadless.delete(key); }
         activePages.delete(key);
         purgeRegistryForAccount(key);
       }
@@ -1531,6 +1535,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       logger?.warn('关闭账号浏览器窗口失败', JSON.stringify({accountId: id, error: String(error?.message || error).slice(0, 300), sourceFile: 'src/main/browser.cjs', sourceFunction: 'closeContextOnly'}));
     }
     contexts.delete(id);
+    contextHeadless.delete(id);
     purgeRegistryForAccount(id);
     if (contexts.has(id)) closeResiduals.push(`账号 ${id} 的 context 关闭后仍在 contexts 里`);
     return true;
@@ -1768,8 +1773,32 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     cancelDelayedAutoClose(id, 'context-reused');
     const generation = generations.get(id) || 0;
     if (!allowDraft && hasDraft(id, excludingJob)) throw new UserActionError('这个账号有待确认的发布任务。请先回填链接、核查或取消任务，避免覆盖正在编辑的草稿。');
+    const wantHeadless = state().settings.showBrowserWindow === false;
     const existing = contexts.get(id);
-    if (existing) { try { existing.pages(); touchAccountWindow(id); return existing; } catch { contexts.delete(id); accountActivatedAt.delete(String(id)); } }
+    if (existing) {
+      let alive = false;
+      try { existing.pages(); alive = !isContextClosed(existing); } catch { alive = false; }
+      const existingHeadless = contextHeadless.get(id);
+      if (alive && existingHeadless !== undefined && existingHeadless !== wantHeadless) {
+        // V8.1.53: 浏览器“显示/隐藏窗口”设置已切换（如之前后台无头启动、现已重新开启可见窗口），
+        // 无法把已启动的无头 Chromium 直接变可见，必须先关闭旧模式窗口再按新模式重新启动！
+        logger?.info('浏览器显示模式已切换，正在关闭旧模式窗口并按新模式重新启动', JSON.stringify({accountId: id, previousHeadless: existingHeadless, wantHeadless, sourceFile: 'src/main/browser.cjs', sourceFunction: 'contextFor'}));
+        activePages.delete(id);
+        try { await closeContextAndBrowser(existing, {accountId: id, phase: 'switch-visibility-mode'}); } catch {}
+        if (contexts.get(id) === existing) contexts.delete(id);
+        contextHeadless.delete(id);
+        accountSessionState.delete(id);
+        accountActivatedAt.delete(String(id));
+        purgeRegistryForAccount(id);
+      } else if (alive) {
+        touchAccountWindow(id);
+        return existing;
+      } else {
+        contexts.delete(id);
+        contextHeadless.delete(id);
+        accountActivatedAt.delete(String(id));
+      }
+    }
     // V8.1.6 contextCap 的最终语义: contextCap == queue.maxBrowsers,
     // 只限制同时存在的 context 数 (每个 context 对应一个持久化浏览
     // 器), 不再用 Math.max(5, …) 绕过上限。若其他账号已完成任务正
@@ -1786,7 +1815,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       if (contexts.size >= contextCap) throw new UserActionError(`已有 ${contextCap} 个账号窗口，请先关闭空闲账号窗口。`);
     }
     const folder = profilePath(dataDir, id); fs.mkdirSync(folder, {recursive: true, mode: 0o700});
-    const options = {headless: state().settings.showBrowserWindow === false, chromiumSandbox: process.env.MUSE_DISABLE_CHROMIUM_SANDBOX === '1' ? false : true, viewport: {width: 1280, height: 900}, acceptDownloads: false, timeout: 30000};
+    const options = {headless: wantHeadless, chromiumSandbox: process.env.MUSE_DISABLE_CHROMIUM_SANDBOX === '1' ? false : true, viewport: {width: 1280, height: 900}, acceptDownloads: false, timeout: 30000};
     let context;
     if (launchContext) context = await launchContext(folder, options, id);
     else {
@@ -1797,11 +1826,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if (stopped || (generations.get(id) || 0) !== generation) { await context.close(); throw new TaskCanceled(); }
     context.setDefaultTimeout(7000);
     await installClickMarker(context, context.pages()[0], state().settings);
-    context.on('close', () => { cancelDelayedAutoClose(id); accountActivatedAt.delete(String(id)); if (contexts.get(id) === context) contexts.delete(id); });
+    context.on('close', () => { cancelDelayedAutoClose(id); accountActivatedAt.delete(String(id)); if (contexts.get(id) === context) { contexts.delete(id); contextHeadless.delete(id); } });
     if (typeof context.on === 'function') {
       try { context.on('page', () => touchAccountWindow(id)); } catch {}
     }
-    contexts.set(id, context); touchAccountWindow(id); return context;
+    contexts.set(id, context); contextHeadless.set(id, wantHeadless); touchAccountWindow(id);
+    if (!wantHeadless) { try { await context.pages()[0]?.bringToFront?.(); } catch {} }
+    return context;
   }
   async function openAccountPage(accountId, {allowDraft = true, fresh = false, taskId = '', jobId = '', kind = ''} = {}) {
     cancelDelayedAutoClose(accountId, 'open-account-page');
@@ -2609,6 +2640,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           logger?.info('发布后' + target.label + '显示检查', JSON.stringify({taskId: task.id, jobId: job.id, link, target: target.kind, ok: judgement.ok, found: judgement.found, warning: judgement.warning || undefined, error: judgement.error || undefined, detail: judgement.detail, sourceFile: 'src/main/browser.cjs', sourceFunction: 'runPostPublishDisplayChecks'}));
           continue;
         }
+        if (await expandSeeMoreInPage(page)) await sleep(300);
         const scan = await page.evaluate(articleScan);
         scan.currentURL = page.url();
         const judgement = assessPublishedDisplay({articles: Array.isArray(scan?.articles) ? scan.articles : [], link, pageEntity, caption});
@@ -3263,17 +3295,25 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   }
   async function inspectOpenedReelPage(page, pageEntity, caption, {isBrandNewId = false} = {}) {
     const snap = await page.evaluate(() => {
+      const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
+      const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
       const main = document.querySelector('[role="main"]') || document.body;
-      if (!main) return {mainLinks: [], mainText: ''};
+      const roots = [...dialogs, ...(main ? [main] : [])];
+      if (!roots.length) return {mainLinks: [], mainText: ''};
       const mainLinks = [];
-      for (const a of main.querySelectorAll('a[href]')) {
-        if (a.closest('[role="banner"], [role="navigation"]')) continue;
-        const h = String(a.href || '').trim();
-        if (h) mainLinks.push(h);
-        if (mainLinks.length >= 120) break;
+      const seenLinks = new Set();
+      const textParts = [];
+      for (const root of roots) {
+        for (const a of root.querySelectorAll('a[href]')) {
+          if (a.closest('[role="banner"], [role="navigation"]')) continue;
+          const h = String(a.href || '').trim();
+          if (h && !seenLinks.has(h)) { seenLinks.add(h); mainLinks.push(h); }
+          if (mainLinks.length >= 160) break;
+        }
+        const t = String(root.innerText || '').trim();
+        if (t) textParts.push(t.slice(0, 6000));
       }
-      const mainText = String(main.innerText || '').slice(0, 6000);
-      return {mainLinks, mainText};
+      return {mainLinks, mainText: textParts.join('\n').slice(0, 12000)};
     }).catch(() => ({mainLinks: [], mainText: ''}));
     return verifyReelDetailEvidence({mainLinks: snap.mainLinks, mainText: snap.mainText, pageEntity, caption, isBrandNewId});
   }
@@ -7475,6 +7515,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       closeStep.then(() => {
         if (contexts.get(accountId) === context) {
           contexts.delete(accountId);
+          contextHeadless.delete(accountId);
           accountSessionState.delete(accountId);
           purgeRegistryForAccount(accountId);
         }
@@ -7483,6 +7524,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         browserResult = await Promise.race([closeStep, timeout]);
       } finally { clearTimeout(timer); }
       contexts.delete(accountId);
+      contextHeadless.delete(accountId);
       accountSessionState.delete(accountId);
       purgeRegistryForAccount(accountId);
       // V8.1.6: 关闭后核对残留 —— context 关了但 map 里还在, 或
@@ -7504,6 +7546,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     } catch (error) {
       if (isContextClosed(context) && contexts.get(accountId) === context) {
         contexts.delete(accountId);
+        contextHeadless.delete(accountId);
         accountSessionState.delete(accountId);
         purgeRegistryForAccount(accountId);
       }
@@ -8619,10 +8662,51 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       }
       return {stopped: stoppedIds.length, taskIds: stoppedIds};
     },
+    async syncBrowserVisibility(showBrowserWindow) {
+      const wantHeadless = showBrowserWindow === false;
+      const closedAccounts = [];
+      for (const [accId, ctx] of [...contexts.entries()]) {
+        if (contextHeadless.get(accId) === wantHeadless) continue;
+        // 只立即关闭当前空闲（未在跑任务）的旧模式账号窗口；正在跑任务的账号会在下一次 contextFor 时自动按新模式重建。
+        if (isAccountBusyInQueue(accId)) continue;
+        cancelDelayedAutoClose(accId, 'visibility-mode-changed');
+        activePages.delete(accId);
+        try { await closeContextAndBrowser(ctx, {accountId: accId, phase: 'switch-visibility-mode'}); } catch {}
+        if (contexts.get(accId) === ctx) contexts.delete(accId);
+        contextHeadless.delete(accId);
+        accountSessionState.delete(accId);
+        accountActivatedAt.delete(String(accId));
+        purgeRegistryForAccount(accId);
+        closedAccounts.push(accId);
+      }
+      if (closedAccounts.length) {
+        logger?.info('已按最新显示设置关闭旧模式空闲浏览器窗口', JSON.stringify({wantHeadless, closedAccounts, sourceFile: 'src/main/browser.cjs', sourceFunction: 'syncBrowserVisibility'}));
+      }
+      return {wantHeadless, closedAccounts};
+    },
     async focus(id) {
-      account(id); cancelDelayedAutoClose(id, 'user-focused'); const context = contexts.get(id);
+      account(id); cancelDelayedAutoClose(id, 'user-focused'); let context = contexts.get(id);
       if (!context) throw new UserActionError('该账号没有正在运行的浏览器，请先点击“启动登录 / 验证”。');
-      if (state().settings.showBrowserWindow === false) throw new UserActionError('浏览器目前是后台模式；请先关闭账号窗口，在配置中心开启“显示浏览器”后重新启动。');
+      if (state().settings.showBrowserWindow === false) throw new UserActionError('浏览器目前是后台模式；请在配置中心开启“显示真实 Edge / Chrome 浏览器操作窗口”后再查看。');
+      if (contextHeadless.get(id) === true) {
+        if (isAccountBusyInQueue(id)) {
+          throw new UserActionError('该账号当前任务启动时处于隐藏模式，正在执行中无法直接弹出；等待本条任务完成后，下一条任务将自动显示浏览器窗口。');
+        }
+        const prevUrl = (() => {
+          try {
+            const ps = context.pages().filter(p => !p.isClosed?.());
+            const fb = ps.slice().reverse().find(p => officialFacebookURL(p.url()));
+            return fb ? fb.url() : FACEBOOK_HOME_URL;
+          } catch { return FACEBOOK_HOME_URL; }
+        })();
+        context = await contextFor(id, {allowDraft: true});
+        const newPage = await getPage(context, {fresh: false, accountId: id, kind: 'open'});
+        try { if (!officialFacebookURL(newPage.url())) await newPage.goto(prevUrl, {waitUntil: 'domcontentloaded', timeout: 30000}); } catch {}
+        touchAccountWindow(id);
+        await newPage.bringToFront();
+        await showVisualStep(newPage, '已切换为可见浏览器窗口并置于最前面', state().settings);
+        return {focused: true, relaunchedVisible: true};
+      }
       const pages = context.pages().filter(p => !p.isClosed?.());
       const current = activePages.get(id);
       const page = pages.includes(current) ? current : pages[pages.length - 1];
@@ -8852,14 +8936,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     async closeAccount(id) {
       account(id); try { clearTokenCache(); } catch {} cancelDelayedAutoClose(id, 'manual-close-account'); activePages.delete(id); for(const [jobId,draft] of draftPages)if(draft.accountId===id)draftPages.delete(jobId); for(const [jobId,info] of reviewWindows)if(info.accountId===id)reviewWindows.delete(jobId); generations.set(id, (generations.get(id) || 0) + 1);
       for (const task of tasks.values()) if (RUNNING.has(task.status) && (task.accountIds || [task.accountId]).includes(id)) service.cancel(task.id);
-      const context = contexts.get(id); if (context) { await closeContextAndBrowser(context, {accountId: id, phase: 'close-account'}); contexts.delete(id); }
+      const context = contexts.get(id); if (context) { await closeContextAndBrowser(context, {accountId: id, phase: 'close-account'}); contexts.delete(id); contextHeadless.delete(id); }
       purgeRegistryForAccount(id);
       return {closed: true};
     },
     async close() {
       stopped = true; try { clearTokenCache(); } catch {} cancelAllDelayedAutoCloses(); for (const task of tasks.values()) if (RUNNING.has(task.status)) task.cancelRequested = true;
       for (const entry of queue.drainWaiting()) { const task = tasks.get(entry.taskId); if (task) { change(task, {status: 'canceled', message: '软件已退出，任务未执行'}); if (task.type === 'publish') setJob(task.jobId, {status: 'paused', error: '软件退出前未执行'}); if (task.type === 'recheck-link') setJob(task.jobId, {status: 'needs_review', error: '软件退出前重新核查未执行，不会重发。'}); } }
-      await Promise.allSettled([...contexts.values()].map(context => context.close())); contexts.clear(); activePages.clear(); draftPages.clear(); pageRegistry.clear(); reviewWindows.clear();
+      await Promise.allSettled([...contexts.values()].map(context => context.close())); contexts.clear(); contextHeadless.clear(); activePages.clear(); draftPages.clear(); pageRegistry.clear(); reviewWindows.clear();
       if (inFlightTasks.size || inFlightFast.size) await Promise.race([Promise.allSettled([...inFlightTasks, ...inFlightFast]), delay(5000)]);
     },
     // Exposed for focused integration tests, not through the renderer bridge.

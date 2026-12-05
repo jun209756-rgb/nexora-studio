@@ -30,6 +30,7 @@
 
 const {scanEvidenceSummary, samePost} = require('./browser-selectors.cjs');
 const {pageAuthorMatches} = require('./browser-identity.cjs');
+const {captionsMatchForPublished} = require('./caption.cjs');
 const {assessColorBgCapability, assessColorBgDirectCapability, isColorBgJob, COLOR_BG_PUBLISH_METHOD, COLOR_BG_DIRECT_PUBLISH_METHOD, COLOR_BG_DIRECT_JOB_PUBLISH_METHOD, COLOR_BG_MANUAL_STATUS, COLOR_BG_MANUAL_STATUS_LABEL} = require('./color-bg-publish.cjs');
 
 // V8.1.8 任务阶段 (job.phase): preflight 发布前检查 -> publishing
@@ -499,7 +500,7 @@ function assessPublishedDisplay({articles = [], link = '', pageEntity = null, ca
   if (chosenIndex < 0) return {ok: false, found: false, detail, warning: 'display-not-visible-yet', error: '信息流里暂未看到刚发布的帖文（可能还在同步），请人工核对；已确认的发布结果不受影响。'};
   const article = list[chosenIndex];
   const authorOk = pageEntity ? pageAuthorMatches({authorLinks: article.authorLinks || [], authorNames: article.authorNames || [], canonical: ''}, pageEntity) : false;
-  const captionOk = caption ? String(article.body || '').trim() === String(caption || '').trim() : true;
+  const captionOk = caption ? captionsMatchForPublished(article.body || '', caption) : true;
   detail.authorOk = authorOk;
   detail.captionOk = captionOk;
   detail.imageCount = Array.isArray(article.images) ? article.images.length : 0;

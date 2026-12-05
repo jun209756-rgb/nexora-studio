@@ -382,7 +382,7 @@ test('V8.1.34: human-like session keep-alive, randomized 2-5 burst rotation, sch
 
 test('V8.1.34: static IPC, UI copy/analytics/AI-schedule, humanLikeSession setting, and version 8.1.34 checks', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.52');
+  assert.equal(pkg.version, '8.1.53');
 
   const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.cjs'), 'utf8');
   const main = fs.readFileSync(path.join(ROOT, 'src/main/main.cjs'), 'utf8');

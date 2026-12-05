@@ -1419,6 +1419,7 @@ function createDomain(store) {
       // V8.1.7 后台运行与托盘：缺省值按默认补齐；显式值只认布尔语义
       //（!==false 为开，===true 为开），非法值不抛错、回落到默认。
       if(s.settings.minimizeToTray===undefined)s.settings.minimizeToTray=true;else s.settings.minimizeToTray=s.settings.minimizeToTray!==false;
+      for(const key of ['showBrowserWindow','showClickIndicator','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost'])if(s.settings[key]!==undefined)s.settings[key]=s.settings[key]!==false;
       for(const key of ['closeToTray','openAtLogin','preventSleepWhenPending','defaultFbAiLabel','defaultWhatsappButton'])s.settings[key]=s.settings[key]===true;
       migrateZoomSettings(s.settings);
   s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);return s.settings;}); },

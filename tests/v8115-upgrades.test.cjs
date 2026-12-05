@@ -139,7 +139,7 @@ test('V8.1.15/V8.1.16: rebranded to Nexora Studio with zero native date/time inp
     assert.equal(src.includes('MUSE PUBLISH'), false, `${file} must not show old MUSE PUBLISH brand`);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.52');
+  assert.equal(pkg.version, '8.1.53');
   assert.equal(pkg.build.productName, 'Nexora Studio');
   assert.equal(pkg.build.nsis.shortcutName, 'Nexora Studio');
 });

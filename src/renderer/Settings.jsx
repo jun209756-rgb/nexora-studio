@@ -806,17 +806,18 @@ export function ConfigView({openModal, tabRequest}) {
           <div className="browser-automation-panel">
             <h3>浏览器操作可视化 · 账号与发布</h3>
             <p className="muted">设置保存在本机。浏览器可见时会展示真实页面，点击提示点不拦截鼠标，也不绕过 Facebook 验证。</p>
-            <Switch name="showBrowserWindow" defaultChecked={state.settings.showBrowserWindow!==false} label="显示真实 Edge / Chrome 浏览器操作窗口（推荐开启）"/>
-            <Switch name="showClickIndicator" defaultChecked={state.settings.showClickIndicator!==false} label="显示白色点击提示点（仅用于查看自动化动作）"/>
+            <Switch key={`showBrowserWindow-${state.settings.showBrowserWindow!==false}`} name="showBrowserWindow" defaultChecked={state.settings.showBrowserWindow!==false} label="显示真实 Edge / Chrome 浏览器操作窗口（推荐开启）" hint="改后立即保存；空闲的隐藏/后台窗口会自动关闭，下次执行任务时按新模式打开真实浏览器窗口。" onChange={e=>autoSave({showBrowserWindow:e.target.checked},{immediate:true})}/>
+            <Switch key={`showClickIndicator-${state.settings.showClickIndicator!==false}`} name="showClickIndicator" defaultChecked={state.settings.showClickIndicator!==false} label="显示白色点击提示点（仅用于查看自动化动作）" onChange={e=>autoSave({showClickIndicator:e.target.checked},{immediate:true})}/>
             <Field label="可视化动作间隔（毫秒）" hint="280 毫秒方便看清光标、点击与填写顺序；设为 0 可立即执行，最大 1200。"><input name="operationPaceMs" type="number" min="0" max="1200" step="20" defaultValue={state.settings.operationPaceMs??280} /></Field>
-            <Switch name="autoLoginOnTask" defaultChecked={state.settings.autoLoginOnTask!==false} label="开始排帖或采集时，自动验证账号登录并填写已授权的验证器代码"/>
-            <Switch name="autoSelectPageIdentity" defaultChecked={state.settings.autoSelectPageIdentity!==false} label="尝试切换到已绑定的专页身份；不能核实时停止发布"/>
-            <Switch name="warmUpBeforePost" defaultChecked={state.settings.warmUpBeforePost!==false} label="发帖前先真实浏览 Facebook 首页帖文养号（平滑滚屏、点开首页真实帖文阅读后返回；只看不点赞、不评论、不分享，30 分钟内做一次完整浏览）"/>
+            <Switch key={`autoLoginOnTask-${state.settings.autoLoginOnTask!==false}`} name="autoLoginOnTask" defaultChecked={state.settings.autoLoginOnTask!==false} label="开始排帖或采集时，自动验证账号登录并填写已授权的验证器代码" onChange={e=>autoSave({autoLoginOnTask:e.target.checked},{immediate:true})}/>
+            <Switch key={`autoSelectPageIdentity-${state.settings.autoSelectPageIdentity!==false}`} name="autoSelectPageIdentity" defaultChecked={state.settings.autoSelectPageIdentity!==false} label="尝试切换到已绑定的专页身份；不能核实时停止发布" onChange={e=>autoSave({autoSelectPageIdentity:e.target.checked},{immediate:true})}/>
+            <Switch key={`warmUpBeforePost-${state.settings.warmUpBeforePost!==false}`} name="warmUpBeforePost" defaultChecked={state.settings.warmUpBeforePost!==false} label="发帖前先真实浏览 Facebook 首页帖文养号（平滑滚屏、点开首页真实帖文阅读后返回；只看不点赞、不评论、不分享，30 分钟内做一次完整浏览）" onChange={e=>autoSave({warmUpBeforePost:e.target.checked},{immediate:true})}/>
+            {autoSaveHint&&<small className="muted auto-save-hint">{autoSaveHint}</small>}
             <DurationField label="发帖前浏览养号预设时长" hint="每次养号会在你预设的时长上下随机浮动约 ±25%，更接近真实人工浏览 Facebook 首页帖文；默认 45 秒，最大 30 分钟，0 表示跳过养号。" display={warmUpDuration} onDisplayChange={v=>{setWarmUpDuration(v);const ms=durationToMs(v);if(ms!=null)autoSave({warmUpDurationMs:ms});}} onCommit={v=>{const ms=durationToMs(v);if(ms==null){setWarmUpDuration(durationToDisplay(state.settings.warmUpDurationMs,V8111_DEFAULTS.warmUpDurationMs));setAutoSaveHint('养号时长无效，已恢复为已保存值。');return;}autoSave({warmUpDurationMs:ms},{immediate:true});}} maxMs={V8111_MAX.warmUpDurationMs}/>
             <Field label="浏览器程序路径（可选）" hint="留空自动查找已安装的 Microsoft Edge 或 Google Chrome。"><input name="browserPath" defaultValue={state.settings.browserPath||''} placeholder="例如 C:\Program Files\Google\Chrome\Application\chrome.exe"/></Field>
             <Field label="最大同时运行浏览器数量" hint="1–300，可手动输入；超出自动排队，同一账号同一时间只跑一个任务。改动立即生效，不用重启。"><input name="maxBrowsers" type="number" min="1" max="300" step="1" defaultValue={state.settings.maxBrowsers??2} /></Field>
             <small className="muted">任务完成后自动关闭浏览器位于第 1 项「发布任务设置」，在那里改后立即保存。</small>
-            <small>点击白点与动作提示只显示在 Facebook 浏览器中，不会展示密码、验证码或 API Key。更改“显示浏览器”后，请先关闭原账号窗口再重新启动；不会绕过人机验证。</small>
+            <small>点击白点与动作提示只显示在 Facebook 浏览器中，不会展示密码、验证码或 API Key。切换“显示真实 Edge / Chrome 浏览器操作窗口”后立即生效，并自动切换旧模式空闲窗口；不会绕过人机验证。</small>
           </div>
           <div className="row"><Button type="submit" variant="primary" disabled={saving}>{saving?'保存中…':'保存浏览器与并发设置'}</Button></div>
         </form>

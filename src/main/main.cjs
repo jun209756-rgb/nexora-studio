@@ -324,6 +324,9 @@ async function dispatch(method,p){
       // V8.1.7: 调度器总开关改后立即生效, 不重启。开启后立即 tick 一次;
       // 关闭后 tick 跳过派发 (getStatus 报 paused)。
       if(p.patch&&Object.hasOwn(p.patch,'schedulerEnabled')&&scheduler&&typeof scheduler.setEnabled==='function'){try{scheduler.setEnabled(saved.schedulerEnabled!==false);}catch(error){logger.error('scheduler toggle',error);}}
+      // V8.1.53: “显示真实 Edge / Chrome 浏览器操作窗口”切换后立即回收旧模式的空闲窗口，
+      // 防止之前后台无头启动的窗口残留导致重新开启后仍看不到真实浏览器。
+      if(p.patch&&Object.hasOwn(p.patch,'showBrowserWindow')&&browser&&typeof browser.syncBrowserVisibility==='function'){browser.syncBrowserVisibility(saved.showBrowserWindow!==false).catch(error=>{logger.error('browser visibility sync',error);});}
       // V8.1.7: 托盘 / 自启 / 防休眠改后立即生效，不重启。
       applyLoginItem(saved);evaluateSleepBlocker();updateTray();
       return saved;}
