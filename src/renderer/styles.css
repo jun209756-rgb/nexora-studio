@@ -814,7 +814,7 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .update-notes-box{margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#f8fafc;color:#334155;font-family:inherit;font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
 .update-prompt-banner{padding:11px 14px;border:1px solid #dbeafe;border-radius:12px;background:#f8fbff}
 
-/* V8.1.55: 本机 Google Chrome 配置文件导入列表 */
+/* V8.1.55 / V8.1.56: 本机 Chrome / Cookie 导入与缓存管理 */
 .chrome-profile-list{display:flex;flex-direction:column;gap:6px;max-height:250px;overflow:auto;padding:4px;border:1px solid var(--line,#e2e8f0);border-radius:11px;background:#fafcff}
 .chrome-profile-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:9px 12px;border:1px solid transparent;border-radius:9px;background:#fff;cursor:pointer;transition:border-color .14s,background .14s}
 .chrome-profile-item:hover{border-color:#bfdbfe;background:#f5f9ff}
@@ -822,3 +822,10 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .chrome-profile-meta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .chrome-profile-meta strong{font-size:13px;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chrome-profile-meta small{font-size:11.5px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cookie-textarea{font-family:Consolas,"SFMono-Regular",monospace;font-size:12px;line-height:1.55;min-height:130px}
+.import-mode-tabs{width:100%;display:flex}
+.import-mode-tabs button{flex:1}
+.cache-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.cache-box{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid var(--line,#e2e8f0);border-radius:12px;background:#fafcff}
+.cache-stats-row{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#475569;line-height:1.5}
+.cache-stats-row strong{color:#1e293b;font-weight:600}

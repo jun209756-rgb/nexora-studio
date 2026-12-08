@@ -641,6 +641,8 @@ function prepareEntity(kind,input,existing,settings=null) {
     else if(existing?.browserEngine==='chrome')row.browserEngine='chrome';
     if(input.chromeProfile!==undefined&&object(input.chromeProfile))row.chromeProfile={dirName:text(input.chromeProfile.dirName).slice(0,40),displayName:text(input.chromeProfile.displayName).slice(0,120),importedAt:text(input.chromeProfile.importedAt).slice(0,60)};
     else if(existing?.chromeProfile)row.chromeProfile=clone(existing.chromeProfile);
+    if(input.sessionImportedAt!==undefined)row.sessionImportedAt=text(input.sessionImportedAt).slice(0,60);
+    else if(existing?.sessionImportedAt)row.sessionImportedAt=existing.sessionImportedAt;
     row.name||=row.email;row.email??='';row.fbid??='';row.role=text(row.role??'');row.status||='not_verified';
     if(row.fbid&&!/^\d{1,30}$/.test(row.fbid))throw new Error('Facebook 账号 ID 应为数字。');
     if(existing&&(row.email!==existing.email||row.fbid!==existing.fbid))row.status='not_verified';

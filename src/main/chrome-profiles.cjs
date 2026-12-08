@@ -125,12 +125,35 @@ function profileCookiesFile(profileDir) {
   return '';
 }
 
+function detectAppBoundEncryption(localStateParsed, baseDir, platform = process.platform, env = process.env) {
+  const hasAbeKey = Boolean(
+    localStateParsed
+    && typeof localStateParsed === 'object'
+    && localStateParsed.os_crypt
+    && typeof localStateParsed.os_crypt === 'object'
+    && typeof localStateParsed.os_crypt.app_bound_encrypted_key === 'string'
+    && localStateParsed.os_crypt.app_bound_encrypted_key.trim().length > 0
+  );
+  const defaultDir = path.resolve(defaultChromeUserDataDir(platform, env));
+  const resolvedBase = path.resolve(String(baseDir || defaultDir));
+  const isDefaultChromeDir = platform === 'win32'
+    ? resolvedBase.toLowerCase() === defaultDir.toLowerCase()
+    : resolvedBase === defaultDir;
+  const appBoundEncrypted = platform === 'win32' && hasAbeKey;
+  return {
+    appBoundEncrypted,
+    isDefaultChromeDir,
+    cookiesMayRequireExport: appBoundEncrypted,
+  };
+}
+
 function listChromeProfiles({ userDataDir = '', platform = process.platform, env = process.env } = {}) {
   const baseDir = path.resolve(String(userDataDir || '').trim() || defaultChromeUserDataDir(platform, env));
   if (!fs.existsSync(baseDir) || !fs.statSync(baseDir).isDirectory()) {
-    return { userDataDir: baseDir, exists: false, hasLocalState: false, profiles: [] };
+    return { userDataDir: baseDir, exists: false, hasLocalState: false, appBoundEncrypted: false, isDefaultChromeDir: false, cookiesMayRequireExport: false, profiles: [] };
   }
   const localState = readLocalStateJson(baseDir);
+  const abe = detectAppBoundEncryption(localState.parsed, baseDir, platform, env);
   const infoCache = (localState.parsed && typeof localState.parsed === 'object' && localState.parsed.profile && typeof localState.parsed.profile.info_cache === 'object')
     ? localState.parsed.profile.info_cache
     : {};
@@ -171,6 +194,7 @@ function listChromeProfiles({ userDataDir = '', platform = process.platform, env
     userDataDir: baseDir,
     exists: true,
     hasLocalState: localState.exists,
+    ...abe,
     profiles,
   };
 }
@@ -195,10 +219,16 @@ function assertFileReadableNotLocked(filePath) {
   }
 }
 
-function shouldSkipFileName(name) {
+function isLevelDbStoragePath(relPath) {
+  const norm = String(relPath || '').replace(/\\/g, '/').toLowerCase();
+  return /(?:^|\/)(?:leveldb|indexeddb|local storage|session storage)(?:\/|$)/.test(norm);
+}
+
+function shouldSkipFileName(name, relPath = '') {
   const lower = String(name || '').toLowerCase();
   if (SKIP_FILE_NAMES.has(lower)) return true;
-  if (lower.endsWith('.tmp') || lower.endsWith('.log') || lower.endsWith('.old')) return true;
+  if (lower.endsWith('.tmp') || lower.endsWith('.old')) return true;
+  if (lower.endsWith('.log') && !isLevelDbStoragePath(relPath)) return true;
   return false;
 }
 
@@ -223,7 +253,7 @@ function copyProfileTree(srcDir, dstDir, stats, relPrefix = '') {
       continue;
     }
     if (!lst.isFile()) { stats.skippedFiles++; continue; }
-    if (shouldSkipFileName(entry.name)) { stats.skippedFiles++; continue; }
+    if (shouldSkipFileName(entry.name, relPath)) { stats.skippedFiles++; continue; }
     if (lst.size > MAX_SINGLE_COPY_BYTES) { stats.skippedFiles++; continue; }
     try {
       fs.copyFileSync(srcPath, dstPath);
@@ -295,6 +325,7 @@ function importChromeProfileToAccount({
   if (cookiesFile) assertFileReadableNotLocked(cookiesFile);
 
   const localState = readLocalStateJson(baseDir);
+  const abe = detectAppBoundEncryption(localState.parsed, baseDir, platform, env);
   const infoMeta = localState.parsed?.profile?.info_cache?.[dirName] || {};
   const displayName = String(infoMeta.name || infoMeta.shortcut_name || infoMeta.gaia_name || dirName).trim() || dirName;
 
@@ -339,6 +370,7 @@ function importChromeProfileToAccount({
       targetProfileDir: resolvedTarget,
       hasLocalState: localState.exists,
       hasCookies: Boolean(cookiesFile),
+      ...abe,
       copiedFiles: stats.copiedFiles,
       copiedBytes: stats.copiedBytes,
       skippedFiles: stats.skippedFiles,
@@ -355,6 +387,7 @@ module.exports = {
   defaultChromeUserDataDir,
   validateChromeProfileDirName,
   compareProfileDirNames,
+  detectAppBoundEncryption,
   listChromeProfiles,
   importChromeProfileToAccount,
 };

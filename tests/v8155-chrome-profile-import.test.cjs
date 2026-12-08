@@ -15,11 +15,11 @@ const { discoverBrowser, findChromeExecutable } = require('../src/main/browser.c
 const { openStore } = require('../src/main/store.cjs');
 const { createDomain } = require('../src/main/domain.cjs');
 
-test('V8.1.55: version is 8.1.55', () => {
-  assert.equal(pkg.version, '8.1.55');
+test('V8.1.56: version is 8.1.56', () => {
+  assert.equal(pkg.version, '8.1.56');
 });
 
-test('V8.1.55: validateChromeProfileDirName enforces strict allowlist and natural sort', () => {
+test('V8.1.56: validateChromeProfileDirName enforces strict allowlist and natural sort', () => {
   assert.equal(validateChromeProfileDirName('Default'), 'Default');
   assert.equal(validateChromeProfileDirName('Profile 1'), 'Profile 1');
   assert.equal(validateChromeProfileDirName('Profile 48'), 'Profile 48');
@@ -32,7 +32,7 @@ test('V8.1.55: validateChromeProfileDirName enforces strict allowlist and natura
   assert.deepEqual(sorted, ['Default', 'Profile 1', 'Profile 2', 'Profile 10', 'Profile 48']);
 });
 
-test('V8.1.55: listChromeProfiles discovers profiles and importChromeProfileToAccount safely copies session while skipping caches', () => {
+test('V8.1.56: listChromeProfiles discovers profiles and importChromeProfileToAccount safely copies session while skipping caches', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8155-chrome-'));
   try {
     const fakeUserData = path.join(root, 'User Data');
@@ -117,7 +117,7 @@ test('V8.1.55: listChromeProfiles discovers profiles and importChromeProfileToAc
   }
 });
 
-test('V8.1.55: discoverBrowser prefers chrome.exe when preferChrome=true for Chrome-imported accounts', () => {
+test('V8.1.56: discoverBrowser prefers chrome.exe when preferChrome=true for Chrome-imported accounts', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8155-bin-'));
   try {
     const pf = path.join(root, 'ProgramFiles');
@@ -139,7 +139,7 @@ test('V8.1.55: discoverBrowser prefers chrome.exe when preferChrome=true for Chr
   }
 });
 
-test('V8.1.55: domain preserves browserEngine and chromeProfile metadata across edits; IPC and UI are wired', async () => {
+test('V8.1.56: domain preserves browserEngine and chromeProfile metadata across edits; IPC and UI are wired', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8155-dom-'));
   let store = null;
   try {

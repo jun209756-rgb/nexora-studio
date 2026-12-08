@@ -8,6 +8,7 @@ const {CREATE_POST_LABELS, SUBMIT_LABELS, findControlByText, dismissInterruption
 const fs = require('node:fs');
 const os = require('node:os');
 const {createBrowserQueue, clampMaxBrowsers} = require('./browser-queue.cjs');
+const {parseFacebookCookies} = require('./cookie-import.cjs');
 const path = require('node:path');
 const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFromURL, groupKnownOwners, onPublishTarget, scanComposer} = require('./browser-identity.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
@@ -8962,6 +8963,109 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       return {taskId: id, status: task.status};
     },
     isAccountBusy(id) { return isAccountBusyInQueue(id); },
+    // V8.1.56: 通过 Playwright 官方 context.addCookies() 将用户从 Chrome 导出的
+    // Facebook Cookie 直接写入软件独立账号目录（profiles/account-<hash>）并落地持久化。
+    // 彻底绕开新版 Windows Chrome (127/136+) 默认目录 App-Bound Encryption (v20) 限制，
+    // 无需重输密码或二步验证，导入后 FB 直接在线且永久保存在软件自己的账号目录中。
+    async importCookies(id, rawInput, {openAfter = true, verify = true} = {}) {
+      const acc = account(id);
+      if (isAccountBusyInQueue(id)) {
+        throw new UserActionError('该账号当前正在执行浏览器任务，请等待任务结束或先暂停后再导入 Cookie。');
+      }
+      const parsed = parseFacebookCookies(rawInput);
+      const context = await contextFor(id, {allowDraft: true, bypassCap: true});
+      if (typeof context.clearCookies === 'function') {
+        try { await context.clearCookies({domain: 'facebook.com'}); } catch {}
+      }
+      await context.addCookies(parsed.cookies);
+      let verified = false;
+      let status = 'verified';
+      let message = `已成功写入 ${parsed.cookies.length} 条 Facebook Cookie 到软件独立账号目录。`;
+      let identityMatched = null;
+      if (verify !== false) {
+        const page = await getPage(context, {fresh: false, accountId: id, kind: 'open'});
+        try {
+          await page.goto(FACEBOOK_HOME_URL, {waitUntil: 'domcontentloaded', timeout: 45000});
+          await sleep(1200);
+          const inspected = await inspectLogin(page, acc.fbid || parsed.cUser).catch(() => null);
+          const liveCookies = await context.cookies('https://www.facebook.com').catch(() => []);
+          const liveCUser = String(liveCookies.find(c => c.name === 'c_user')?.value || '').trim();
+          const curUrl = pageUrlOf(page);
+          const onLoginOrCheckpoint = /\/(?:login|checkpoint|recover)(?:\/|$|\?)/i.test(curUrl);
+          if (inspected?.state === 'account_restricted') {
+            verified = false;
+            status = 'account_restricted';
+            message = inspected.message || 'Facebook 提示该账号受限或需要身份确认，请在打开的浏览器窗口中查看。';
+          } else if (inspected?.state === 'logged_in' || (liveCUser && !onLoginOrCheckpoint && inspected?.state !== 'login' && inspected?.state !== 'checkpoint')) {
+            verified = true;
+            status = 'verified';
+            identityMatched = Boolean(liveCUser && (!acc.fbid || liveCUser === String(acc.fbid)));
+            message = `Cookie 导入成功并验证在线（FB ID: ${liveCUser || parsed.cUser}），以后打开无需重新登录。`;
+          } else {
+            verified = false;
+            status = 'needs_user';
+            message = inspected?.message || 'Cookie 已写入软件独立目录，但 Facebook 显示需要重新登录或安全验证（可能该 Cookie 已失效或被退出登录）。';
+          }
+          if (openAfter && state().settings.showBrowserWindow !== false) {
+            touchAccountWindow(id);
+            await page.bringToFront().catch(() => {});
+            await showVisualStep(page, verified ? 'Cookie 导入成功：Facebook 已在线，无需重新登录' : 'Cookie 已写入：请查看当前 Facebook 页面提示', state().settings);
+          }
+        } catch (err) {
+          if (isTargetClosedError(err)) {
+            verified = false;
+            status = 'needs_user';
+            message = 'Cookie 已写入软件独立目录，但验证过程中浏览器窗口被关闭。';
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        verified = true;
+        status = 'verified';
+        identityMatched = !acc.fbid || String(acc.fbid) === parsed.cUser;
+      }
+      store.update('导入 Facebook 登录会话', s => {
+        const row = s.accounts.find(a => a.id === id);
+        if (!row) return;
+        if (!row.fbid && parsed.cUser) row.fbid = parsed.cUser;
+        row.sessionImportedAt = stamp();
+      });
+      updateAccount(id, {verified, status, message, identityMatched});
+      if (!openAfter) {
+        try {
+          activePages.delete(id);
+          await closeContextAndBrowser(context, {accountId: id, phase: 'cookie-import-close'});
+          if (contexts.get(id) === context) contexts.delete(id);
+          contextHeadless.delete(id);
+          purgeRegistryForAccount(id);
+        } catch {}
+      }
+      logger?.info('导入 Facebook Cookie 完成', JSON.stringify({
+        accountId: id,
+        format: parsed.format,
+        cookieCount: parsed.cookies.length,
+        skippedNonFacebook: parsed.skippedNonFacebook,
+        skippedExpired: parsed.skippedExpired,
+        verified,
+        openAfter: Boolean(openAfter),
+        sourceFile: 'src/main/browser.cjs',
+        sourceFunction: 'importCookies',
+      }));
+      return {
+        imported: true,
+        accountId: id,
+        fbid: parsed.cUser,
+        cookieCount: parsed.cookies.length,
+        format: parsed.format,
+        skippedNonFacebook: parsed.skippedNonFacebook,
+        skippedExpired: parsed.skippedExpired,
+        verified,
+        status,
+        message,
+        profileDir: profilePath(dataDir, id),
+      };
+    },
     async closeAccount(id) {
       account(id); try { clearTokenCache(); } catch {} cancelDelayedAutoClose(id, 'manual-close-account'); activePages.delete(id); for(const [jobId,draft] of draftPages)if(draft.accountId===id)draftPages.delete(jobId); for(const [jobId,info] of reviewWindows)if(info.accountId===id)reviewWindows.delete(jobId); generations.set(id, (generations.get(id) || 0) + 1);
       for (const task of tasks.values()) if (RUNNING.has(task.status) && (task.accountIds || [task.accountId]).includes(id)) service.cancel(task.id);

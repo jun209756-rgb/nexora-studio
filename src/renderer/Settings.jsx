@@ -75,7 +75,7 @@ const SETTINGS_TABS=[
   {id:'google',num:3,label:'Google 表格与网盘'},
   {id:'ai',num:4,label:'AI 与接口密钥'},
   {id:'display',num:5,label:'界面与显示'},
-  {id:'backup',num:6,label:'备份、更新与诊断'},
+  {id:'backup',num:6,label:'备份、缓存与更新'},
 ];
 // 任务中心资源状态（约定通道 queue:status，主进程已提供；浏览器预览
 // 中不可用时显示占位说明）。
@@ -572,6 +572,136 @@ function SoftwareUpdateCard() {
   </Card>;
 }
 
+function formatCacheBytes(bytes){
+  const n=Math.max(0,Number(bytes)||0);
+  if(n<1024)return `${n} B`;
+  if(n<1024*1024)return `${(n/1024).toFixed(1)} KB`;
+  if(n<1024*1024*1024)return `${(n/(1024*1024)).toFixed(2)} MB`;
+  return `${(n/(1024*1024*1024)).toFixed(2)} GB`;
+}
+
+// V8.1.56: 缓存位置查看与安全孤立缓存清理卡片（仅清理已删除帖文库与已删除账号浏览器，绝不触碰软件内现存数据）。
+function CacheStorageCard(){
+  const {call,run,confirm,notify}=useMuse();
+  const [scan,setScan]=useState(null);
+  const [loading,setLoading]=useState(false);
+  const [cleaningScope,setCleaningScope]=useState('');
+  const [scanError,setScanError]=useState('');
+
+  const refreshScan=useCallback(async()=>{
+    setLoading(true);
+    setScanError('');
+    try{
+      const res=await call('cache:scan',{});
+      setScan(res||null);
+    }catch(e){
+      setScanError(e.message||'扫描缓存目录失败');
+    }finally{
+      setLoading(false);
+    }
+  },[call]);
+
+  useEffect(()=>{refreshScan();},[refreshScan]);
+
+  const mediaInfo=scan?.media||{};
+  const profilesInfo=scan?.profiles||{};
+  const totalReclaimBytes=Number(scan?.totals?.reclaimableBytes)||0;
+  const mediaOrphanCount=(Number(mediaInfo.orphanFiles)||0)+(Number(mediaInfo.orphanIndexEntries)||0);
+  const profileOrphanCount=Number(profilesInfo.orphanDirs)||0;
+  const hasAnyReclaimable=mediaOrphanCount>0||profileOrphanCount>0;
+
+  async function handleClean(scope){
+    if(cleaningScope)return;
+    const scopeTitle=scope==='media'?'仅清理已删除帖文的孤立缓存':scope==='profiles'?'仅清理已删除账号的残留浏览器目录':'一键安全清理全部孤立缓存';
+    const detailLines=[];
+    if(scope==='all'||scope==='media'){
+      detailLines.push(`• 帖文与素材缓存：将清理 ${mediaInfo.orphanFiles||0} 个已删除帖文的残留文件（${formatCacheBytes(mediaInfo.orphanBytes)}）${mediaInfo.orphanIndexEntries?`及 ${mediaInfo.orphanIndexEntries} 条无效索引`:''}；软件内现存 ${mediaInfo.activeFiles||0} 个素材文件（${formatCacheBytes(mediaInfo.activeBytes)}）受保护不会被清理。`);
+    }
+    if(scope==='all'||scope==='profiles'){
+      detailLines.push(`• 账号浏览器缓存：将清理 ${profilesInfo.orphanDirs||0} 个已删除账号的残留浏览器目录（${formatCacheBytes(profilesInfo.orphanBytes)}）；软件内现存 ${profilesInfo.activeDirs||0} 个账号浏览器目录（${formatCacheBytes(profilesInfo.activeBytes)}）受保护不会被清理。`);
+    }
+    const ok=await confirm(
+      `${detailLines.join('\n')}\n\n确认执行安全清理吗？`,
+      {title:scopeTitle,confirmLabel:'确认安全清理',danger:true}
+    );
+    if(!ok)return;
+    setCleaningScope(scope);
+    try{
+      const res=await call('cache:clean',{scope});
+      if(res?.after)setScan(res.after);
+      else await refreshScan();
+      const parts=[];
+      if(res?.mediaRemovedFiles)parts.push(`清理 ${res.mediaRemovedFiles} 个孤立素材文件`);
+      if(res?.mediaRemovedIndexRows)parts.push(`移除 ${res.mediaRemovedIndexRows} 条无效素材索引`);
+      if(res?.profilesRemovedDirs)parts.push(`清理 ${res.profilesRemovedDirs} 个已删除账号浏览器目录`);
+      const freed=formatCacheBytes(res?.totalFreedBytes||0);
+      const skipNote=res?.skipped?.length?`（另有 ${res.skipped.length} 项被系统占用暂时跳过）`:'';
+      notify(parts.length?`清理完成：${parts.join('、')}，共释放 ${freed}${skipNote}`:`当前没有可清理的孤立缓存${skipNote}`);
+    }catch(e){
+      notify(e.message||'清理缓存失败','error');
+    }finally{
+      setCleaningScope('');
+    }
+  }
+
+  return <Card
+    title="缓存位置查看与安全一键清理"
+    description="直接打开本机帖文缓存和账号浏览器缓存路径；一键清理仅删除「已删除帖文库」与「已删除账号」留下的残留文件，软件内还在使用的帖文和账号绝对受保护不误伤。"
+    actions={<div className="row wrap" style={{gap:8}}>
+      <Button icon="refresh" variant="small ghost" disabled={loading||!!cleaningScope} onClick={refreshScan}>{loading?'扫描中…':'刷新扫描'}</Button>
+      <Button icon="trash" variant="primary small" disabled={loading||!!cleaningScope||!hasAnyReclaimable} onClick={()=>handleClean('all')}>
+        {cleaningScope==='all'?'正在安全清理…':hasAnyReclaimable?`一键清理孤立缓存（释放 ${formatCacheBytes(totalReclaimBytes)}）`:'暂无可清理残留'}
+      </Button>
+    </div>}
+  >
+    <div className="pad stack">
+      {scanError&&<Note tone="warning">{scanError}</Note>}
+      <div className="cache-grid">
+        <div className="cache-box">
+          <div className="row wrap" style={{gap:6}}>
+            <Icon name="image" size={18}/>
+            <strong>帖文与素材缓存路径</strong>
+            <span className="spacer"/>
+            <Badge tone={mediaOrphanCount>0?'orange':'green'}>{mediaOrphanCount>0?`可清理 ${formatCacheBytes(mediaInfo.orphanBytes)}`:'无孤立残留'}</Badge>
+          </div>
+          <code className="path-box">{mediaInfo.path||'通过桌面程序打开后显示实际目录'}</code>
+          <div className="cache-stats-row">
+            <span><strong>软件内保留（不清理）</strong>：{mediaInfo.activeFiles??'—'} 个文件 · {formatCacheBytes(mediaInfo.activeBytes)}</span>
+            <span><strong>已删除帖文残留</strong>：{mediaInfo.orphanFiles??'—'} 个文件 · {formatCacheBytes(mediaInfo.orphanBytes)}{mediaInfo.orphanIndexEntries?`（含 ${mediaInfo.orphanIndexEntries} 条残留索引）`:''}</span>
+          </div>
+          <div className="row wrap" style={{gap:8}}>
+            <Button icon="folder" variant="small" onClick={()=>run('cache:open',{kind:'media'},'已在文件管理器中打开帖文缓存目录')}>打开帖文缓存路径</Button>
+            <Button icon="trash" variant="small ghost danger" disabled={loading||!!cleaningScope||mediaOrphanCount===0} onClick={()=>handleClean('media')}>
+              {cleaningScope==='media'?'清理中…':'仅清理已删除帖文缓存'}
+            </Button>
+          </div>
+        </div>
+
+        <div className="cache-box">
+          <div className="row wrap" style={{gap:6}}>
+            <Icon name="globe" size={18}/>
+            <strong>账号浏览器缓存路径</strong>
+            <span className="spacer"/>
+            <Badge tone={profileOrphanCount>0?'orange':'green'}>{profileOrphanCount>0?`可清理 ${profileOrphanCount} 个 · ${formatCacheBytes(profilesInfo.orphanBytes)}`:'无孤立残留'}</Badge>
+          </div>
+          <code className="path-box">{profilesInfo.path||'通过桌面程序打开后显示实际目录'}</code>
+          <div className="cache-stats-row">
+            <span><strong>现存账号保留（不清理）</strong>：{profilesInfo.activeDirs??'—'} 个浏览器目录（对应 {profilesInfo.activeAccounts??'—'} 个账号）· {formatCacheBytes(profilesInfo.activeBytes)}</span>
+            <span><strong>已删除账号残留</strong>：{profilesInfo.orphanDirs??'—'} 个残留目录 · {formatCacheBytes(profilesInfo.orphanBytes)}</span>
+          </div>
+          <div className="row wrap" style={{gap:8}}>
+            <Button icon="folder" variant="small" onClick={()=>run('cache:open',{kind:'profiles'},'已在文件管理器中打开账号浏览器缓存目录')}>打开浏览器缓存路径</Button>
+            <Button icon="trash" variant="small ghost danger" disabled={loading||!!cleaningScope||profileOrphanCount===0} onClick={()=>handleClean('profiles')}>
+              {cleaningScope==='profiles'?'清理中…':'仅清理已删除账号浏览器'}
+            </Button>
+          </div>
+        </div>
+      </div>
+      <Note>安全保护机制：清理前会实时比对当前工作区的全部帖文、排帖任务、发布记录、养号素材、头像与背景图库，以及账号管理中所有现存账号；仍在软件内的素材和现存账号浏览器目录绝不会被清理。</Note>
+    </div>
+  </Card>;
+}
+
 export function ConfigView({openModal, tabRequest}) {
   const {state,info,secretStatus,perform,run,notify,confirm}=useMuse();
   const [saving,setSaving]=useState(false);
@@ -928,9 +1058,10 @@ export function ConfigView({openModal, tabRequest}) {
           </form>
         </Card>
       </Card>}
-      {activeTab==='backup'&&<Card title={groupTitle(6,'数据备份、在线更新与错误诊断')} description="在线检查并升级新版本；资料、设置、排帖、记录和素材可以一起导出。">
+      {activeTab==='backup'&&<Card title={groupTitle(6,'数据备份、缓存管理、在线更新与错误诊断')} description="在线检查并升级新版本；查看与安全清理孤立缓存；资料、设置、排帖、记录和素材可以一起导出。">
         <div className="pad stack">
           <SoftwareUpdateCard/>
+          <CacheStorageCard/>
           <Card title="官方在线图文使用教程" description="涵盖从安装配置、账号/专页/小组池、6 大发布模式与合成图、全自动排帖、个人号养号、数据采集到 AI 洞察的全模块真实界面截图教程，并提供 PDF 手册下载。" actions={<Badge tone="blue">在线文档</Badge>}>
             <div className="pad row wrap" style={{gap:10}}>
               <div className="spacer" style={{minWidth:260}}>

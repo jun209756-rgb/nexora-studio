@@ -137,13 +137,15 @@ function AccountNoteInline({account, editingId, draft, onStart, onChange, onSave
   </button>;
 }
 
-// V8.1.55: 从本机 Google Chrome 选择已登录的 Profile（例如 Profile 48）安全克隆到本软件账号目录。
-function ChromeProfileImportModal({ initialAccount = null, onClose }) {
+// V8.1.55 / V8.1.56: 免重登导入弹窗（Tab 1: 导入 Facebook Cookie 免重登 · 推荐；Tab 2: 克隆本机 Chrome Profile 目录）。
+function ChromeProfileImportModal({ initialAccount = null, initialTab = 'cookie', onClose }) {
   const { state, call, run, perform, notify } = useMuse();
+  const [tab, setTab] = useState(initialTab === 'chrome' ? 'chrome' : 'cookie');
   const [loading, setLoading] = useState(true);
   const [scanError, setScanError] = useState('');
   const [userDataDir, setUserDataDir] = useState('');
   const [chromeInstalled, setChromeInstalled] = useState(true);
+  const [appBoundEncrypted, setAppBoundEncrypted] = useState(false);
   const [profiles, setProfiles] = useState([]);
   const [profileQuery, setProfileQuery] = useState('');
   const [selectedDirName, setSelectedDirName] = useState('');
@@ -153,6 +155,10 @@ function ChromeProfileImportModal({ initialAccount = null, onClose }) {
   const [nameTouched, setNameTouched] = useState(false);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState(null);
+  // Cookie 免重登导入状态
+  const [cookieText, setCookieText] = useState('');
+  const [cookieFileName, setCookieFileName] = useState('');
+  const [openAfterCookie, setOpenAfterCookie] = useState(true);
 
   async function scanProfiles(dirOverride = '') {
     setLoading(true);
@@ -161,6 +167,7 @@ function ChromeProfileImportModal({ initialAccount = null, onClose }) {
       const res = await call('accounts:chrome-profiles', dirOverride ? { userDataDir: dirOverride } : {});
       setUserDataDir(res?.userDataDir || '');
       setChromeInstalled(res?.chromeInstalled !== false);
+      setAppBoundEncrypted(Boolean(res?.appBoundEncrypted));
       const list = Array.isArray(res?.profiles) ? res.profiles : [];
       setProfiles(list);
       if (list.length) {
@@ -185,6 +192,7 @@ function ChromeProfileImportModal({ initialAccount = null, onClose }) {
       if (!res || res.canceled) return;
       setUserDataDir(res.userDataDir || '');
       setChromeInstalled(res.chromeInstalled !== false);
+      setAppBoundEncrypted(Boolean(res.appBoundEncrypted));
       const list = Array.isArray(res.profiles) ? res.profiles : [];
       setProfiles(list);
       setScanError('');
@@ -195,6 +203,16 @@ function ChromeProfileImportModal({ initialAccount = null, onClose }) {
       } else {
         setSelectedDirName('');
       }
+    } catch (e) { notify(e.message, 'error'); }
+  }
+
+  async function pickCookieFile() {
+    try {
+      const res = await call('accounts:pick-cookie-file', {});
+      if (!res || res.canceled) return;
+      setCookieText(res.text || '');
+      setCookieFileName(res.fileName || '');
+      notify(`已载入 Cookie 文件：${res.fileName || '已选择'}`);
     } catch (e) { notify(e.message, 'error'); }
   }
 
@@ -213,7 +231,32 @@ function ChromeProfileImportModal({ initialAccount = null, onClose }) {
     }
   }
 
-  async function handleImport() {
+  async function handleImportCookies() {
+    if (importing) return;
+    if (!cookieText.trim()) { notify('请先粘贴从 Chrome 导出的 Facebook Cookie，或点击“选择 JSON / TXT 文件”', 'warn'); return; }
+    if (targetMode === 'existing' && !targetAccountId) { notify('请选择要导入到的软件账号，或切换到“新建账号并导入”', 'warn'); return; }
+    if (targetMode === 'new' && !newAccountName.trim()) { notify('请填写新建账号名称', 'warn'); return; }
+    setImporting(true);
+    try {
+      const res = await perform('accounts:import-cookies', {
+        accountId: targetMode === 'existing' ? targetAccountId : '',
+        createNew: targetMode === 'new',
+        accountName: targetMode === 'new' ? newAccountName.trim() : '',
+        cookieText,
+        openAfter: openAfterCookie,
+        verify: true,
+      }, '');
+      setCookieText('');
+      setResult({ kind: 'cookie', ...res });
+      notify(res?.verified ? `Cookie 导入成功！账号「${res.accountName}」已直接登录 Facebook` : (res?.message || 'Cookie 已写入独立账号目录'));
+    } catch (e) {
+      notify(e.message, 'error');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function handleImportChromeProfile() {
     if (importing) return;
     if (!selectedDirName) { notify('请先选择一个 Chrome 配置文件（例如 Profile 48）', 'warn'); return; }
     if (targetMode === 'existing' && !targetAccountId) { notify('请选择要导入到的软件账号，或切换到“新建账号并导入”', 'warn'); return; }
@@ -228,8 +271,8 @@ function ChromeProfileImportModal({ initialAccount = null, onClose }) {
         userDataDir,
         profileDirName: selectedDirName,
       }, '');
-      setResult(res);
-      notify(`已将 Chrome「${res?.dirName || selectedDirName}」导入到本软件账号目录`);
+      setResult({ kind: 'chrome', ...res });
+      notify(`已将 Chrome「${res?.dirName || selectedDirName}」复制到本软件账号目录`);
     } catch (e) {
       notify(e.message, 'error');
     } finally {
@@ -238,81 +281,146 @@ function ChromeProfileImportModal({ initialAccount = null, onClose }) {
   }
 
   return <Modal
-    title="从本机 Google Chrome 导入已登录配置"
-    description="选择你电脑 Chrome 中已登录 Facebook 的分身编号（例如 Profile 48），安全复制到本软件的独立账号目录中；后续直接用本软件启动该账号即可免重复登录，也可随时打开账号目录。"
+    title="导入 Facebook 已登录会话（免重新登录）"
+    description="把已登录的 Facebook 会话写入本软件自己的独立账号目录（profiles/account-*），后续启动直接在线、无需重复输入密码和二步验证，也可随时点击「打开路径」查看目录。"
     wide
     onClose={onClose}
   >
     <div className="stack">
       {result ? (
-        <>
-          <Note tone="success">
-            已将 Chrome <strong>{result.dirName}{result.displayName && result.displayName !== result.dirName ? `（${result.displayName}）` : ''}</strong> 的登录会话复制到本软件独立账号目录，账号 <strong>{result.accountName}</strong> 已自动绑定使用本机 Google Chrome 启动。
-          </Note>
-          <Field label="本软件账号独立目录路径">
-            <div className="row wrap" style={{gap: 8}}>
-              <code className="path-box break-all" style={{flex: 1}}>{result.profileDir}</code>
-              <Button icon="folder" variant="small" onClick={() => run('accounts:reveal-profile', { id: result.accountId }, '已在文件管理器中打开账号配置目录')}>打开目录</Button>
+        result.kind === 'cookie' ? (
+          <>
+            <Note tone={result.verified ? 'success' : 'warning'}>
+              {result.verified
+                ? <>账号 <strong>{result.accountName}</strong>（FB ID: <code>{result.fbid}</code>）已通过 Cookie 导入并验证 <strong>Facebook 在线</strong>！已写入 {result.cookieCount} 条 Facebook Cookie 到本软件独立账号目录，以后打开无需重新登录。</>
+                : <>{result.message || 'Cookie 已写入本软件独立账号目录，请在浏览器窗口确认 Facebook 登录状态。'}</>}
+            </Note>
+            <Field label="本软件账号独立目录路径">
+              <div className="row wrap" style={{gap: 8}}>
+                <code className="path-box break-all" style={{flex: 1}}>{result.profileDir}</code>
+                <Button icon="folder" variant="small" onClick={() => run('accounts:reveal-profile', { id: result.accountId }, '已在文件管理器中打开账号配置目录')}>打开目录</Button>
+              </div>
+            </Field>
+            <div className="row wrap" style={{gap: 8, marginTop: 6}}>
+              <Button icon="globe" variant="primary" onClick={() => { run('accounts:open', { id: result.accountId, url: 'https://www.facebook.com/' }); onClose(); }}>打开 Facebook 浏览器</Button>
+              <Button icon="folder" variant="ghost" onClick={() => run('accounts:reveal-profile', { id: result.accountId }, '已打开账号配置目录')}>打开账号目录</Button>
+              <span className="spacer"/>
+              <Button variant="ghost" onClick={onClose}>完成</Button>
             </div>
-          </Field>
-          <small className="muted">
-            已复制 {result.copiedFiles || 0} 个会话文件（约 {Math.max(1, Math.round((result.copiedBytes || 0) / 1024 / 1024))} MB），原 Chrome 目录未被修改。你现在可以照常打开电脑上的 Chrome，也可以直接用本软件打开或验证该账号。
-          </small>
-          <div className="row wrap" style={{gap: 8, marginTop: 6}}>
-            <Button icon="play" variant="primary" onClick={() => { run('accounts:login', { id: result.accountId }, '已使用导入的 Chrome 配置启动验证'); onClose(); }}>立即打开浏览器验证登录</Button>
-            <Button icon="globe" onClick={() => { run('accounts:open', { id: result.accountId, url: 'https://www.facebook.com/' }); onClose(); }}>直接打开浏览器</Button>
-            <Button icon="folder" variant="ghost" onClick={() => run('accounts:reveal-profile', { id: result.accountId }, '已打开账号配置目录')}>打开账号目录</Button>
-            <span className="spacer"/>
-            <Button variant="ghost" onClick={onClose}>完成</Button>
-          </div>
-        </>
+          </>
+        ) : (
+          <>
+            <Note tone={result.appBoundEncrypted ? 'warning' : 'success'}>
+              {result.appBoundEncrypted
+                ? <>已将 Chrome <strong>{result.dirName}</strong> 目录复制到本软件账号 <strong>{result.accountName}</strong>。注意：该 Chrome 启用了 Windows App-Bound Encryption (v20) 加密保护，离开默认目录后 Chrome 不会自动解密旧 Cookie；如果打开后仍提示登录 Facebook，请点击下方「补充导入 Cookie（免重登）」即可立刻在线！</>
+                : <>已将 Chrome <strong>{result.dirName}{result.displayName && result.displayName !== result.dirName ? `（${result.displayName}）` : ''}</strong> 的登录会话复制到本软件独立账号目录，账号 <strong>{result.accountName}</strong> 已绑定使用本机 Google Chrome 启动。</>}
+            </Note>
+            <Field label="本软件账号独立目录路径">
+              <div className="row wrap" style={{gap: 8}}>
+                <code className="path-box break-all" style={{flex: 1}}>{result.profileDir}</code>
+                <Button icon="folder" variant="small" onClick={() => run('accounts:reveal-profile', { id: result.accountId }, '已在文件管理器中打开账号配置目录')}>打开目录</Button>
+              </div>
+            </Field>
+            <small className="muted">
+              已复制 {result.copiedFiles || 0} 个会话文件（约 {Math.max(1, Math.round((result.copiedBytes || 0) / 1024 / 1024))} MB），原 Chrome 目录未被修改。
+            </small>
+            <div className="row wrap" style={{gap: 8, marginTop: 6}}>
+              {result.appBoundEncrypted && <Button icon="upload" variant="primary" onClick={() => { setTargetMode('existing'); setTargetAccountId(result.accountId); setResult(null); setTab('cookie'); }}>补充导入 Cookie（免重登）</Button>}
+              <Button icon="play" variant={result.appBoundEncrypted ? '' : 'primary'} onClick={() => { run('accounts:login', { id: result.accountId }, '已使用导入的 Chrome 配置启动验证'); onClose(); }}>打开浏览器验证登录</Button>
+              <Button icon="globe" onClick={() => { run('accounts:open', { id: result.accountId, url: 'https://www.facebook.com/' }); onClose(); }}>直接打开浏览器</Button>
+              <Button icon="folder" variant="ghost" onClick={() => run('accounts:reveal-profile', { id: result.accountId }, '已打开账号配置目录')}>打开账号目录</Button>
+              <span className="spacer"/>
+              <Button variant="ghost" onClick={onClose}>完成</Button>
+            </div>
+          </>
+        )
       ) : (
         <>
-          {!chromeInstalled && <Note tone="warning">未检测到本机安装的 Google Chrome。请先安装 Google Chrome，否则导入后的 Chrome Cookie 无法在 Windows 上解密。</Note>}
-          <Field label="本机 Chrome User Data 目录">
-            <div className="row wrap" style={{gap: 8}}>
-              <code className="path-box break-all" style={{flex: 1}}>{userDataDir || '正在读取默认 Chrome 目录…'}</code>
-              <Button icon="folder" variant="small" onClick={pickChromeDir}>选择目录</Button>
-              <Button icon="refresh" variant="small ghost" disabled={loading} onClick={() => scanProfiles(userDataDir)}>刷新</Button>
-            </div>
-          </Field>
+          <div className="segmented import-mode-tabs" role="tablist" aria-label="免重登导入方式">
+            <button type="button" role="tab" aria-selected={tab === 'cookie'} className={tab === 'cookie' ? 'active' : ''} onClick={() => setTab('cookie')}>
+              方式一：导入 Facebook Cookie（免重登 · 推荐）
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'chrome'} className={tab === 'chrome' ? 'active' : ''} onClick={() => setTab('chrome')}>
+              方式二：克隆 Chrome Profile 目录（如 Profile 48 / 130）
+            </button>
+          </div>
 
-          <Field label={`选择要导入的 Chrome 分身编号（共 ${profiles.length} 个）`}>
-            <input
-              type="search"
-              value={profileQuery}
-              onChange={e => setProfileQuery(e.target.value)}
-              placeholder="输入编号或名称快速定位（例如输入 48 找 Profile 48）…"
-              aria-label="搜索 Chrome 配置文件"
-            />
-            {scanError && <p className="inline-error">{scanError}</p>}
-            {loading ? (
-              <small className="muted">正在扫描本机 Chrome 配置文件…</small>
-            ) : filteredProfiles.length ? (
-              <div className="chrome-profile-list" role="listbox" aria-label="Chrome 配置文件列表">
-                {filteredProfiles.map(p => {
-                  const active = p.dirName === selectedDirName;
-                  return <button
-                    key={p.dirName}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    className={`chrome-profile-item ${active ? 'selected' : ''}`}
-                    onClick={() => chooseProfile(p)}
-                  >
-                    <Icon name="globe" size={18}/>
-                    <div className="chrome-profile-meta">
-                      <strong>{p.dirName}{p.displayName && p.displayName !== p.dirName ? ` · ${p.displayName}` : ''}</strong>
-                      <small>{p.userName || p.profilePath}</small>
-                    </div>
-                    <Badge tone={p.hasCookies ? 'green' : ''}>{p.hasCookies ? '含登录会话' : '无 Cookie'}</Badge>
-                  </button>;
-                })}
-              </div>
-            ) : (
-              <small className="muted">{profiles.length ? '没有匹配的 Chrome 分身编号，请清空搜索词重试。' : '当前目录未发现 Default 或 Profile 数字编号文件夹，可点击上方“选择目录”。'}</small>
-            )}
-          </Field>
+          {tab === 'cookie' ? (
+            <>
+              <Note>
+                <strong>彻底解决新版 Chrome (127/136+) 无法直接解密默认目录 Cookie 的限制：</strong><br/>
+                1. 在你电脑 Chrome 已登录 Facebook 的分身窗口（如 <code>Profile 130</code>）打开 <code>facebook.com</code>，用 <strong>Cookie-Editor / EditThisCookie / Get cookies.txt</strong> 等插件一键点击 <strong>Export → JSON</strong>（或导出 <code>cookies.txt</code>）；<br/>
+                2. 粘贴到下方（或选文件），点击导入后软件会把 Cookie 永久写入<strong>本软件自己的独立账号目录</strong>，打开浏览器即可看到 FB 已直接登录，以后无需再输密码或二步验证！
+              </Note>
+              <Field label={<span className="row"><span>粘贴 Facebook Cookie（支持 JSON 数组 / Netscape cookies.txt / c_user=...; xs=... 字符串）</span><span className="spacer"/><Button type="button" icon="folder" variant="small" onClick={pickCookieFile}>选择 JSON / TXT 文件</Button></span>}>
+                <textarea
+                  className="cookie-textarea"
+                  rows={6}
+                  value={cookieText}
+                  onChange={e => setCookieText(e.target.value)}
+                  placeholder={'粘贴 Cookie-Editor 导出的 JSON 数组，例如：\n[{"name":"c_user","value":"1000...","domain":".facebook.com",...},{"name":"xs","value":"...","httpOnly":true,...}]\n也支持 Netscape cookies.txt 或 c_user=...; xs=...; 字符串'}
+                  spellCheck="false"
+                  autoComplete="off"
+                />
+                {cookieFileName && <small className="muted">已载入文件：{cookieFileName}</small>}
+                <small className="muted">安全说明：仅导入官方 <code>facebook.com</code> 域名下的 Cookie 到软件独立账号目录，不会上传或记录 Cookie 原文。</small>
+              </Field>
+            </>
+          ) : (
+            <>
+              {appBoundEncrypted && <Note tone="warning">
+                <div className="stack" style={{gap: 8}}>
+                  <span><strong>检测到本机 Chrome 启用了 Windows App-Bound Encryption (v20) 加密保护：</strong>新版 Google Chrome（127/136+）规定离开默认目录（<code>User Data</code>）后禁止解密默认目录复制出来的 v20 Cookie，因此克隆默认目录后打开 Facebook 仍会提示重新登录。<strong>如需导入后 FB 直接在线免重登，请改用「方式一：导入 Facebook Cookie」！</strong>（若是自定义目录/便携版 Chrome v10 配置则可直接克隆。）</span>
+                  <div><Button type="button" icon="upload" variant="primary small" onClick={() => setTab('cookie')}>立即切换到「方式一：导入 Cookie（免重登）」</Button></div>
+                </div>
+              </Note>}
+              {!chromeInstalled && <Note tone="warning">未检测到本机安装的 Google Chrome。请先安装 Google Chrome。</Note>}
+              <Field label="本机 Chrome User Data 目录">
+                <div className="row wrap" style={{gap: 8}}>
+                  <code className="path-box break-all" style={{flex: 1}}>{userDataDir || '正在读取默认 Chrome 目录…'}</code>
+                  <Button icon="folder" variant="small" onClick={pickChromeDir}>选择目录</Button>
+                  <Button icon="refresh" variant="small ghost" disabled={loading} onClick={() => scanProfiles(userDataDir)}>刷新</Button>
+                </div>
+              </Field>
+
+              <Field label={`选择要导入的 Chrome 分身编号（共 ${profiles.length} 个）`}>
+                <input
+                  type="search"
+                  value={profileQuery}
+                  onChange={e => setProfileQuery(e.target.value)}
+                  placeholder="输入编号或名称快速定位（例如输入 48 或 130）…"
+                  aria-label="搜索 Chrome 配置文件"
+                />
+                {scanError && <p className="inline-error">{scanError}</p>}
+                {loading ? (
+                  <small className="muted">正在扫描本机 Chrome 配置文件…</small>
+                ) : filteredProfiles.length ? (
+                  <div className="chrome-profile-list" role="listbox" aria-label="Chrome 配置文件列表">
+                    {filteredProfiles.map(p => {
+                      const active = p.dirName === selectedDirName;
+                      return <button
+                        key={p.dirName}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        className={`chrome-profile-item ${active ? 'selected' : ''}`}
+                        onClick={() => chooseProfile(p)}
+                      >
+                        <Icon name="globe" size={18}/>
+                        <div className="chrome-profile-meta">
+                          <strong>{p.dirName}{p.displayName && p.displayName !== p.dirName ? ` · ${p.displayName}` : ''}</strong>
+                          <small>{p.userName || p.profilePath}</small>
+                        </div>
+                        <Badge tone={p.hasCookies ? (appBoundEncrypted ? 'orange' : 'green') : ''}>{p.hasCookies ? (appBoundEncrypted ? 'v20 加密 · 建议用 Cookie 导入' : '含登录会话') : '无 Cookie'}</Badge>
+                      </button>;
+                    })}
+                  </div>
+                ) : (
+                  <small className="muted">{profiles.length ? '没有匹配的 Chrome 分身编号，请清空搜索词重试。' : '当前目录未发现 Default 或 Profile 数字编号文件夹，可点击上方“选择目录”。'}</small>
+                )}
+              </Field>
+            </>
+          )}
 
           <Field label="导入目标（存放在本软件独立账号目录中）">
             <div className="row wrap" style={{gap: 10, marginBottom: 8}}>
@@ -323,29 +431,46 @@ function ChromeProfileImportModal({ initialAccount = null, onClose }) {
             </div>
             {targetMode === 'existing' ? (
               <select aria-label="选择目标软件账号" value={targetAccountId} onChange={e => setTargetAccountId(e.target.value)}>
-                {state.accounts.map(a => <option key={a.id} value={a.id}>{a.name}{a.chromeProfile?.dirName ? `（已绑 ${a.chromeProfile.dirName}）` : ''}</option>)}
+                {state.accounts.map(a => <option key={a.id} value={a.id}>{a.name}{a.chromeProfile?.dirName ? `（${a.chromeProfile.dirName}）` : ''}{a.fbid ? ` · ID ${a.fbid}` : ''}</option>)}
               </select>
             ) : (
               <input
                 aria-label="新建账号备注名称"
                 value={newAccountName}
                 onChange={e => { setNewAccountName(e.target.value); setNameTouched(true); }}
-                placeholder="例如：Profile 48 主号"
+                placeholder="例如：Profile 130 主号"
               />
             )}
           </Field>
 
-          <Note>
-            导入前请先<strong>完全关闭电脑上正在运行的 Google Chrome</strong>（避免 Cookie 文件被占用无法复制）；导入过程仅读取原配置，不改动你的原 Chrome 分身。导入到软件目录后即可照常打开 Chrome，且随时可在账号卡片点击「打开路径」查看文件夹。
-          </Note>
-
-          <div className="row wrap" style={{gap: 8}}>
-            <Button icon="upload" variant="primary" disabled={importing || loading || !selectedDirName || !chromeInstalled} onClick={handleImport}>
-              {importing ? '正在安全复制会话文件…' : `一键导入 ${selectedDirName || '所选配置'} 到软件目录`}
-            </Button>
-            <span className="spacer"/>
-            <Button variant="ghost" disabled={importing} onClick={onClose}>取消</Button>
-          </div>
+          {tab === 'cookie' ? (
+            <>
+              <label className="check">
+                <input type="checkbox" checked={openAfterCookie} onChange={e => setOpenAfterCookie(e.target.checked)}/>
+                导入后保持打开浏览器窗口，立即确认 Facebook 在线状态
+              </label>
+              <div className="row wrap" style={{gap: 8}}>
+                <Button icon="upload" variant="primary" disabled={importing || !cookieText.trim()} onClick={handleImportCookies}>
+                  {importing ? '正在写入 Cookie 并验证登录…' : '一键导入 Cookie 并验证在线'}
+                </Button>
+                <span className="spacer"/>
+                <Button variant="ghost" disabled={importing} onClick={onClose}>取消</Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <Note>
+                克隆目录前请先<strong>完全关闭电脑上正在运行的 Google Chrome</strong>；克隆仅读取原配置，不改动你的原 Chrome 分身。导入到软件目录后可随时点击账号卡片「打开路径」查看文件夹。
+              </Note>
+              <div className="row wrap" style={{gap: 8}}>
+                <Button icon="upload" variant="primary" disabled={importing || loading || !selectedDirName || !chromeInstalled} onClick={handleImportChromeProfile}>
+                  {importing ? '正在安全复制会话文件…' : `克隆 ${selectedDirName || '所选配置'} 到软件目录`}
+                </Button>
+                <span className="spacer"/>
+                <Button variant="ghost" disabled={importing} onClick={onClose}>取消</Button>
+              </div>
+            </>
+          )}
         </>
       )}
     </div>
@@ -550,8 +675,10 @@ export function AccountsView({query='',openModal}) {
           <button type="button" className={viewMode==='card'?'active':''} onClick={()=>setAccountViewMode('card')}>卡片</button>
           <button type="button" className={viewMode==='list'?'active':''} onClick={()=>setAccountViewMode('list')}>列表</button>
         </div>
+        <Button icon="folder" variant="ghost" title="打开本软件存放所有账号浏览器缓存的目录" onClick={()=>run('cache:open',{kind:'profiles'},'已在文件管理器中打开账号浏览器缓存目录')}>浏览器缓存目录</Button>
         <Button icon="folder" onClick={()=>openModal({type:'groupManager',kind:'accounts'})}>分组设置</Button>
-        <Button icon="globe" onClick={()=>setChromeImportTarget({open:true,account:null})}>从 Chrome 导入</Button>
+        <Button icon="lock" onClick={()=>setChromeImportTarget({open:true,account:null,tab:'cookie'})}>导入 Cookie（免重登）</Button>
+        <Button icon="globe" onClick={()=>setChromeImportTarget({open:true,account:null,tab:'chrome'})}>从 Chrome 导入</Button>
         <Button icon="upload" onClick={()=>openModal({type:'import',kind:'accounts'})}>导入账号</Button>
         <Button icon="plus" variant="primary" onClick={()=>openModal({type:'account'})}>添加账号</Button>
       </>}
@@ -630,7 +757,7 @@ export function AccountsView({query='',openModal}) {
                   <div className="row">
                     {renderIdentityPopover(account,boundPages,task)}
                     <div className="account-list-name">
-                      <div className="row wrap" style={{gap:6}}><strong>{account.name}</strong>{account.chromeProfile?.dirName&&<Badge tone="green">Chrome · {account.chromeProfile.dirName}</Badge>}</div>
+                      <div className="row wrap" style={{gap:6}}><strong>{account.name}</strong>{account.sessionImportedAt&&<Badge tone="green">Cookie 已导入</Badge>}{account.chromeProfile?.dirName&&<Badge tone="green">Chrome · {account.chromeProfile.dirName}</Badge>}</div>
                       <small>{account.email||'未填写登录账号'}{account.fbid?` · ID ${account.fbid}`:''}</small>
                       <small className="muted">{identityLabel(account)}</small>
                     </div>
@@ -660,7 +787,8 @@ export function AccountsView({query='',openModal}) {
                     <Button icon="play" variant="small primary" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'进行中':'登录验证'}</Button>
                     <Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>浏览器</Button>
                     <IconButton icon="folder" label="打开账号配置目录" onClick={()=>run('accounts:reveal-profile',{id:account.id},'已在文件管理器中打开账号配置目录')}/>
-                    <IconButton icon="upload" label="从本机 Chrome Profile 导入登录" onClick={()=>setChromeImportTarget({open:true,account})}/>
+                    <IconButton icon="lock" label="导入 Facebook Cookie（免重登）" onClick={()=>setChromeImportTarget({open:true,account,tab:'cookie'})}/>
+                    <IconButton icon="upload" label="从本机 Chrome Profile 导入登录" onClick={()=>setChromeImportTarget({open:true,account,tab:'chrome'})}/>
                     <IconButton icon="edit" label="编辑账号和凭据" onClick={()=>openModal({type:'account',entity:account})}/>
                     <IconButton icon="refresh" label="刷新账号头像" onClick={()=>syncAvatars('accounts',[account.id])}/>
                     <Button icon="trash" variant="small danger" onClick={()=>deleteAccount(account)}>删除</Button>
@@ -705,7 +833,7 @@ export function AccountsView({query='',openModal}) {
               {renderIdentityPopover(account,boundPages,task)}
               <div className="entity-name"><h3>{account.name}</h3><small>{account.email||'未填写登录账号'}</small></div>
             </div>
-            <div className="row wrap"><Status value={account.status}/>{account.chromeProfile?.dirName&&<Badge tone="green">Chrome · {account.chromeProfile.dirName}</Badge>}{account.role&&<Badge>{account.role}</Badge>}{account.group?<Badge tone="blue">{account.group}</Badge>:<Badge tone="gray">未分组</Badge>}<span className="spacer"/><small>{boundPages.length} 个专页</small></div>
+            <div className="row wrap"><Status value={account.status}/>{account.sessionImportedAt&&<Badge tone="green">Cookie 已导入</Badge>}{account.chromeProfile?.dirName&&<Badge tone="green">Chrome · {account.chromeProfile.dirName}</Badge>}{account.role&&<Badge>{account.role}</Badge>}{account.group?<Badge tone="blue">{account.group}</Badge>:<Badge tone="gray">未分组</Badge>}<span className="spacer"/><small>{boundPages.length} 个专页</small></div>
             <div className="inline-group-row"><small className="muted">分组</small><SmartGroupSelect value={account.group||''} onChange={v=>assignAccountGroups([account.id],v)} groups={groups} counts={accountGroupCounts} includeAll={false} variant="compact" ariaLabel="账号分组" onQuickCreate={quickCreateAccountGroup}/></div>
             <AccountNoteInline account={account} editingId={editingNoteId} draft={noteDraft} onStart={startEditNote} onChange={setNoteDraft} onSave={saveAccountNote} onCancel={()=>setEditingNoteId('')}/>
             <div className="secret-state"><span><Icon name="lock" size={14}/>{secrets.password?'密码已保存':'密码未设置'}</span><span>{secrets.totp?'二步验证已设置':'未设置验证器'}</span></div>
@@ -718,15 +846,15 @@ export function AccountsView({query='',openModal}) {
             {state.jobs.some(j=>j.account===account.id&&['awaiting_review','needs_review'].includes(j.status))&&<p className="muted">有其他排帖需要核查发布结果；账号验证不代表那些排帖已经发布。</p>}
             {boundPages.length>0&&<small className="muted">点账号头像可刷新 Facebook 可切换身份并选择；切换后卡片头像会同步显示当前身份头像。</small>}
             <Button icon="play" variant="primary full" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'任务进行中…':'启动登录 / 验证'}</Button>
-            <div className="row wrap" style={{gap:6}}><Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>打开浏览器</Button><Button icon="eye" variant="small ghost" onClick={()=>run('accounts:focus',{id:account.id})}>查看操作窗口</Button><Button icon="folder" variant="small ghost" title="打开该账号在软件目录里的浏览器配置路径" onClick={()=>run('accounts:reveal-profile',{id:account.id},'已在文件管理器中打开账号配置目录')}>打开路径</Button><Button icon="upload" variant="small ghost" title="从本机 Chrome 选择 Profile 编号导入已登录状态" onClick={()=>setChromeImportTarget({open:true,account})}>导入 Chrome</Button><Button variant="small ghost" onClick={()=>run('accounts:close',{id:account.id},'已请求关闭账号浏览器')}>关闭</Button><span className="spacer"/><Button icon="trash" variant="small danger" onClick={()=>deleteAccount(account)}>删除</Button></div>
+            <div className="row wrap" style={{gap:6}}><Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>打开浏览器</Button><Button icon="eye" variant="small ghost" onClick={()=>run('accounts:focus',{id:account.id})}>查看操作窗口</Button><Button icon="folder" variant="small ghost" title="打开该账号在软件目录里的浏览器配置路径" onClick={()=>run('accounts:reveal-profile',{id:account.id},'已在文件管理器中打开账号配置目录')}>打开路径</Button><Button icon="lock" variant="small ghost" title="粘贴 Chrome 导出的 Facebook Cookie，写入独立目录免重登" onClick={()=>setChromeImportTarget({open:true,account,tab:'cookie'})}>导入 Cookie</Button><Button icon="upload" variant="small ghost" title="从本机 Chrome 选择 Profile 编号克隆配置" onClick={()=>setChromeImportTarget({open:true,account,tab:'chrome'})}>导入 Chrome</Button><Button variant="small ghost" onClick={()=>run('accounts:close',{id:account.id},'已请求关闭账号浏览器')}>关闭</Button><span className="spacer"/><Button icon="trash" variant="small danger" onClick={()=>deleteAccount(account)}>删除</Button></div>
           </Card>;
         })}
       </div>
     )):(
-      <Card><Empty icon="account" title={state.accounts.length?'没有匹配的账号':'管理你的 Facebook 账号'} description={state.accounts.length?'试试调整筛选分组或搜索关键字。':'添加账号名、密码和可选的二步验证器密钥，然后启动登录验证，或直接从本机 Google Chrome 导入已登录配置。'} action={state.accounts.length?<Button onClick={()=>{setGroupFilter('__all__');setLocalQuery('');}}>查看全部账号</Button>:<div className="row wrap" style={{gap:8,justifyContent:'center'}}><Button variant="primary" icon="plus" onClick={()=>openModal({type:'account'})}>添加第一个账号</Button><Button icon="globe" onClick={()=>setChromeImportTarget({open:true,account:null})}>从 Chrome 导入</Button></div>}/></Card>
+      <Card><Empty icon="account" title={state.accounts.length?'没有匹配的账号':'管理你的 Facebook 账号'} description={state.accounts.length?'试试调整筛选分组或搜索关键字。':'添加账号名、密码和可选的二步验证器密钥，然后启动登录验证，或直接导入 Facebook Cookie 免重登。'} action={state.accounts.length?<Button onClick={()=>{setGroupFilter('__all__');setLocalQuery('');}}>查看全部账号</Button>:<div className="row wrap" style={{gap:8,justifyContent:'center'}}><Button variant="primary" icon="plus" onClick={()=>openModal({type:'account'})}>添加第一个账号</Button><Button icon="lock" onClick={()=>setChromeImportTarget({open:true,account:null,tab:'cookie'})}>导入 Cookie（免重登）</Button><Button icon="globe" onClick={()=>setChromeImportTarget({open:true,account:null,tab:'chrome'})}>从 Chrome 导入</Button></div>}/></Card>
     )}
     <Card title="账号任务进度" className="space-top"><TaskProgress tasks={tasks.filter(t=>['login','login_all','login-all','open','switch-identity','list-identities','capture-avatar'].includes(t.type))} compact/></Card>
-    {chromeImportTarget?.open&&<ChromeProfileImportModal initialAccount={chromeImportTarget.account} onClose={()=>setChromeImportTarget(null)}/>}
+    {chromeImportTarget?.open&&<ChromeProfileImportModal initialAccount={chromeImportTarget.account} initialTab={chromeImportTarget.tab||'cookie'} onClose={()=>setChromeImportTarget(null)}/>}
   </>;
 }
 

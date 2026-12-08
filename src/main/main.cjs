@@ -15,6 +15,7 @@ const {MediaService,sniff}=require('./media.cjs');
 const {AIService}=require('./ai.cjs');
 const {createBrowserService,profilePath,findChromeExecutable}=require('./browser.cjs');
 const {defaultChromeUserDataDir,listChromeProfiles,importChromeProfileToAccount}=require('./chrome-profiles.cjs');
+const {scanCache,cleanOrphanedCache}=require('./cache-manager.cjs');
 const {createScheduler}=require('./scheduler.cjs');
 const {createLogger}=require('./logger.cjs');
 const {diagnosticText}=require('./diagnostics.cjs');
@@ -542,6 +543,57 @@ async function dispatch(method,p){
       const openErr=await shell.openPath(dir);
       if(openErr)throw Error('无法打开账号配置目录：'+openErr);
       return{opened:true,path:dir};
+    }
+    case 'accounts:pick-cookie-file':{
+      const file=await chooseDialog(['json','txt'],'选择从 Chrome 导出的 Facebook Cookie 文件（JSON 或 cookies.txt）');
+      if(!file)return{canceled:true};
+      protectSize(file,2*1024*1024);
+      const text=fs.readFileSync(file,'utf8');
+      return{canceled:false,fileName:path.basename(file),text};
+    }
+    case 'accounts:import-cookies':{
+      const cookieText=String(p.cookieText||'');
+      let targetAccountId=String(p.accountId||'').trim();
+      let createdAccount=null;
+      if(p.createNew===true||!targetAccountId){
+        const rawName=String(p.accountName||'Cookie 登录账号').trim().slice(0,80);
+        createdAccount=domain.saveEntity('accounts',{name:rawName});
+        targetAccountId=createdAccount.id;
+      }else{
+        if(!store.read().accounts.some(a=>a.id===targetAccountId))throw Error('目标账号不存在。');
+        if(browser.isAccountBusy?.(targetAccountId))throw Error('该账号当前正在执行浏览器任务，请等待任务结束或先暂停后再导入 Cookie。');
+      }
+      let result;
+      try{
+        result=await browser.importCookies(targetAccountId,cookieText,{openAfter:p.openAfter!==false,verify:p.verify!==false});
+      }catch(err){
+        if(createdAccount){try{domain.deleteEntity('accounts',createdAccount.id);}catch{}}
+        throw err;
+      }
+      const updatedAccount=store.read().accounts.find(a=>a.id===targetAccountId);
+      notify();
+      return{...result,accountName:updatedAccount?.name||targetAccountId};
+    }
+    case 'cache:scan':{
+      return scanCache({dataDir,state:store.read(),profilePathFn:profilePath});
+    }
+    case 'cache:open':{
+      const kind=String(p.kind||'data').trim();
+      const targetDir=kind==='media'?path.join(dataDir,'media'):kind==='profiles'?path.join(dataDir,'profiles'):kind==='data'?dataDir:'';
+      if(!targetDir)throw Error('不支持的缓存目录类型。');
+      fs.mkdirSync(targetDir,{recursive:true,mode:0o700});
+      const openErr=await shell.openPath(targetDir);
+      if(openErr)throw Error('无法打开缓存目录：'+openErr);
+      return{opened:true,kind,path:targetDir};
+    }
+    case 'cache:clean':{
+      const scope=['all','media','profiles'].includes(String(p.scope||'all'))?String(p.scope||'all'):'all';
+      const isMediaBusy=()=>restoring||[...operations].some(op=>op.startsWith('backup')||op.startsWith('composite')||op.startsWith('avatars')||op.startsWith('auto-bg'))||(media?.listTasks?.()||[]).some(t=>['queued','running'].includes(t.status));
+      const isBrowserBusy=()=>restoring||(browser?.listTasks?.()||[]).some(t=>['queued','running'].includes(t.status));
+      const res=cleanOrphanedCache({dataDir,store,profilePathFn:profilePath,scope,isMediaBusy,isBrowserBusy});
+      logger.info('安全清理孤立缓存完成',JSON.stringify({scope,mediaRemovedFiles:res.mediaRemovedFiles,mediaRemovedIndexRows:res.mediaRemovedIndexRows,mediaFreedBytes:res.mediaFreedBytes,profilesRemovedDirs:res.profilesRemovedDirs,profilesFreedBytes:res.profilesFreedBytes,skippedCount:res.skipped.length}));
+      notify();
+      return res;
     }
     case 'keys:save':{
       const rotDays=store.read().settings?.keyRotationDays;
