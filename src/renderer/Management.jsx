@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useMuse, SectionHead, Button, Card, Empty, Avatar, Badge, Icon, IconButton, Search, Selection, Status, Note, Media, Field, TaskProgress, safeRemote, identityLabel, groupsForKind, groupCountsForKind, SmartGroupSelect } from './ui.jsx';
+import { useMuse, SectionHead, Button, Card, Empty, Avatar, Badge, Icon, IconButton, Search, Selection, Status, Note, Media, Field, Modal, TaskProgress, safeRemote, identityLabel, groupsForKind, groupCountsForKind, SmartGroupSelect } from './ui.jsx';
 import { resolveBoundAccounts, resolveBoundPages, activeIdentityAvatarEntity, identityOptionAvatarEntity, matchGroup, sameId } from './binding.mjs';
 import { formatMemberCount, compareGroups, filterGroups, groupStats, toggleIdList, selectAllIds, deselectIds, sortGroupRows, sortPoolGroupRows, reorderIdList, readSavedGroupFilter, saveGroupFilter, resolveEffectiveGroupFilter, formatPoolGroupsForSheet, groupLinkOf } from './groups-library.mjs';
 
@@ -137,10 +137,226 @@ function AccountNoteInline({account, editingId, draft, onStart, onChange, onSave
   </button>;
 }
 
+// V8.1.55: 从本机 Google Chrome 选择已登录的 Profile（例如 Profile 48）安全克隆到本软件账号目录。
+function ChromeProfileImportModal({ initialAccount = null, onClose }) {
+  const { state, call, run, perform, notify } = useMuse();
+  const [loading, setLoading] = useState(true);
+  const [scanError, setScanError] = useState('');
+  const [userDataDir, setUserDataDir] = useState('');
+  const [chromeInstalled, setChromeInstalled] = useState(true);
+  const [profiles, setProfiles] = useState([]);
+  const [profileQuery, setProfileQuery] = useState('');
+  const [selectedDirName, setSelectedDirName] = useState('');
+  const [targetMode, setTargetMode] = useState(initialAccount ? 'existing' : (state.accounts.length ? 'existing' : 'new'));
+  const [targetAccountId, setTargetAccountId] = useState(initialAccount?.id || state.accounts[0]?.id || '');
+  const [newAccountName, setNewAccountName] = useState('');
+  const [nameTouched, setNameTouched] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [result, setResult] = useState(null);
+
+  async function scanProfiles(dirOverride = '') {
+    setLoading(true);
+    setScanError('');
+    try {
+      const res = await call('accounts:chrome-profiles', dirOverride ? { userDataDir: dirOverride } : {});
+      setUserDataDir(res?.userDataDir || '');
+      setChromeInstalled(res?.chromeInstalled !== false);
+      const list = Array.isArray(res?.profiles) ? res.profiles : [];
+      setProfiles(list);
+      if (list.length) {
+        const preferred = list.find(p => p.dirName === selectedDirName) || list.find(p => p.hasCookies) || list[0];
+        setSelectedDirName(preferred.dirName);
+        if (!nameTouched) setNewAccountName(preferred.displayName && preferred.displayName !== preferred.dirName ? `${preferred.dirName} · ${preferred.displayName}` : preferred.dirName);
+      } else {
+        setSelectedDirName('');
+      }
+    } catch (e) {
+      setScanError(e.message || '读取 Chrome 配置目录失败');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { scanProfiles(''); }, []);
+
+  async function pickChromeDir() {
+    try {
+      const res = await call('accounts:pick-chrome-dir', {});
+      if (!res || res.canceled) return;
+      setUserDataDir(res.userDataDir || '');
+      setChromeInstalled(res.chromeInstalled !== false);
+      const list = Array.isArray(res.profiles) ? res.profiles : [];
+      setProfiles(list);
+      setScanError('');
+      if (list.length) {
+        const first = list.find(p => p.hasCookies) || list[0];
+        setSelectedDirName(first.dirName);
+        if (!nameTouched) setNewAccountName(first.displayName && first.displayName !== first.dirName ? `${first.dirName} · ${first.displayName}` : first.dirName);
+      } else {
+        setSelectedDirName('');
+      }
+    } catch (e) { notify(e.message, 'error'); }
+  }
+
+  const filteredProfiles = useMemo(() => {
+    const q = profileQuery.trim().toLowerCase();
+    if (!q) return profiles;
+    return profiles.filter(p => [p.dirName, p.displayName, p.userName].join(' ').toLowerCase().includes(q));
+  }, [profiles, profileQuery]);
+
+  const selectedProfile = profiles.find(p => p.dirName === selectedDirName) || null;
+
+  function chooseProfile(p) {
+    setSelectedDirName(p.dirName);
+    if (!nameTouched) {
+      setNewAccountName(p.displayName && p.displayName !== p.dirName ? `${p.dirName} · ${p.displayName}` : p.dirName);
+    }
+  }
+
+  async function handleImport() {
+    if (importing) return;
+    if (!selectedDirName) { notify('请先选择一个 Chrome 配置文件（例如 Profile 48）', 'warn'); return; }
+    if (targetMode === 'existing' && !targetAccountId) { notify('请选择要导入到的软件账号，或切换到“新建账号并导入”', 'warn'); return; }
+    if (targetMode === 'new' && !newAccountName.trim()) { notify('请填写新建账号名称', 'warn'); return; }
+    setImporting(true);
+    try {
+      const res = await perform('accounts:import-chrome-profile', {
+        accountId: targetMode === 'existing' ? targetAccountId : '',
+        createNew: targetMode === 'new',
+        accountName: targetMode === 'new' ? newAccountName.trim() : '',
+        displayName: selectedProfile?.displayName || '',
+        userDataDir,
+        profileDirName: selectedDirName,
+      }, '');
+      setResult(res);
+      notify(`已将 Chrome「${res?.dirName || selectedDirName}」导入到本软件账号目录`);
+    } catch (e) {
+      notify(e.message, 'error');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  return <Modal
+    title="从本机 Google Chrome 导入已登录配置"
+    description="选择你电脑 Chrome 中已登录 Facebook 的分身编号（例如 Profile 48），安全复制到本软件的独立账号目录中；后续直接用本软件启动该账号即可免重复登录，也可随时打开账号目录。"
+    wide
+    onClose={onClose}
+  >
+    <div className="stack">
+      {result ? (
+        <>
+          <Note tone="success">
+            已将 Chrome <strong>{result.dirName}{result.displayName && result.displayName !== result.dirName ? `（${result.displayName}）` : ''}</strong> 的登录会话复制到本软件独立账号目录，账号 <strong>{result.accountName}</strong> 已自动绑定使用本机 Google Chrome 启动。
+          </Note>
+          <Field label="本软件账号独立目录路径">
+            <div className="row wrap" style={{gap: 8}}>
+              <code className="path-box break-all" style={{flex: 1}}>{result.profileDir}</code>
+              <Button icon="folder" variant="small" onClick={() => run('accounts:reveal-profile', { id: result.accountId }, '已在文件管理器中打开账号配置目录')}>打开目录</Button>
+            </div>
+          </Field>
+          <small className="muted">
+            已复制 {result.copiedFiles || 0} 个会话文件（约 {Math.max(1, Math.round((result.copiedBytes || 0) / 1024 / 1024))} MB），原 Chrome 目录未被修改。你现在可以照常打开电脑上的 Chrome，也可以直接用本软件打开或验证该账号。
+          </small>
+          <div className="row wrap" style={{gap: 8, marginTop: 6}}>
+            <Button icon="play" variant="primary" onClick={() => { run('accounts:login', { id: result.accountId }, '已使用导入的 Chrome 配置启动验证'); onClose(); }}>立即打开浏览器验证登录</Button>
+            <Button icon="globe" onClick={() => { run('accounts:open', { id: result.accountId, url: 'https://www.facebook.com/' }); onClose(); }}>直接打开浏览器</Button>
+            <Button icon="folder" variant="ghost" onClick={() => run('accounts:reveal-profile', { id: result.accountId }, '已打开账号配置目录')}>打开账号目录</Button>
+            <span className="spacer"/>
+            <Button variant="ghost" onClick={onClose}>完成</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          {!chromeInstalled && <Note tone="warning">未检测到本机安装的 Google Chrome。请先安装 Google Chrome，否则导入后的 Chrome Cookie 无法在 Windows 上解密。</Note>}
+          <Field label="本机 Chrome User Data 目录">
+            <div className="row wrap" style={{gap: 8}}>
+              <code className="path-box break-all" style={{flex: 1}}>{userDataDir || '正在读取默认 Chrome 目录…'}</code>
+              <Button icon="folder" variant="small" onClick={pickChromeDir}>选择目录</Button>
+              <Button icon="refresh" variant="small ghost" disabled={loading} onClick={() => scanProfiles(userDataDir)}>刷新</Button>
+            </div>
+          </Field>
+
+          <Field label={`选择要导入的 Chrome 分身编号（共 ${profiles.length} 个）`}>
+            <input
+              type="search"
+              value={profileQuery}
+              onChange={e => setProfileQuery(e.target.value)}
+              placeholder="输入编号或名称快速定位（例如输入 48 找 Profile 48）…"
+              aria-label="搜索 Chrome 配置文件"
+            />
+            {scanError && <p className="inline-error">{scanError}</p>}
+            {loading ? (
+              <small className="muted">正在扫描本机 Chrome 配置文件…</small>
+            ) : filteredProfiles.length ? (
+              <div className="chrome-profile-list" role="listbox" aria-label="Chrome 配置文件列表">
+                {filteredProfiles.map(p => {
+                  const active = p.dirName === selectedDirName;
+                  return <button
+                    key={p.dirName}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`chrome-profile-item ${active ? 'selected' : ''}`}
+                    onClick={() => chooseProfile(p)}
+                  >
+                    <Icon name="globe" size={18}/>
+                    <div className="chrome-profile-meta">
+                      <strong>{p.dirName}{p.displayName && p.displayName !== p.dirName ? ` · ${p.displayName}` : ''}</strong>
+                      <small>{p.userName || p.profilePath}</small>
+                    </div>
+                    <Badge tone={p.hasCookies ? 'green' : ''}>{p.hasCookies ? '含登录会话' : '无 Cookie'}</Badge>
+                  </button>;
+                })}
+              </div>
+            ) : (
+              <small className="muted">{profiles.length ? '没有匹配的 Chrome 分身编号，请清空搜索词重试。' : '当前目录未发现 Default 或 Profile 数字编号文件夹，可点击上方“选择目录”。'}</small>
+            )}
+          </Field>
+
+          <Field label="导入目标（存放在本软件独立账号目录中）">
+            <div className="row wrap" style={{gap: 10, marginBottom: 8}}>
+              <div className="segmented">
+                <button type="button" className={targetMode === 'existing' ? 'active' : ''} disabled={!state.accounts.length} onClick={() => setTargetMode('existing')}>导入到已有账号</button>
+                <button type="button" className={targetMode === 'new' ? 'active' : ''} onClick={() => setTargetMode('new')}>新建账号并导入</button>
+              </div>
+            </div>
+            {targetMode === 'existing' ? (
+              <select aria-label="选择目标软件账号" value={targetAccountId} onChange={e => setTargetAccountId(e.target.value)}>
+                {state.accounts.map(a => <option key={a.id} value={a.id}>{a.name}{a.chromeProfile?.dirName ? `（已绑 ${a.chromeProfile.dirName}）` : ''}</option>)}
+              </select>
+            ) : (
+              <input
+                aria-label="新建账号备注名称"
+                value={newAccountName}
+                onChange={e => { setNewAccountName(e.target.value); setNameTouched(true); }}
+                placeholder="例如：Profile 48 主号"
+              />
+            )}
+          </Field>
+
+          <Note>
+            导入前请先<strong>完全关闭电脑上正在运行的 Google Chrome</strong>（避免 Cookie 文件被占用无法复制）；导入过程仅读取原配置，不改动你的原 Chrome 分身。导入到软件目录后即可照常打开 Chrome，且随时可在账号卡片点击「打开路径」查看文件夹。
+          </Note>
+
+          <div className="row wrap" style={{gap: 8}}>
+            <Button icon="upload" variant="primary" disabled={importing || loading || !selectedDirName || !chromeInstalled} onClick={handleImport}>
+              {importing ? '正在安全复制会话文件…' : `一键导入 ${selectedDirName || '所选配置'} 到软件目录`}
+            </Button>
+            <span className="spacer"/>
+            <Button variant="ghost" disabled={importing} onClick={onClose}>取消</Button>
+          </div>
+        </>
+      )}
+    </div>
+  </Modal>;
+}
+
 export function AccountsView({query='',openModal}) {
   const{state,run,perform,notify,confirm,secretStatus,tasks}=useMuse();
   const syncAvatars=useAvatarSync();
   const [menu,setMenu]=useState(null);
+  const [chromeImportTarget,setChromeImportTarget]=useState(null);
   const [viewMode,setViewMode]=useState(()=>state.settings.accountsViewMode||(typeof localStorage!=='undefined'?localStorage.getItem('muse.accountsViewMode'):null)||'card');
   const [localQuery,setLocalQuery]=useState('');
   const [groupFilterRaw,setGroupFilterRaw]=useState(()=>readSavedGroupFilter('accounts'));
@@ -335,6 +551,7 @@ export function AccountsView({query='',openModal}) {
           <button type="button" className={viewMode==='list'?'active':''} onClick={()=>setAccountViewMode('list')}>列表</button>
         </div>
         <Button icon="folder" onClick={()=>openModal({type:'groupManager',kind:'accounts'})}>分组设置</Button>
+        <Button icon="globe" onClick={()=>setChromeImportTarget({open:true,account:null})}>从 Chrome 导入</Button>
         <Button icon="upload" onClick={()=>openModal({type:'import',kind:'accounts'})}>导入账号</Button>
         <Button icon="plus" variant="primary" onClick={()=>openModal({type:'account'})}>添加账号</Button>
       </>}
@@ -413,7 +630,7 @@ export function AccountsView({query='',openModal}) {
                   <div className="row">
                     {renderIdentityPopover(account,boundPages,task)}
                     <div className="account-list-name">
-                      <strong>{account.name}</strong>
+                      <div className="row wrap" style={{gap:6}}><strong>{account.name}</strong>{account.chromeProfile?.dirName&&<Badge tone="green">Chrome · {account.chromeProfile.dirName}</Badge>}</div>
                       <small>{account.email||'未填写登录账号'}{account.fbid?` · ID ${account.fbid}`:''}</small>
                       <small className="muted">{identityLabel(account)}</small>
                     </div>
@@ -442,6 +659,8 @@ export function AccountsView({query='',openModal}) {
                   <div className="row wrap" style={{gap:6}}>
                     <Button icon="play" variant="small primary" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'进行中':'登录验证'}</Button>
                     <Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>浏览器</Button>
+                    <IconButton icon="folder" label="打开账号配置目录" onClick={()=>run('accounts:reveal-profile',{id:account.id},'已在文件管理器中打开账号配置目录')}/>
+                    <IconButton icon="upload" label="从本机 Chrome Profile 导入登录" onClick={()=>setChromeImportTarget({open:true,account})}/>
                     <IconButton icon="edit" label="编辑账号和凭据" onClick={()=>openModal({type:'account',entity:account})}/>
                     <IconButton icon="refresh" label="刷新账号头像" onClick={()=>syncAvatars('accounts',[account.id])}/>
                     <Button icon="trash" variant="small danger" onClick={()=>deleteAccount(account)}>删除</Button>
@@ -486,7 +705,7 @@ export function AccountsView({query='',openModal}) {
               {renderIdentityPopover(account,boundPages,task)}
               <div className="entity-name"><h3>{account.name}</h3><small>{account.email||'未填写登录账号'}</small></div>
             </div>
-            <div className="row wrap"><Status value={account.status}/>{account.role&&<Badge>{account.role}</Badge>}{account.group?<Badge tone="blue">{account.group}</Badge>:<Badge tone="gray">未分组</Badge>}<span className="spacer"/><small>{boundPages.length} 个专页</small></div>
+            <div className="row wrap"><Status value={account.status}/>{account.chromeProfile?.dirName&&<Badge tone="green">Chrome · {account.chromeProfile.dirName}</Badge>}{account.role&&<Badge>{account.role}</Badge>}{account.group?<Badge tone="blue">{account.group}</Badge>:<Badge tone="gray">未分组</Badge>}<span className="spacer"/><small>{boundPages.length} 个专页</small></div>
             <div className="inline-group-row"><small className="muted">分组</small><SmartGroupSelect value={account.group||''} onChange={v=>assignAccountGroups([account.id],v)} groups={groups} counts={accountGroupCounts} includeAll={false} variant="compact" ariaLabel="账号分组" onQuickCreate={quickCreateAccountGroup}/></div>
             <AccountNoteInline account={account} editingId={editingNoteId} draft={noteDraft} onStart={startEditNote} onChange={setNoteDraft} onSave={saveAccountNote} onCancel={()=>setEditingNoteId('')}/>
             <div className="secret-state"><span><Icon name="lock" size={14}/>{secrets.password?'密码已保存':'密码未设置'}</span><span>{secrets.totp?'二步验证已设置':'未设置验证器'}</span></div>
@@ -499,14 +718,15 @@ export function AccountsView({query='',openModal}) {
             {state.jobs.some(j=>j.account===account.id&&['awaiting_review','needs_review'].includes(j.status))&&<p className="muted">有其他排帖需要核查发布结果；账号验证不代表那些排帖已经发布。</p>}
             {boundPages.length>0&&<small className="muted">点账号头像可刷新 Facebook 可切换身份并选择；切换后卡片头像会同步显示当前身份头像。</small>}
             <Button icon="play" variant="primary full" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'任务进行中…':'启动登录 / 验证'}</Button>
-            <div className="row"><Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>打开浏览器</Button><Button icon="eye" variant="small ghost" onClick={()=>run('accounts:focus',{id:account.id})}>查看操作窗口</Button><Button variant="small ghost" onClick={()=>run('accounts:close',{id:account.id},'已请求关闭账号浏览器')}>关闭</Button><span className="spacer"/><Button icon="trash" variant="small danger" onClick={()=>deleteAccount(account)}>删除</Button></div>
+            <div className="row wrap" style={{gap:6}}><Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>打开浏览器</Button><Button icon="eye" variant="small ghost" onClick={()=>run('accounts:focus',{id:account.id})}>查看操作窗口</Button><Button icon="folder" variant="small ghost" title="打开该账号在软件目录里的浏览器配置路径" onClick={()=>run('accounts:reveal-profile',{id:account.id},'已在文件管理器中打开账号配置目录')}>打开路径</Button><Button icon="upload" variant="small ghost" title="从本机 Chrome 选择 Profile 编号导入已登录状态" onClick={()=>setChromeImportTarget({open:true,account})}>导入 Chrome</Button><Button variant="small ghost" onClick={()=>run('accounts:close',{id:account.id},'已请求关闭账号浏览器')}>关闭</Button><span className="spacer"/><Button icon="trash" variant="small danger" onClick={()=>deleteAccount(account)}>删除</Button></div>
           </Card>;
         })}
       </div>
     )):(
-      <Card><Empty icon="account" title={state.accounts.length?'没有匹配的账号':'管理你的 Facebook 账号'} description={state.accounts.length?'试试调整筛选分组或搜索关键字。':'添加账号名、密码和可选的二步验证器密钥，然后启动登录验证。'} action={state.accounts.length?<Button onClick={()=>{setGroupFilter('__all__');setLocalQuery('');}}>查看全部账号</Button>:<Button variant="primary" icon="plus" onClick={()=>openModal({type:'account'})}>添加第一个账号</Button>}/></Card>
+      <Card><Empty icon="account" title={state.accounts.length?'没有匹配的账号':'管理你的 Facebook 账号'} description={state.accounts.length?'试试调整筛选分组或搜索关键字。':'添加账号名、密码和可选的二步验证器密钥，然后启动登录验证，或直接从本机 Google Chrome 导入已登录配置。'} action={state.accounts.length?<Button onClick={()=>{setGroupFilter('__all__');setLocalQuery('');}}>查看全部账号</Button>:<div className="row wrap" style={{gap:8,justifyContent:'center'}}><Button variant="primary" icon="plus" onClick={()=>openModal({type:'account'})}>添加第一个账号</Button><Button icon="globe" onClick={()=>setChromeImportTarget({open:true,account:null})}>从 Chrome 导入</Button></div>}/></Card>
     )}
     <Card title="账号任务进度" className="space-top"><TaskProgress tasks={tasks.filter(t=>['login','login_all','login-all','open','switch-identity','list-identities','capture-avatar'].includes(t.type))} compact/></Card>
+    {chromeImportTarget?.open&&<ChromeProfileImportModal initialAccount={chromeImportTarget.account} onClose={()=>setChromeImportTarget(null)}/>}
   </>;
 }
 

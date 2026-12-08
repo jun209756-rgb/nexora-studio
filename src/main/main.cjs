@@ -13,7 +13,8 @@ const {Vault}=require('./vault.cjs');
 const {GoogleService,getGoogleAuthStatus,importServiceAccountFile,listServiceAccountsInDir,importOAuthTokenFile,clearServiceAccount,clearOAuth}=require('./google.cjs');
 const {MediaService,sniff}=require('./media.cjs');
 const {AIService}=require('./ai.cjs');
-const {createBrowserService}=require('./browser.cjs');
+const {createBrowserService,profilePath,findChromeExecutable}=require('./browser.cjs');
+const {defaultChromeUserDataDir,listChromeProfiles,importChromeProfileToAccount}=require('./chrome-profiles.cjs');
 const {createScheduler}=require('./scheduler.cjs');
 const {createLogger}=require('./logger.cjs');
 const {diagnosticText}=require('./diagnostics.cjs');
@@ -50,6 +51,7 @@ const AUTO_UPDATE_INITIAL_DELAY_MS=5000;
 const AUTO_UPDATE_POLL_INTERVAL_MS=30*60*1000;
 const operations=new Set();
 const approvedServiceAccountFiles=new Set();
+const approvedChromeUserDataDirs=new Set();
 const stagedAccountImports=new Map();
 const STAGED_IMPORT_TTL_MS=10*60*1000;
 function stageAccountImport(text,sourceUrl=''){
@@ -477,6 +479,70 @@ async function dispatch(method,p){
     case 'accounts:close':return browser.closeAccount(p.id);
     case 'accounts:open':return browser.open(p.id,p.url||'https://www.facebook.com/');
     case 'accounts:focus':return browser.focus(p.id);
+    case 'accounts:chrome-profiles':{
+      const defaultDir=path.resolve(defaultChromeUserDataDir());
+      let targetDir=defaultDir;
+      if(p.userDataDir&&typeof p.userDataDir==='string'&&p.userDataDir.trim()){
+        const resolved=path.resolve(p.userDataDir.trim());
+        if(resolved.toLowerCase()!==defaultDir.toLowerCase()&&!approvedChromeUserDataDirs.has(resolved))throw Error('所选 Chrome 配置目录未经过文件夹选择器授权，请先点击“选择目录”。');
+        targetDir=resolved;
+      }
+      const listed=listChromeProfiles({userDataDir:targetDir});
+      const chromeExecutable=findChromeExecutable();
+      return {...listed,chromeInstalled:Boolean(chromeExecutable),chromeExecutable};
+    }
+    case 'accounts:pick-chrome-dir':{
+      const dir=await chooseDirectoryDialog('选择 Google Chrome 的 User Data 目录');
+      if(!dir)return{canceled:true};
+      const resolved=path.resolve(dir);
+      approvedChromeUserDataDirs.add(resolved);
+      const listed=listChromeProfiles({userDataDir:resolved});
+      const chromeExecutable=findChromeExecutable();
+      return {...listed,canceled:false,chromeInstalled:Boolean(chromeExecutable),chromeExecutable};
+    }
+    case 'accounts:import-chrome-profile':{
+      const defaultDir=path.resolve(defaultChromeUserDataDir());
+      let sourceDir=defaultDir;
+      if(p.userDataDir&&typeof p.userDataDir==='string'&&p.userDataDir.trim()){
+        const resolved=path.resolve(p.userDataDir.trim());
+        if(resolved.toLowerCase()!==defaultDir.toLowerCase()&&!approvedChromeUserDataDirs.has(resolved))throw Error('所选 Chrome 配置目录未经过文件夹选择器授权，请先点击“选择目录”。');
+        sourceDir=resolved;
+      }
+      const chromeExecutable=findChromeExecutable();
+      if(!chromeExecutable)throw Error('本机未检测到已安装的 Google Chrome，导入 Chrome 登录会话需要由同机 Chrome 启动才能解密 Cookie。');
+      let targetAccountId=String(p.accountId||'').trim();
+      let createdAccount=null;
+      if(p.createNew===true||!targetAccountId){
+        const rawName=String(p.accountName||p.displayName||p.profileDirName||'Chrome 账号').trim().slice(0,80);
+        createdAccount=domain.saveEntity('accounts',{name:rawName,browserEngine:'chrome'});
+        targetAccountId=createdAccount.id;
+      }else{
+        if(!store.read().accounts.some(a=>a.id===targetAccountId))throw Error('目标账号不存在。');
+        if(browser.isAccountBusy?.(targetAccountId))throw Error('该账号当前正在执行浏览器任务，请等待任务结束或先暂停后再导入 Chrome 配置。');
+        try{await browser.closeAccount(targetAccountId);}catch{}
+      }
+      const targetProfileDir=profilePath(dataDir,targetAccountId);
+      let imported;
+      try{
+        imported=importChromeProfileToAccount({sourceUserDataDir:sourceDir,profileDirName:p.profileDirName,targetProfileDir});
+      }catch(err){
+        if(createdAccount){try{domain.deleteEntity('accounts',createdAccount.id);}catch{}}
+        throw err;
+      }
+      const updatedAccount=domain.setAccountChromeProfile(targetAccountId,{dirName:imported.dirName,displayName:imported.displayName,importedAt:new Date().toISOString()});
+      logger.info('导入本机 Chrome 配置文件成功',JSON.stringify({accountId:targetAccountId,dirName:imported.dirName,copiedFiles:imported.copiedFiles,copiedBytes:imported.copiedBytes,skippedFiles:imported.skippedFiles,skippedDirs:imported.skippedDirs}));
+      notify();
+      return {...imported,accountId:targetAccountId,accountName:updatedAccount.name,profileDir:targetProfileDir};
+    }
+    case 'accounts:reveal-profile':{
+      const aid=String(p.id||'').trim();
+      if(!aid||!store.read().accounts.some(a=>a.id===aid))throw Error('账号不存在。');
+      const dir=profilePath(dataDir,aid);
+      fs.mkdirSync(dir,{recursive:true,mode:0o700});
+      const openErr=await shell.openPath(dir);
+      if(openErr)throw Error('无法打开账号配置目录：'+openErr);
+      return{opened:true,path:dir};
+    }
     case 'keys:save':{
       const rotDays=store.read().settings?.keyRotationDays;
       if(p.reencrypt===true){vault.reencrypt();return vault.status(rotDays);}

@@ -62,7 +62,7 @@ test('V8.1.12 集成: preload 白名单与 main.cjs 只有 collect:test-single�
 
 test('V8.1.12 集成: 打包配置已去掉 Python 采集脚本 (files + asarUnpack)，脚本文件已删', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.54', '版本号已升级至 8.1.44');
+  assert.equal(pkg.version, '8.1.55', '版本号已升级至 8.1.44');
   assert.ok(!pkg.build.files.includes('scripts/collect/fb_public_collect.py'), 'build.files 仍有采集脚本');
   assert.ok(!pkg.build.asarUnpack.includes('scripts/collect/fb_public_collect.py'), 'asarUnpack 仍有采集脚本');
   assert.ok(!fs.existsSync(path.join(ROOT, 'scripts/collect/fb_public_collect.py')), '采集脚本仍存在');

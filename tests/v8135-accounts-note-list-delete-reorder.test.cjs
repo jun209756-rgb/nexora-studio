@@ -173,7 +173,7 @@ test('V8.1.35: deleting an account preserves historical records, hands off pendi
 
 test('V8.1.35: static IPC, UI list mode, inline note, delete, drag-reorder, and version 8.1.35 checks', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.54');
+  assert.equal(pkg.version, '8.1.55');
 
   const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.cjs'), 'utf8');
   const main = fs.readFileSync(path.join(ROOT, 'src/main/main.cjs'), 'utf8');

@@ -852,10 +852,29 @@ function profilePath(dataDir, id) {
   return path.join(path.resolve(dataDir), 'profiles', 'account-' + crypto.createHash('sha256').update(id).digest('hex').slice(0, 32));
 }
 
-function discoverBrowser(configured, platform = process.platform, env = process.env) {
-  if (configured) {
+function findChromeExecutable(platform = process.platform, env = process.env) {
+  if (platform === 'win32') {
+    const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean);
+    for (const root of roots) {
+      const candidate = path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe');
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    return '';
+  }
+  if (platform === 'darwin') {
+    const mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    return fs.existsSync(mac) ? mac : '';
+  }
+  for (const candidate of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return '';
+}
+
+function discoverBrowser(configured, platform = process.platform, env = process.env, { preferChrome = false } = {}) {
+  const validateConfigured = (targetPath) => {
     let safePath;
-    try { safePath = validateBrowserExecutablePath(configured); }
+    try { safePath = validateBrowserExecutablePath(targetPath); }
     catch (err) { throw new UserActionError(err.message); }
     const resolved = path.resolve(safePath);
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) throw new UserActionError('配置的浏览器程序不存在，请在配置中心选择 Chrome / Edge。');
@@ -871,7 +890,13 @@ function discoverBrowser(configured, platform = process.platform, env = process.
       if (err instanceof UserActionError) throw err;
       throw new UserActionError('配置的浏览器路径无效，请重新选择 Chrome / Edge。');
     }
+  };
+  if (preferChrome) {
+    if (configured && /chrome/i.test(path.basename(String(configured)))) return validateConfigured(configured);
+    const localChrome = findChromeExecutable(platform, env);
+    if (localChrome) return {executablePath: localChrome};
   }
+  if (configured) return validateConfigured(configured);
   if (platform === 'win32') {
     const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean);
     for (const relative of [['Microsoft', 'Edge', 'Application', 'msedge.exe'], ['Google', 'Chrome', 'Application', 'chrome.exe']]) {
@@ -1769,7 +1794,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     return state().jobs.some(j => j.account === id && j.id !== excluding && ['awaiting_review', 'needs_review'].includes(j.status));
   }
   async function contextFor(id, {allowDraft = false, excludingJob = '', bypassCap = false} = {}) {
-    checkCanceled({}); account(id);
+    checkCanceled({}); const acc = account(id);
     cancelDelayedAutoClose(id, 'context-reused');
     const generation = generations.get(id) || 0;
     if (!allowDraft && hasDraft(id, excludingJob)) throw new UserActionError('这个账号有待确认的发布任务。请先回填链接、核查或取消任务，避免覆盖正在编辑的草稿。');
@@ -1815,11 +1840,12 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       if (contexts.size >= contextCap) throw new UserActionError(`已有 ${contextCap} 个账号窗口，请先关闭空闲账号窗口。`);
     }
     const folder = profilePath(dataDir, id); fs.mkdirSync(folder, {recursive: true, mode: 0o700});
+    const preferChrome = acc?.browserEngine === 'chrome';
     const options = {headless: wantHeadless, chromiumSandbox: process.env.MUSE_DISABLE_CHROMIUM_SANDBOX === '1' ? false : true, viewport: {width: 1280, height: 900}, acceptDownloads: false, timeout: 30000};
     let context;
     if (launchContext) context = await launchContext(folder, options, id);
     else {
-      Object.assign(options, discoverBrowser(state().settings.browserPath));
+      Object.assign(options, discoverBrowser(state().settings.browserPath, process.platform, process.env, { preferChrome }));
       const {chromium} = require('playwright-core');
       context = await chromium.launchPersistentContext(folder, options);
     }
@@ -8935,6 +8961,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       }
       return {taskId: id, status: task.status};
     },
+    isAccountBusy(id) { return isAccountBusyInQueue(id); },
     async closeAccount(id) {
       account(id); try { clearTokenCache(); } catch {} cancelDelayedAutoClose(id, 'manual-close-account'); activePages.delete(id); for(const [jobId,draft] of draftPages)if(draft.accountId===id)draftPages.delete(jobId); for(const [jobId,info] of reviewWindows)if(info.accountId===id)reviewWindows.delete(jobId); generations.set(id, (generations.get(id) || 0) + 1);
       for (const task of tasks.values()) if (RUNNING.has(task.status) && (task.accountIds || [task.accountId]).includes(id)) service.cancel(task.id);
@@ -8954,4 +8981,4 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   return service;
 }
 
-module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, discoverBrowser, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};
+module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};

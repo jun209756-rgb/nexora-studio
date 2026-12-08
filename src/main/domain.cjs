@@ -636,6 +636,11 @@ function prepareEntity(kind,input,existing,settings=null) {
     // user's sheet). When set, avatar sync uses this image directly instead
     // of the Facebook Graph picture endpoints.
     if(input.avatarUrl!==undefined)row.avatarUrl=input.avatarUrl?safeURL(input.avatarUrl,['drive.google.com','googleusercontent.com','*.googleusercontent.com','fbcdn.net','*.fbcdn.net','fbsbx.com','*.fbsbx.com']):'';
+    // V8.1.55: 保留从本机 Google Chrome Profile 导入的浏览器引擎标记与来源信息（确保继续用同机 chrome.exe 解密 Cookie）。
+    if(input.browserEngine!==undefined)row.browserEngine=input.browserEngine==='chrome'?'chrome':'';
+    else if(existing?.browserEngine==='chrome')row.browserEngine='chrome';
+    if(input.chromeProfile!==undefined&&object(input.chromeProfile))row.chromeProfile={dirName:text(input.chromeProfile.dirName).slice(0,40),displayName:text(input.chromeProfile.displayName).slice(0,120),importedAt:text(input.chromeProfile.importedAt).slice(0,60)};
+    else if(existing?.chromeProfile)row.chromeProfile=clone(existing.chromeProfile);
     row.name||=row.email;row.email??='';row.fbid??='';row.role=text(row.role??'');row.status||='not_verified';
     if(row.fbid&&!/^\d{1,30}$/.test(row.fbid))throw new Error('Facebook 账号 ID 应为数字。');
     if(existing&&(row.email!==existing.email||row.fbid!==existing.fbid))row.status='not_verified';
@@ -1819,6 +1824,22 @@ function createDomain(store) {
         acct.loginMessage = '';
         s.logs.unshift({id: uid('log'), time: now(), level: 'info', category: 'account-cooldown', text: `已人工解除账号“${acct.name}”的受限冷却状态，恢复参与专页发帖与养号。`});
         s.logs = s.logs.slice(0, 500);
+        return acct;
+      });
+    },
+    // V8.1.55: 记录账号从本机 Google Chrome Profile 导入的元数据，并锁定该账号使用 chrome.exe 启动。
+    setAccountChromeProfile(accountId, meta = {}) {
+      const aid = text(accountId);
+      if (!aid) throw new Error('请指定账号。');
+      return mutate('绑定 Chrome 配置文件', s => {
+        const acct = exists(s, 'accounts', aid);
+        acct.browserEngine = 'chrome';
+        acct.chromeProfile = {
+          dirName: text(meta.dirName).slice(0, 40),
+          displayName: text(meta.displayName).slice(0, 120),
+          importedAt: text(meta.importedAt || now()).slice(0, 60),
+        };
+        acct.message = `已导入本机 Chrome 配置（${acct.chromeProfile.dirName}${acct.chromeProfile.displayName && acct.chromeProfile.displayName !== acct.chromeProfile.dirName ? ' · ' + acct.chromeProfile.displayName : ''}），点击“打开浏览器”或“启动登录 / 验证”即可直接使用。`;
         return acct;
       });
     },
