@@ -900,17 +900,53 @@ function discoverBrowser(configured, platform = process.platform, env = process.
   if (configured) return validateConfigured(configured);
   if (platform === 'win32') {
     const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean);
-    for (const relative of [['Microsoft', 'Edge', 'Application', 'msedge.exe'], ['Google', 'Chrome', 'Application', 'chrome.exe']]) {
+    // V8.1.57: 默认优先使用本机已安装的 Google Chrome（与用户日常登录环境一致），未安装 Chrome 时再回落 Edge。
+    for (const relative of [['Google', 'Chrome', 'Application', 'chrome.exe'], ['Microsoft', 'Edge', 'Application', 'msedge.exe']]) {
       for (const root of roots) { const candidate = path.join(root, ...relative); if (fs.existsSync(candidate)) return {executablePath: candidate}; }
     }
   } else if (platform === 'darwin') {
-    for (const candidate of ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']) {
+    for (const candidate of ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']) {
       if (fs.existsSync(candidate)) return {executablePath: candidate};
     }
   } else {
-    for (const candidate of ['/usr/bin/microsoft-edge', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) if (fs.existsSync(candidate)) return {executablePath: candidate};
+    for (const candidate of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/chromium-browser']) if (fs.existsSync(candidate)) return {executablePath: candidate};
   }
-  throw new UserActionError('未找到已安装的 Microsoft Edge 或 Google Chrome。请安装其中之一，或在配置中心填写浏览器程序路径。');
+  throw new UserActionError('未找到已安装的 Google Chrome 或 Microsoft Edge。请安装其中之一，或在配置中心填写浏览器程序路径。');
+}
+
+// V8.1.57: 贴近本机真实桌面 Chrome 的启动参数：
+// 1. 可见窗口使用 viewport: null + 真实窗口尺寸（不启用 CDP 虚拟视口覆盖）；
+// 2. 去掉测试框架专用的 --enable-automation / --enable-unsafe-swiftshader / --use-mock-keychain / --password-store=basic，
+//    让 GPU 渲染、凭据存储与浏览器环境更贴近本机日常 Chrome，减少 Facebook 登录反复跳回密码页的问题。
+function buildPersistentLaunchOptions({ wantHeadless = false, chromiumSandbox = true } = {}) {
+  if (wantHeadless) {
+    return {
+      headless: true,
+      chromiumSandbox,
+      viewport: {width: 1280, height: 900},
+      acceptDownloads: false,
+      timeout: 30000,
+      ignoreDefaultArgs: ['--enable-automation'],
+    };
+  }
+  return {
+    headless: false,
+    chromiumSandbox,
+    viewport: null,
+    acceptDownloads: false,
+    timeout: 30000,
+    ignoreDefaultArgs: [
+      '--enable-automation',
+      '--enable-unsafe-swiftshader',
+      '--use-mock-keychain',
+      '--password-store=basic',
+    ],
+    args: [
+      '--window-size=1360,920',
+      '--no-first-run',
+      '--no-default-browser-check',
+    ],
+  };
 }
 
 async function firstVisible(page, selector) {
@@ -1794,6 +1830,44 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     for(const [jobId,draft] of draftPages){if(draft.page.isClosed?.()){draftPages.delete(jobId);continue;}if(draft.accountId===id&&jobId!==excluding)return true;}
     return state().jobs.some(j => j.account === id && j.id !== excluding && ['awaiting_review', 'needs_review'].includes(j.status));
   }
+  async function ensureVaultCookiesInjected(id, context) {
+    if (!context || typeof context.addCookies !== 'function') return false;
+    let creds;
+    try { creds = await vault.getAccount(id); } catch { return false; }
+    const rawCookies = String(creds?.cookies || '').trim();
+    if (!rawCookies) return false;
+    const acc = (state().accounts || []).find(a => a.id === id);
+    const seedHash = acc?.sessionSeedHash || crypto.createHash('sha256').update(rawCookies).digest('hex').slice(0, 32);
+    let hasLiveSession = false;
+    if (typeof context.cookies === 'function') {
+      try {
+        const live = await context.cookies('https://www.facebook.com/');
+        hasLiveSession = live.some(c => c.name === 'c_user' && /^\d{5,30}$/.test(String(c.value || '')));
+      } catch {}
+    }
+    // 若浏览器内已有登录态且表格里的 Cookie 没有更新过，则沿用浏览器自身刷新后的会话不覆盖。
+    if (hasLiveSession && acc?.appliedSessionHash === seedHash) return false;
+    try {
+      const parsed = parseFacebookCookies(rawCookies);
+      if (typeof context.clearCookies === 'function') {
+        try { await context.clearCookies({domain: 'facebook.com'}); } catch {}
+      }
+      await context.addCookies(parsed.cookies);
+      store.update('自动注入表格 Cookie 会话', s => {
+        const row = s.accounts.find(a => a.id === id);
+        if (!row) return;
+        row.appliedSessionHash = seedHash;
+        row.sessionSeedHash = seedHash;
+        if (!row.sessionImportedAt) row.sessionImportedAt = stamp();
+        if (!row.fbid && parsed.cUser) row.fbid = parsed.cUser;
+      });
+      logger?.info('已自动写入表格导入的 Facebook Cookie 到独立账号目录', JSON.stringify({accountId: id, cookieCount: parsed.cookies.length, format: parsed.format, sourceFile: 'src/main/browser.cjs', sourceFunction: 'ensureVaultCookiesInjected'}));
+      return true;
+    } catch (err) {
+      logger?.warn('自动写入表格 Cookie 失败', JSON.stringify({accountId: id, error: String(err?.message || err).slice(0, 200), sourceFile: 'src/main/browser.cjs', sourceFunction: 'ensureVaultCookiesInjected'}));
+      return false;
+    }
+  }
   async function contextFor(id, {allowDraft = false, excludingJob = '', bypassCap = false} = {}) {
     checkCanceled({}); const acc = account(id);
     cancelDelayedAutoClose(id, 'context-reused');
@@ -1842,7 +1916,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     const folder = profilePath(dataDir, id); fs.mkdirSync(folder, {recursive: true, mode: 0o700});
     const preferChrome = acc?.browserEngine === 'chrome';
-    const options = {headless: wantHeadless, chromiumSandbox: process.env.MUSE_DISABLE_CHROMIUM_SANDBOX === '1' ? false : true, viewport: {width: 1280, height: 900}, acceptDownloads: false, timeout: 30000};
+    const options = buildPersistentLaunchOptions({
+      wantHeadless,
+      chromiumSandbox: process.env.MUSE_DISABLE_CHROMIUM_SANDBOX === '1' ? false : true,
+    });
     let context;
     if (launchContext) context = await launchContext(folder, options, id);
     else {
@@ -1852,6 +1929,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     if (stopped || (generations.get(id) || 0) !== generation) { await context.close(); throw new TaskCanceled(); }
     context.setDefaultTimeout(7000);
+    // V8.1.57: 若该账号通过表格导入了加密保存的 Facebook Cookie，在首次启动（或表格更新了新 Cookie / 浏览器尚未登录）
+    // 时自动写入本账号独立隔离目录，无需重新输入密码、二步验证或反复处理人机验证！
+    await ensureVaultCookiesInjected(id, context);
     await installClickMarker(context, context.pages()[0], state().settings);
     context.on('close', () => { cancelDelayedAutoClose(id); accountActivatedAt.delete(String(id)); if (contexts.get(id) === context) { contexts.delete(id); contextHeadless.delete(id); } });
     if (typeof context.on === 'function') {
@@ -1994,11 +2074,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     const dismissLoginInterstitials = async () => {
       try {
         if (!page || isPageClosed(page) || !officialFacebookURL(page.url())) return false;
-        const safeDismissRe = /^(?:Allow all cookies|Decline optional cookies|允许所有 Cookie|拒绝可选 Cookie|Not now|稍后再说|以后再说|暂不|跳过|Trust this device|信任此设备|Trust|信任)$/i;
-        const btn = await visibleRole(page, 'button', safeDismissRe);
+        // V8.1.57: 绝不点击“拒绝可选 Cookie”或“暂不/跳过”（在“信任此设备/保存登录信息”弹窗里点暂不或拒绝 Cookie
+        // 容易导致设备信任 Cookie 丢失并被踢回登录页）；只点正向允许 Cookie 与信任设备按钮。
+        const safeTrustRe = /^(?:Allow all cookies|允许所有 Cookie|允許所有 Cookie|Trust this device|信任此设备|信任此裝置|Always confirm it's me|Save browser|保存浏览器|儲存瀏覽器|Trust|信任)$/i;
+        const btn = await visibleRole(page, 'button', safeTrustRe);
         if (btn) {
           await btn.click({timeout: 3000}).catch(() => {});
-          await sleep(600);
+          await sleep(800);
           return true;
         }
       } catch {}
@@ -2046,6 +2128,20 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       },
       submitPassword: async (username, password, view) => {
         ensureOfficial(page);
+        // V8.1.57: 全新隔离目录首次打开 Facebook 登录页时，等待页面 load 及初始 datr Cookie / 表单脚本就绪后再填密提交，
+        // 避免在 lsd / encpass / datr 尚未初始化前过早点击登录导致密码正确也被踢回空登录页。
+        if (typeof page.waitForLoadState === 'function') {
+          try { await page.waitForLoadState('load', {timeout: 3500}); } catch {}
+        }
+        if (typeof context?.cookies === 'function') {
+          for (let w = 0; w < 5; w++) {
+            try {
+              const ck = await context.cookies('https://www.facebook.com/');
+              if (ck.some(c => c.name === 'datr' || c.name === 'fr')) break;
+            } catch { break; }
+            await sleep(250);
+          }
+        }
         if (view.usernameField) {
           await step(task, page, '正在填写登录账号');
           await clearField(page, view.usernameField);
@@ -9085,4 +9181,4 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   return service;
 }
 
-module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};
+module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, buildPersistentLaunchOptions, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};

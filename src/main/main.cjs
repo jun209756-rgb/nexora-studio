@@ -358,16 +358,38 @@ async function dispatch(method,p){
       let saved;
       try{saved=commitImport(domain,p.kind,parsed);}
       catch(error){await writeLog({error:String(error?.message||error)});throw error;}
-      let secretsSaved=0;
+      let secretsSaved=0,cookiesSaved=0;
       if(p.kind==='accounts'&&Array.isArray(parsed.accountSecrets)&&parsed.accountSecrets.length){
+        const cookieMetaUpdates=[];
         for(const sec of parsed.accountSecrets){
           const target=saved.rows?.[sec.index];
           if(!target?.id)continue;
           const patch={};
           if(sec.password)patch.password=sec.password;
           if(sec.totp)patch.totp=sec.totp;
-          if(!patch.password&&!patch.totp)continue;
-          try{vault.saveAccount(target.id,patch);secretsSaved++;}catch(error){logger.error('import account secret',error);}
+          if(sec.cookie)patch.cookies=sec.cookie;
+          if(!patch.password&&!patch.totp&&!patch.cookies)continue;
+          try{
+            vault.saveAccount(target.id,patch);
+            secretsSaved++;
+            if(patch.cookies){
+              cookiesSaved++;
+              cookieMetaUpdates.push({id:target.id,seedHash:crypto.createHash('sha256').update(patch.cookies).digest('hex').slice(0,32)});
+            }
+          }catch(error){logger.error('import account secret',error);}
+        }
+        if(cookieMetaUpdates.length){
+          const nowIso=new Date().toISOString();
+          try{
+            store.update('登记表格导入的登录会话',s=>{
+              for(const u of cookieMetaUpdates){
+                const acc=s.accounts.find(a=>a.id===u.id);
+                if(!acc)continue;
+                acc.sessionSeedHash=u.seedHash;
+                acc.sessionImportedAt=nowIso;
+              }
+            });
+          }catch(error){logger.error('import account cookie meta',error);}
         }
         if(secretsSaved)notify();
       }
@@ -378,7 +400,7 @@ async function dispatch(method,p){
       if(p.kind==='accounts')scheduleAccountAvatars((saved.rows||[]).map(x=>x.id));
       if(p.kind==='posts')schedulePostBackgrounds((saved.rows||[]).map(x=>x.bgId));
       const sheetLog=await writeLog({saved});
-      return {...saved,secretsSaved,sheetLog};
+      return {...saved,secretsSaved,cookiesSaved,sheetLog};
     })();
     case 'import:sheet':return operation('sheet',async()=>{
       assertKind(p.kind);
@@ -392,16 +414,38 @@ async function dispatch(method,p){
           try{await google.writeImportLog(String(p.url),{headers:preview.headers||[],entries:buildImportLogEntries({parsed:preview,stamp:logStamp,error:String(error?.message||error)}),header:IMPORT_LOG_HEADER});}catch{}
           throw error;
         }
-        let secretsSaved=0;
+        let secretsSaved=0,cookiesSaved=0;
         if(p.kind==='accounts'&&Array.isArray(preview.accountSecrets)&&preview.accountSecrets.length){
+          const cookieMetaUpdates=[];
           for(const sec of preview.accountSecrets){
             const target=result.rows?.[sec.index];
             if(!target?.id)continue;
             const patch={};
             if(sec.password)patch.password=sec.password;
             if(sec.totp)patch.totp=sec.totp;
-            if(!patch.password&&!patch.totp)continue;
-            try{vault.saveAccount(target.id,patch);secretsSaved++;}catch(error){logger.error('import account secret',error);}
+            if(sec.cookie)patch.cookies=sec.cookie;
+            if(!patch.password&&!patch.totp&&!patch.cookies)continue;
+            try{
+              vault.saveAccount(target.id,patch);
+              secretsSaved++;
+              if(patch.cookies){
+                cookiesSaved++;
+                cookieMetaUpdates.push({id:target.id,seedHash:crypto.createHash('sha256').update(patch.cookies).digest('hex').slice(0,32)});
+              }
+            }catch(error){logger.error('import account secret',error);}
+          }
+          if(cookieMetaUpdates.length){
+            const nowIso=new Date().toISOString();
+            try{
+              store.update('登记表格导入的登录会话',s=>{
+                for(const u of cookieMetaUpdates){
+                  const acc=s.accounts.find(a=>a.id===u.id);
+                  if(!acc)continue;
+                  acc.sessionSeedHash=u.seedHash;
+                  acc.sessionImportedAt=nowIso;
+                }
+              });
+            }catch(error){logger.error('import account cookie meta',error);}
           }
           if(secretsSaved)notify();
         }
@@ -410,7 +454,7 @@ async function dispatch(method,p){
         if(p.kind==='posts')schedulePostBackgrounds((result.rows||[]).map(x=>x.bgId));
         let sheetLog=null;
         try{sheetLog=await google.writeImportLog(String(p.url),{headers:preview.headers||[],entries:buildImportLogEntries({parsed:preview,saved:result,stamp:logStamp}),header:IMPORT_LOG_HEADER});}catch(error){sheetLog={ok:false,message:String(error?.message||error)};}
-        return{...result,secretsSaved,sheetLog,text:p.kind==='accounts'?'':text};
+        return{...result,secretsSaved,cookiesSaved,sheetLog,text:p.kind==='accounts'?'':text};
       }
       const safePreview={...preview};
       if(Object.hasOwn(safePreview,'accountSecrets'))delete safePreview.accountSecrets;

@@ -55,7 +55,9 @@ function validatePayload(input){
   const out=EMPTY();
   for(const [id,a] of Object.entries(input.accounts||{})){
     if(!validAccountId(id)||!a||typeof a!=='object')throw Error('账号凭据格式错误');
-    out.accounts[id]={password:String(a.password||''),totp:normalizeTotp(a.totp||'')};
+    const cookies=typeof a.cookies==='string'?a.cookies.trim():'';
+    if(cookies.length>512*1024)throw Error('账号 Cookie 数据过大（上限 512 KB）');
+    out.accounts[id]={password:String(a.password||''),totp:normalizeTotp(a.totp||''),...(cookies?{cookies}:{})};
     if(out.accounts[id].password.length>4096)throw Error('密码字段过长');
   }
   const k=input.keys||{};
@@ -166,8 +168,8 @@ class Vault{
   assertAvailable(){if(!this.available())throw Error('操作系统加密服务不可用，无法安全保存账号密码或密钥。');}
   assertUnlocked(){if(this.locked)throw Error(this.warning);}
   remember(value=this.payload){const walk=(v,depth=0)=>{if(depth>8)return;if(typeof v==='string'){
-    if(v.length>=6){this.known.add(v);this.known.add(JSON.stringify(v).slice(1,-1));this.known.add(encodeURIComponent(v));}
-    if(/^[\s]*[\[{]/.test(v))try{walk(JSON.parse(v),depth+1);}catch{}
+    if(v.length>=6&&v.length<=1024){this.known.add(v);this.known.add(JSON.stringify(v).slice(1,-1));this.known.add(encodeURIComponent(v));}
+    if(/^[\s]*[\[{]/.test(v)&&v.length<=512*1024)try{walk(JSON.parse(v),depth+1);}catch{}
   }else if(v&&typeof v==='object')Object.values(v).forEach(x=>walk(x,depth+1));};walk(value);}
   readAll(){this.assertUnlocked();return clone(this.payload);}
   // Internal transaction snapshot only. It deliberately works while the old
@@ -184,7 +186,7 @@ class Vault{
     else if(fs.existsSync(this.path))fs.unlinkSync(this.path);
     this.payload=clone(snapshot.payload);this.locked=Boolean(snapshot.locked);this.warning=String(snapshot.warning||'');this.known=new Set([...this.known,...snapshot.known||[]]);this.remember();
   }
-  getAccount(id){this.assertUnlocked();if(!validAccountId(id))throw Error('账号编号无效');return clone(Object.hasOwn(this.payload.accounts,id)?this.payload.accounts[id]:{password:'',totp:''});}
+  getAccount(id){this.assertUnlocked();if(!validAccountId(id))throw Error('账号编号无效');return clone(Object.hasOwn(this.payload.accounts,id)?this.payload.accounts[id]:{password:'',totp:'',cookies:''});}
   getKeys(){this.assertUnlocked();return clone(this.payload.keys);}
   replaceAll(value){
     this.assertAvailable();const payload=validatePayload(value);this.remember(payload);const encrypted=Buffer.concat([HEADER,this.safe.encryptString(JSON.stringify(payload))]);
@@ -193,12 +195,19 @@ class Vault{
     finally{if(fd!==undefined)fs.closeSync(fd);if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
     this.payload=payload;this.locked=false;this.warning='';this.remember();return this.status();
   }
-  saveAccount(id,{password,totp,clear=[]}){
+  saveAccount(id,{password,totp,cookies,clear=[]}){
     if(!validAccountId(id))throw Error('账号编号无效');
     const value=this.readAll();const a=value.accounts[id]||{password:'',totp:''};
     if(typeof password==='string'&&password)a.password=password;
     if(typeof totp==='string'&&totp.trim())a.totp=normalizeTotp(totp);
-    for(const key of clear)if(['password','totp'].includes(key))a[key]='';
+    if(typeof cookies==='string'&&cookies.trim()){
+      if(cookies.trim().length>512*1024)throw Error('账号 Cookie 数据过大（上限 512 KB）');
+      a.cookies=cookies.trim();
+    }
+    for(const key of clear){
+      if(['password','totp'].includes(key))a[key]='';
+      else if(key==='cookies')delete a.cookies;
+    }
     value.accounts[id]=a;return this.replaceAll(value);
   }
   saveKeys(patch){
@@ -367,7 +376,7 @@ class Vault{
       tokenAges[field]={updatedAt:age.addedAt,ageDays:age.ageDays,rotationDue:age.rotationDue};
       if(age.rotationDue)overdueItems.push({provider:field,last4:'',ageDays:age.ageDays});
     }
-    return {secureStorage:this.available(),locked:this.locked,warning:this.warning,accounts:Object.fromEntries(Object.entries(this.payload.accounts).map(([id,a])=>[id,{password:Boolean(a.password),totp:Boolean(a.totp)}])),keys:{gemini:this.payload.keys.gemini.length,geminiKeys,geminiDetails,groq:this.payload.keys.groq.length,groqKeys,tokenAges,rotationSummary:{rotationDays:rotLimit,dueCount:overdueItems.length,overdueItems},pagePicture:Boolean(this.payload.keys.pagePicture),userToken:Boolean(this.payload.keys.userToken),appToken:Boolean(this.payload.keys.appToken),googleServiceAccount:Boolean(this.payload.keys.googleServiceAccount),googleOAuthToken:Boolean(this.payload.keys.googleOAuthToken),driveToken:Boolean(this.payload.keys.driveToken),metaPages:Object.keys(this.payload.keys.meta)}};
+    return {secureStorage:this.available(),locked:this.locked,warning:this.warning,accounts:Object.fromEntries(Object.entries(this.payload.accounts).map(([id,a])=>[id,{password:Boolean(a.password),totp:Boolean(a.totp),cookies:Boolean(a.cookies)}])),keys:{gemini:this.payload.keys.gemini.length,geminiKeys,geminiDetails,groq:this.payload.keys.groq.length,groqKeys,tokenAges,rotationSummary:{rotationDays:rotLimit,dueCount:overdueItems.length,overdueItems},pagePicture:Boolean(this.payload.keys.pagePicture),userToken:Boolean(this.payload.keys.userToken),appToken:Boolean(this.payload.keys.appToken),googleServiceAccount:Boolean(this.payload.keys.googleServiceAccount),googleOAuthToken:Boolean(this.payload.keys.googleOAuthToken),driveToken:Boolean(this.payload.keys.driveToken),metaPages:Object.keys(this.payload.keys.meta)}};
   }
   redact(value){let text=String(value??'');for(const secret of [...this.known].sort((a,b)=>b.length-a.length))text=text.split(secret).join('[已隐藏]');return text.replace(/(Bearer\s+)[^\s"']+/gi,'$1[已隐藏]').replace(/((?:password|passwd|totp|access_token|refresh_token|private_key|client_secret|x-goog-api-key|api[_-]?key|fb_dtsg|secret|token)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;&}]+)/gi,'$1"[已隐藏]"').replace(/\b(?:AIza[0-9A-Za-z\-_]{20,}|gsk_[0-9A-Za-z]{20,}|EAA[A-Za-z0-9]{20,})\b/g,'[密钥已隐藏]').replace(/-----BEGIN[^-]*PRIVATE KEY-----[\s\S]*?-----END[^-]*PRIVATE KEY-----/g,'[私钥已隐藏]');}
 }

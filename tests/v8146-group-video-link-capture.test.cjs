@@ -19,7 +19,7 @@ const ROOT = path.resolve(__dirname, '..');
 
 test('V8.1.46: package version is 8.1.46 and bound to public GitHub release repo', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.56');
+  assert.equal(pkg.version, '8.1.57');
   assert.equal(pkg.nexoraUpdate?.repo, 'jun209756-rgb/nexora-studio-releases');
 });
 

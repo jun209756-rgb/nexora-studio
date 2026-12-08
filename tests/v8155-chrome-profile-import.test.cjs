@@ -15,11 +15,11 @@ const { discoverBrowser, findChromeExecutable } = require('../src/main/browser.c
 const { openStore } = require('../src/main/store.cjs');
 const { createDomain } = require('../src/main/domain.cjs');
 
-test('V8.1.56: version is 8.1.56', () => {
-  assert.equal(pkg.version, '8.1.56');
+test('V8.1.57: version is 8.1.57', () => {
+  assert.equal(pkg.version, '8.1.57');
 });
 
-test('V8.1.56: validateChromeProfileDirName enforces strict allowlist and natural sort', () => {
+test('V8.1.57: validateChromeProfileDirName enforces strict allowlist and natural sort', () => {
   assert.equal(validateChromeProfileDirName('Default'), 'Default');
   assert.equal(validateChromeProfileDirName('Profile 1'), 'Profile 1');
   assert.equal(validateChromeProfileDirName('Profile 48'), 'Profile 48');
@@ -32,7 +32,7 @@ test('V8.1.56: validateChromeProfileDirName enforces strict allowlist and natura
   assert.deepEqual(sorted, ['Default', 'Profile 1', 'Profile 2', 'Profile 10', 'Profile 48']);
 });
 
-test('V8.1.56: listChromeProfiles discovers profiles and importChromeProfileToAccount safely copies session while skipping caches', () => {
+test('V8.1.57: listChromeProfiles discovers profiles and importChromeProfileToAccount safely copies session while skipping caches', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8155-chrome-'));
   try {
     const fakeUserData = path.join(root, 'User Data');
@@ -117,7 +117,7 @@ test('V8.1.56: listChromeProfiles discovers profiles and importChromeProfileToAc
   }
 });
 
-test('V8.1.56: discoverBrowser prefers chrome.exe when preferChrome=true for Chrome-imported accounts', () => {
+test('V8.1.57: discoverBrowser prefers chrome.exe when preferChrome=true for Chrome-imported accounts', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8155-bin-'));
   try {
     const pf = path.join(root, 'ProgramFiles');
@@ -130,16 +130,17 @@ test('V8.1.56: discoverBrowser prefers chrome.exe when preferChrome=true for Chr
 
     const fakeEnv = { PROGRAMFILES: pf, 'PROGRAMFILES(X86)': '', LOCALAPPDATA: '' };
     assert.equal(findChromeExecutable('win32', fakeEnv), chromeExe);
-    // Default keeps Edge-first behavior
-    assert.equal(discoverBrowser('', 'win32', fakeEnv).executablePath, edgeExe);
-    // Chrome-imported accounts automatically prefer chrome.exe
+    // V8.1.57: Default now prefers Google Chrome first (matching user's daily Chrome), falling back to Edge when Chrome is absent
+    assert.equal(discoverBrowser('', 'win32', fakeEnv).executablePath, chromeExe);
     assert.equal(discoverBrowser('', 'win32', fakeEnv, { preferChrome: true }).executablePath, chromeExe);
+    fs.unlinkSync(chromeExe);
+    assert.equal(discoverBrowser('', 'win32', fakeEnv).executablePath, edgeExe);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('V8.1.56: domain preserves browserEngine and chromeProfile metadata across edits; IPC and UI are wired', async () => {
+test('V8.1.57: domain preserves browserEngine and chromeProfile metadata across edits; IPC and UI are wired', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8155-dom-'));
   let store = null;
   try {
@@ -169,7 +170,7 @@ test('V8.1.56: domain preserves browserEngine and chromeProfile metadata across 
     assert.ok(mainSrc.includes(`case '${ch}'`), `main missing ${ch}`);
   }
   assert.ok(mainSrc.includes('approvedChromeUserDataDirs'));
-  assert.ok(mgmtSrc.includes('function ChromeProfileImportModal'));
+  assert.ok(mgmtSrc.includes('function CookieImportModal'));
   assert.ok(mgmtSrc.includes("accounts:reveal-profile"));
   assert.ok(mgmtSrc.includes('打开路径'));
 });

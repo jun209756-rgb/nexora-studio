@@ -1,10 +1,11 @@
 'use strict';
 
 const {prepareEntity,postContentKey} = require('./domain.cjs');
+const {parseFacebookCookies} = require('./cookie-import.cjs');
 const templates = {
   pages:{headers:['专页ID','专页名称','专页链接','导入日志'],fields:['id','name','url'],sample:['123456789012345','示例专页','https://www.facebook.com/123456789012345','']},
   groups:{headers:['头像','小组链接','小组ID','小组名称','小组总人数','导入日志'],fields:['avatar','url','id','name','memberCount'],sample:['','https://www.facebook.com/groups/123456789012345','123456789012345','示例小组','6898','']},
-  accounts:{headers:['账号名称','登录用户名','登录密码','二步验证','Facebook账号ID','用途（可选）','导入日志'],fields:['name','email','password','totp','fbid','role'],sample:['工作账号','your-account@example.com','','','','','']},
+  accounts:{headers:['账号名称','登录用户名','登录密码','二步验证','Facebook账号ID','Cookie','用途（可选）','导入日志'],fields:['name','email','password','totp','fbid','cookie','role'],sample:['工作账号','your-account@example.com','','','','','','']},
   posts:{headers:['分组（可选）','引导语','中文引导语（参考，不发布）','引导语编号','推广链接','背景图ID','封面（Reels/视频可选）','Google Drive 素材链接','帖文类型（可选）','备注（可选）','导入日志'],fields:['group','foreign','zh','guideNo','promo','bgId','cover','drive','publishMode','note'],sample:['示例分组','','中文参考','','','','https://drive.google.com/file/d/EXAMPLE_COVER_ID/view','https://drive.google.com/file/d/EXAMPLE_FILE_ID/view','Reels','','']},
   backgrounds:{headers:['背景图ID','背景图名称（可选）','图片链接（可选）','背景预览图链接（可选）','背景分类（可选）','建议文字颜色（可选）','导入日志'],fields:['id','name','url','previewUrl','category','suggestedInk'],sample:['168094414044546','背景图','','','','','']}
 };
@@ -12,7 +13,7 @@ function normalized(value){return String(value).replace(/^\uFEFF/,'').replace(/[
 const aliases={
   pages:{id:['专页ID','pageId','id','Facebook专页ID'],name:['专页名称','专页名字','name','pageName'],url:['专页链接','url','pageUrl']},
   groups:{id:['小组ID','groupId','id'],name:['小组名称','小组名字','name','groupName'],url:['小组链接','url','groupUrl'],avatar:['头像链接','小组头像','小组头像链接','谷歌头像链接','谷歌头像','Google头像链接','Google头像','头像','avatar','avatarUrl','Google Drive头像链接'],memberCount:['小组总人数','总人数','小组人数','成员数','memberCount','members'],group:['分组','小组分组','分类','group']},
-  accounts:{id:['账号ID','id','accountId'],name:['账号名称','账号名字','name'],email:['登录用户名','用户名','登录邮箱或手机号','登录邮箱','登录账号','邮箱','email','username','login','账号'],password:['登录密码','密码','password','pass','pwd'],totp:['二步验证','二步验证码','二步验证密钥','验证器密钥','2FA','2fa','totp','secret','otp'],fbid:['Facebook账号ID','FacebookID','Facebook ID','FB账号ID','facebookId','fbid','uid'],role:['用途','角色','role'],group:['分组','账号分组','账号组别','分组名称','group'],note:['备注','账号备注','说明','note','remark','memo'],avatarUrl:['头像链接','谷歌头像链接','谷歌头像','Google头像链接','头像','avatarUrl','avatar']},
+  accounts:{id:['账号ID','id','accountId'],name:['账号名称','账号名字','name'],email:['登录用户名','用户名','登录邮箱或手机号','登录邮箱','登录账号','邮箱','email','username','login','账号'],password:['登录密码','密码','password','pass','pwd'],totp:['二步验证','二步验证码','二步验证密钥','验证器密钥','2FA','2fa','totp','secret','otp'],fbid:['Facebook账号ID','FacebookID','Facebook ID','FB账号ID','facebookId','fbid','uid'],cookie:['Cookie','Cookies','Facebook Cookie','FB Cookie','登录Cookie','会话Cookie','cookie','cookies'],role:['用途','角色','role'],group:['分组','账号分组','账号组别','分组名称','group'],note:['备注','账号备注','说明','note','remark','memo'],avatarUrl:['头像链接','谷歌头像链接','谷歌头像','Google头像链接','头像','avatarUrl','avatar']},
   posts:{id:['帖文ID','id','postId'],group:['分组','帖文分组','内容分组','分类','group'],foreign:['引导语','外文引导语','foreign','foreignText','caption'],zh:['中文引导语','中文文案','zh','chinese'],guideNo:['引导语编号','guideNo'],promo:['推广链接','promo'],bgId:['背景图ID','bgId','backgroundId'],cover:['封面','封面链接','封面图','封面图片','Reels封面','视频封面','cover','coverUrl','coverImage','thumbnail'],drive:['Google Drive素材链接','Google Drive素材','Google Drive链接','谷歌网盘链接','网盘链接','素材链接','drive','driveUrl','videoUrl'],note:['备注','说明','note','remark','memo'],aiLabel:['内部AI标签','aiLabel'],fbAiLabel:['AI标签','AI标签开关','Facebook AI标签','FB AI标签','添加AI标签','fbAiLabel'],whatsappButton:['WhatsApp按钮','WhatsApp','WhatsApp开关','添加WhatsApp按钮','whatsappButton'],publishMode:['帖文类型','发布模式','类型','帖文模式','发布类型','publishMode','mode','postType','type']},
   backgrounds:{id:['背景图ID','id','backgroundId'],name:['背景图名称','名称','name'],url:['图片链接','背景图链接','url','imageUrl'],previewUrl:['背景预览图链接','预览图链接','previewUrl','previewImage'],category:['背景分类','分类','category'],suggestedInk:['建议文字颜色','文字颜色','suggestedInk','ink']}
 };
@@ -25,7 +26,7 @@ function parseDelimited(source){
   for(let i=0;i<input.length;i++){
     const ch=input[i];
     if(quoted){if(ch==='"'){if(input[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else{field+=ch;if(ch==='\n')line++;}continue;}
-    if(ch==='"'){if(field.trimStart().startsWith('=')){field+=ch;continue;}if(field!=='')throw new Error('第 '+line+' 行引号位置无效。');quoted=true;continue;}
+    if(ch==='"'){const fs0=field.trimStart();if(fs0.startsWith('=')||fs0.startsWith('[')||fs0.startsWith('{')){field+=ch;continue;}if(field!=='')throw new Error('第 '+line+' 行引号位置无效。');quoted=true;continue;}
     if(ch===delimiter){row.push(field);field='';closed=false;continue;}
     if(ch==='\n'||ch==='\r'){if(ch==='\r'&&input[i+1]==='\n')i++;line++;push();continue;}
     if(closed&&ch.trim())throw new Error('第 '+line+' 行引号后存在多余内容。');
@@ -62,20 +63,25 @@ function parseImport(kind,content){
     if(item.aiLabel!==undefined)item.aiLabel=!['0','false','否','关','关闭'].includes(String(item.aiLabel).toLowerCase());
     // V8.1.23: “AI标签 / WhatsApp按钮”列：填 是 / 开 / 1 / true / on 表示发布时开启，留空或其他为关。
     for(const flag of ['fbAiLabel','whatsappButton'])if(item[flag]!==undefined)item[flag]=['1','true','是','开','开启','on','yes','y','√','✓'].includes(String(item[flag]).trim().toLowerCase());
-    let importedPassword='',importedTotp='';
+    let importedPassword='',importedTotp='',importedCookie='';
     if(kind==='accounts'){
       if(item.password!==undefined){importedPassword=String(item.password||'').trim();delete item.password;}
       if(item.totp!==undefined){importedTotp=String(item.totp||'').trim();delete item.totp;}
+      if(item.cookie!==undefined){importedCookie=String(item.cookie||'').trim();delete item.cookie;}
     }
     try{
+      if(kind==='accounts'&&importedCookie){
+        const parsedCookie=parseFacebookCookies(importedCookie);
+        if(!item.fbid&&parsedCookie.cUser)item.fbid=parsedCookie.cUser;
+      }
       const row=prepareEntity(kind,item);
       if(kind==='posts'&&!item.id){row.id='post_import_'+postContentKey(row).slice(0,32);row._importGeneratedId=true;}
       if(kind==='accounts'&&!item.id){row._importGeneratedId=true;}
       if(seen.has(row.id)&&!row._importGeneratedId)throw new Error('同一文件中存在重复编号：'+row.id);
       seen.add(row.id);
       if(kind==='accounts'){
-        if(importedPassword||importedTotp)accountSecrets.push({index:rows.length,password:importedPassword,totp:importedTotp});
-        secretFlags.push({hasPassword:Boolean(importedPassword),hasTotp:Boolean(importedTotp)});
+        if(importedPassword||importedTotp||importedCookie)accountSecrets.push({index:rows.length,password:importedPassword,totp:importedTotp,cookie:importedCookie});
+        secretFlags.push({hasPassword:Boolean(importedPassword),hasTotp:Boolean(importedTotp),...(importedCookie?{hasCookie:true}:{})});
       }
       rows.push(row);rowSheetRows.push(source.record||source.line);
     }catch(error){errors.push({row:source.line,sheetRow:source.record||source.line,message:error.message});}
