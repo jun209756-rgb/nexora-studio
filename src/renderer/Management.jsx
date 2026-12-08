@@ -228,7 +228,7 @@ function CookieImportModal({ initialAccount = null, onClose }) {
       ) : (
         <>
           <Note>
-            1. 支持 <strong>Cookie-Editor / EditThisCookie / J2TEAM JSON</strong>、<strong>Netscape cookies.txt</strong> 或 <strong>c_user=...; xs=...;</strong> 字符串（需包含 <code>c_user</code> 与 HttpOnly 的 <code>xs</code>）；<br/>
+            1. 支持 <strong>Base64 编码 Cookie（如 <code>eyJ...==</code>）</strong>、<strong>JSON 数组 / 分号分隔 JSON（<code>{`{...};{...}`}</code>）</strong>、<strong>Netscape cookies.txt</strong> 或 <strong>c_user=...; xs=...;</strong> 字符串（需包含 <code>c_user</code> 与 HttpOnly 的 <code>xs</code>）；<br/>
             2. 如果你有多批账号，也可以直接在 Google 表格的 <strong>「Cookie」列</strong> 批量导入，首次打开浏览器时会自动注入并免登录进入 Facebook。
           </Note>
 

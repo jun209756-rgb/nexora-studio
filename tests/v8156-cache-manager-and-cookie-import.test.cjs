@@ -26,11 +26,11 @@ const { createDomain } = require('../src/main/domain.cjs');
 
 const makeHash = seed => crypto.createHash('sha256').update(String(seed)).digest('hex');
 
-test('V8.1.57: version is 8.1.57', () => {
-  assert.equal(pkg.version, '8.1.57');
+test('V8.1.58: version is 8.1.58', () => {
+  assert.equal(pkg.version, '8.1.58');
 });
 
-test('V8.1.57: parseFacebookCookies supports JSON array, storageState, Netscape cookies.txt, and header string while filtering third-party & expired cookies', () => {
+test('V8.1.58: parseFacebookCookies supports JSON array, storageState, Netscape cookies.txt, and header string while filtering third-party & expired cookies', () => {
   const nowSec = Math.floor(Date.now() / 1000);
   const futureSec = nowSec + 86400 * 30;
 
@@ -85,7 +85,7 @@ test('V8.1.57: parseFacebookCookies supports JSON array, storageState, Netscape 
   assert.equal(isOfficialFacebookCookieDomain('facebook.com.evil.com'), false);
 });
 
-test('V8.1.57: Chrome profile importer detects Windows App-Bound Encryption (v20) and preserves LevelDB .log files', () => {
+test('V8.1.58: Chrome profile importer detects Windows App-Bound Encryption (v20) and preserves LevelDB .log files', () => {
   const abeWin = detectAppBoundEncryption({ os_crypt: { app_bound_encrypted_key: 'QVBBQl8xMjM=' } }, 'C:\\Users\\Test\\AppData\\Local\\Google\\Chrome\\User Data', 'win32', { LOCALAPPDATA: 'C:\\Users\\Test\\AppData\\Local' });
   assert.equal(abeWin.appBoundEncrypted, true);
   assert.equal(abeWin.isDefaultChromeDir, true);
@@ -113,7 +113,7 @@ test('V8.1.57: Chrome profile importer detects Windows App-Bound Encryption (v20
   }
 });
 
-test('V8.1.57: cache-manager scans and cleans ONLY deleted post media and deleted account browser dirs while strictly protecting all active data', async () => {
+test('V8.1.58: cache-manager scans and cleans ONLY deleted post media and deleted account browser dirs while strictly protecting all active data', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8156-cache-'));
   try {
     const dataDir = path.join(root, 'data');
@@ -231,7 +231,7 @@ test('V8.1.57: cache-manager scans and cleans ONLY deleted post media and delete
   }
 });
 
-test('V8.1.57: browser.importCookies injects validated Facebook cookies into isolated account context and marks account verified', async () => {
+test('V8.1.58: browser.importCookies injects validated Facebook cookies into isolated account context and marks account verified', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8156-cookie-'));
   try {
     const dataDir = path.join(root, 'data');
@@ -293,7 +293,7 @@ test('V8.1.57: browser.importCookies injects validated Facebook cookies into iso
   }
 });
 
-test('V8.1.57: preload, main, Settings, Management, and Publishing expose cache manager and Cookie import flows', () => {
+test('V8.1.58: preload, main, Settings, Management, and Publishing expose cache manager and Cookie import flows', () => {
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src/main/preload.cjs'), 'utf8');
   const main = fs.readFileSync(path.join(__dirname, '..', 'src/main/main.cjs'), 'utf8');
   const settings = fs.readFileSync(path.join(__dirname, '..', 'src/renderer/Settings.jsx'), 'utf8');
