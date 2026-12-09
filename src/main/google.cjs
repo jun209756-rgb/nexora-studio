@@ -216,13 +216,38 @@ function clearOAuth(vault){
   return {cleared:true};
 }
 
-// ---- 错误分类：文件缺失 / 过期 / 权限不足 / 网络错误要区分 ----
+// ---- 错误分类：文件缺失 / 过期 / API 未启用 / 权限不足 / 网络错误要区分 ----
 
-function classifyGoogleError(error,what){
+function parseGoogleApiDisabledError(error,fallbackProjectId=''){
+  const full=redactText(String(error?.bodyText||'')+'\n'+String(error?.message||error||''));
+  const m=full.match(/(Google\s+(?:Sheets|Drive)\s+API)\s+has not been used in project\s+(\d+)\s+before or it is disabled/i);
+  const serviceMatch=full.match(/apis\/api\/([a-z0-9.-]+\.googleapis\.com)/i);
+  const isDisabled=Boolean(m)||(/SERVICE_DISABLED|API has not been used in project/i.test(full));
+  if(!isDisabled)return null;
+  const apiName=m?.[1]||(serviceMatch?.[1]?.includes('sheets')?'Google Sheets API':serviceMatch?.[1]?.includes('drive')?'Google Drive API':'Google API');
+  const apiService=serviceMatch?.[1]||(apiName.toLowerCase().includes('sheets')?'sheets.googleapis.com':apiName.toLowerCase().includes('drive')?'drive.googleapis.com':'sheets.googleapis.com');
+  const projectNumber=m?.[2]||(full.match(/project[=\s]+(\d{6,})/i)?.[1]||'');
+  const projectId=String(fallbackProjectId||'').trim();
+  const projectTarget=projectId||projectNumber;
+  const projectLabel=projectId&&projectNumber?`${projectId}（编号 ${projectNumber}）`:(projectId||projectNumber||'当前服务账号项目');
+  const enableUrl=projectTarget
+    ?`https://console.cloud.google.com/apis/library/${apiService}?project=${encodeURIComponent(projectTarget)}`
+    :`https://console.cloud.google.com/apis/library/${apiService}`;
+  return {apiName,apiService,projectNumber,projectId,projectLabel,enableUrl};
+}
+
+function classifyGoogleError(error,what,options={}){
   const raw=String(error?.message||error||'');
   const status=error?.status;
   // 先过一遍完整脱敏：错误正文里可能带回显的 token / 私钥 / API Key 片段。
   const message=redactText(raw);
+  const disabled=parseGoogleApiDisabledError(error,options?.projectId||'');
+  if(disabled){
+    const err=Error(`${what}失败：服务账号所属项目「${disabled.projectLabel}」尚未启用 ${disabled.apiName}。请在 Google Cloud 左上角切换到项目「${disabled.projectId||disabled.projectNumber}」（不要只启用了 My First Project 等其他项目），启用后约 1–2 分钟生效。启用地址：${disabled.enableUrl}`);
+    err.code='GOOGLE_API_DISABLED';
+    err.apiDisabled=disabled;
+    return err;
+  }
   if(status===401||/HTTP 401|invalid_token|UNAUTHENTICATED/i.test(message))return Error(what+'失败：授权无效或已过期（HTTP 401），请重新授权。');
   if(status===403||/HTTP 403|PERMISSION_DENIED|insufficient/i.test(message))return Error(what+'失败：权限不足（HTTP 403），请确认账号有权访问该表格或文件。');
   if(/invalid_grant/i.test(message))return Error(what+'失败：刷新凭据已失效，请重新授权。');
@@ -312,22 +337,29 @@ class GoogleService{
     if(required)throw Error('请先在配置中心保存 Google 服务账号或 Drive OAuth Token');
     return '';
   }
+  _serviceAccountProjectId(){
+    try{
+      const keys=this.vault.getKeys();
+      if(keys.googleServiceAccount)return parseServiceAccount(keys.googleServiceAccount).projectId||'';
+    }catch{}
+    return '';
+  }
   // 轻量验证：用实际 token 调一次 Drive about（只读元数据），
   // 不下载任何文件内容。返回 {ok, detail}，detail 只含邮箱与
   // 展示名，不含 token。
   async testServiceAccount(){
     const keys=this.vault.getKeys();
     if(!keys.googleServiceAccount)throw Error('未导入服务账号文件，请先选择服务账号 JSON 文件。');
-    let clientEmail='';
-    try{clientEmail=parseServiceAccount(keys.googleServiceAccount).clientEmail;}catch{}
+    let clientEmail='',projectId='';
+    try{const parsed=parseServiceAccount(keys.googleServiceAccount);clientEmail=parsed.clientEmail;projectId=parsed.projectId;}catch{}
     let access;
     try{access=await this.serviceAccountToken();}
-    catch(error){throw error instanceof Error&&/重新授权|权限不足|网络错误|失败/.test(error.message)?error:classifyGoogleError(error,'服务账号验证');}
+    catch(error){throw error instanceof Error&&/重新授权|权限不足|网络错误|失败/.test(error.message)?error:classifyGoogleError(error,'服务账号验证',{projectId});}
     try{
       const about=await this._jsonRequest(DRIVE_ABOUT_URL,{hosts:GOOGLE,headers:{Authorization:'Bearer '+access}});
       const who=about?.user?.emailAddress||about?.user?.displayName||clientEmail||'服务账号';
-      return {ok:true,detail:'服务账号验证通过：'+who};
-    }catch(error){throw classifyGoogleError(error,'服务账号验证');}
+      return {ok:true,detail:'服务账号验证通过：'+who+(projectId?'（项目：'+projectId+'）':''),clientEmail,projectId};
+    }catch(error){throw classifyGoogleError(error,'服务账号验证',{projectId});}
   }
   async testOAuth(){
     const {stored}=this._readOAuth();
@@ -343,70 +375,92 @@ class GoogleService{
   }
   async download(link,{signal}={}){
     const id=driveId(link),token=await this.token();let metadata={name:id,mimeType:''};
+    const projectId=this._serviceAccountProjectId();
+    let apiError=null;
     if(token){
-      metadata=await jsonRequest('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,mimeType,thumbnailLink,capabilities(canDownload),size&supportsAllDrives=true',{hosts:GOOGLE,headers:{Authorization:'Bearer '+token},signal});
-      if(metadata.capabilities?.canDownload===false)throw Error('此 Google 文件未允许下载');
-      if(metadata.mimeType?.startsWith('application/vnd.google-apps.'))throw Error('请选择图片或视频文件，不能使用 Google 文档或文件夹');
-      const r=await fetchSafe('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true',{hosts:GOOGLE,headers:{Authorization:'Bearer '+token},timeout:300000,maxBytes:512*1024*1024,signal});
-      return {...r,name:metadata.name,mime:metadata.mimeType||r.headers.get('content-type'),thumbnail:metadata.thumbnailLink||'',thumbnailToken:token};
+      try{
+        metadata=await jsonRequest('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,mimeType,thumbnailLink,capabilities(canDownload),size&supportsAllDrives=true',{hosts:GOOGLE,headers:{Authorization:'Bearer '+token},signal});
+        if(metadata.capabilities?.canDownload===false)throw Error('此 Google 文件未允许下载');
+        if(metadata.mimeType?.startsWith('application/vnd.google-apps.'))throw Error('请选择图片或视频文件，不能使用 Google 文档或文件夹');
+        const r=await fetchSafe('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true',{hosts:GOOGLE,headers:{Authorization:'Bearer '+token},timeout:300000,maxBytes:512*1024*1024,signal});
+        return {...r,name:metadata.name,mime:metadata.mimeType||r.headers.get('content-type'),thumbnail:metadata.thumbnailLink||'',thumbnailToken:token};
+      }catch(error){
+        const disabled=parseGoogleApiDisabledError(error,projectId);
+        if(!disabled)throw error;
+        apiError=classifyGoogleError(error,'下载 Google Drive 素材',{projectId});
+      }
     }
     let r=await fetchSafe('https://drive.usercontent.google.com/download?id='+encodeURIComponent(id)+'&export=download&confirm=t',{hosts:GOOGLE,timeout:300000,maxBytes:512*1024*1024,signal});
-    if((r.headers.get('content-type')||'').includes('text/html'))throw Error('Google 返回了登录或下载确认页面。请配置有权读取该文件的 Google 凭据，或确认文件分享权限。');
+    if((r.headers.get('content-type')||'').includes('text/html')){
+      if(apiError)throw apiError;
+      throw Error('Google 返回了登录或下载确认页面。请配置有权读取该文件的 Google 凭据，或确认文件分享权限。');
+    }
     const filename=r.headers.get('content-disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]||r.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1]||id;
     let name=filename;try{name=decodeURIComponent(filename);}catch{}
     return {...r,name,mime:r.headers.get('content-type'),thumbnail:'https://drive.google.com/thumbnail?id='+encodeURIComponent(id)+'&sz=w1200',thumbnailToken:''};
   }
-  // V8.1.24: 把导入结果写回 Google 表格的“导入日志”列（表头所在列；没有就放在最后一列之后，
-  // 例如帖文库 A–J 时写在 K 列）。需要有写权限的 Google 凭据；失败只返回原因，不影响导入。
+  // V8.1.24 / V8.1.60: 把导入结果按精确行号 batchUpdate 写回 Google 表格的“导入日志”列
+  // （只更新本次处理/出错的行，绝不清空被跳过的历史导入日志）。需要 Sheets API 已启用且有写权限；
+  // 失败只返回清晰原因与启用链接，不影响导入结果。
   async writeImportLog(value,{headers=[],entries=[],header='导入日志'}={}){
     let u;try{u=new URL(String(value));}catch{return {ok:false,message:'表格链接无效，未写回导入日志'};}
     if(u.protocol!=='https:'||u.hostname!=='docs.google.com'||u.username||u.password||(u.port&&u.port!=='443'))return {ok:false,message:'不是 Google 表格链接，未写回导入日志'};
     if(u.pathname.includes('/spreadsheets/d/e/'))return {ok:false,message:'“发布为 CSV”的链接无法回写，请使用表格的编辑链接'};
     const id=u.pathname.match(/\/spreadsheets\/d\/([\w-]+)/)?.[1];if(!id)return {ok:false,message:'无法识别 Google 表格 ID'};
-    if(!entries.length)return {ok:false,message:'没有需要写回的行'};
+    if(!entries.length)return {ok:false,message:'没有需要写回的新行（已有导入日志的行已跳过并保留原日志）'};
     let token='';try{token=await this.token();}catch(error){return {ok:false,message:'Google 凭据不可用：'+(error?.message||error)};}
     if(!token)return {ok:false,message:'未配置 Google 凭据（服务账号或 OAuth），导入已完成，但无法把“导入日志”写回表格'};
+    const projectId=this._serviceAccountProjectId();
     const requestedGid=u.searchParams.get('gid')||new URLSearchParams(u.hash.slice(1)).get('gid'),gid=requestedGid||'0';
     const auth={Authorization:'Bearer '+token};
     try{
-      const meta=await jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'?fields=sheets(properties(sheetId,title))',{hosts:GOOGLE,headers:auth});
+      const meta=await this._jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'?fields=sheets(properties(sheetId,title))',{hosts:GOOGLE,headers:auth});
       const tab=meta.sheets?.find(s=>String(s.properties.sheetId)===gid)||(!requestedGid?meta.sheets?.[0]:null);
       if(!tab)return {ok:false,message:'找不到对应的工作表，未写回导入日志'};
       const title="'"+tab.properties.title.replace(/'/g,"''")+"'";
-      const head=await jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values/'+encodeURIComponent(title+'!1:1'),{hosts:GOOGLE,headers:auth});
+      const head=await this._jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values/'+encodeURIComponent(title+'!1:1'),{hosts:GOOGLE,headers:auth});
       const norm=v=>String(v??'').replace(/^\uFEFF/,'').trim();
       const sheetHeaders=(head.values?.[0]||[]).map(norm);
-      const isLogHeader=h=>h===header||h.replace(/[（(].*?[）)]/g,'').trim()===header;
+      const isLogHeader=h=>{
+        const clean=h.replace(/[（(].*?[）)]/g,'').replace(/[\s_-]+/g,'').toLowerCase();
+        return h===header||['导入日志','导入状态','导入结果','日志','importlog','log'].includes(clean);
+      };
       // 安全核对：导入内容的表头必须与当前表格第一行一致，否则不写，避免写错行。
       if(!headers.every((h,i)=>!norm(h)||isLogHeader(norm(h))||norm(h)===sheetHeaders[i]))return {ok:false,message:'表格表头已变化，与导入内容不一致，未写回导入日志'};
       let col=sheetHeaders.findIndex(isLogHeader);
+      const needHeader=col<0;
       if(col<0)col=sheetHeaders.length;
       const letter=require('./imports.cjs').columnLetter(col);
-      const maxRow=Math.max(1,...entries.map(e=>Number(e.row)||0));
-      const values=Array.from({length:maxRow},(_,i)=>[i===0?header:'']);
-      for(const e of entries){const r=Number(e.row);if(r>=2&&r<=maxRow)values[r-1]=[String(e.message||'').slice(0,500)];}
-      const range=title+'!'+letter+'1:'+letter+maxRow;
-      await jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values/'+encodeURIComponent(range)+'?valueInputOption=RAW',{hosts:GOOGLE,method:'PUT',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({range,majorDimension:'ROWS',values})});
-      return {ok:true,column:letter,rows:entries.length,message:'已把导入日志写回表格 '+letter+' 列（'+entries.length+' 行）'};
+      const data=[];
+      if(needHeader)data.push({range:`${title}!${letter}1`,values:[[header]]});
+      const dedupByRow=new Map();
+      for(const e of entries){
+        const r=Number(e.row);
+        if(Number.isInteger(r)&&r>=2)dedupByRow.set(r,String(e.message||'').slice(0,500));
+      }
+      for(const [r,msg] of [...dedupByRow.entries()].sort((a,b)=>a[0]-b[0])){
+        data.push({range:`${title}!${letter}${r}`,values:[[msg]]});
+      }
+      if(!data.length)return {ok:false,message:'没有需要写回的有效行号'};
+      await this._jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values:batchUpdate',{hosts:GOOGLE,method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({valueInputOption:'RAW',data})});
+      return {ok:true,column:letter,rows:dedupByRow.size,message:'已把导入日志写回表格 '+letter+' 列（更新 '+dedupByRow.size+' 行，保留历史日志）'};
     }catch(error){
-      const msg=String(error?.message||error);
+      const disabled=parseGoogleApiDisabledError(error,projectId);
+      if(disabled){
+        return {
+          ok:false,
+          apiDisabled:true,
+          enableUrl:disabled.enableUrl,
+          projectId:disabled.projectId||disabled.projectNumber,
+          message:`服务账号所属项目「${disabled.projectLabel}」尚未启用 Google Sheets API，暂无法把“导入日志”写回表格。请在 Google Cloud 左上角切换到该项目并启用 Google Sheets API。`,
+        };
+      }
+      const msg=redactText(String(error?.message||error));
       if(/403|permission|PERMISSION|insufficient/i.test(msg))return {ok:false,message:'没有写入表格的权限：请把表格共享给服务账号邮箱（编辑者），或使用带写权限的 OAuth 授权'};
-      return {ok:false,message:'写回导入日志失败：'+msg.slice(0,200)};
+      return {ok:false,message:'写回导入日志失败：'+msg.slice(0,220)};
     }
   }
-  async sheetCSV(value){
-    const u=new URL(String(value));if(u.protocol!=='https:'||u.hostname!=='docs.google.com'||u.username||u.password||(u.port&&u.port!=='443'))throw Error('请输入 Google 表格链接');
-    if(u.pathname.includes('/spreadsheets/d/e/')){u.pathname=u.pathname.replace(/\/pubhtml\/?$/,'/pub');u.searchParams.set('output','csv');const r=await fetchSafe(u.href,{hosts:GOOGLE,maxBytes:16*1024*1024});const text=r.bytes.toString('utf8');if(/<!doctype|<html/i.test(text.slice(0,500)))throw Error('表格返回网页，请使用发布为 CSV 的链接');return text;}
-    const id=u.pathname.match(/\/spreadsheets\/d\/([\w-]+)/)?.[1];if(!id)throw Error('无法识别 Google 表格 ID');
-    const requestedGid=u.searchParams.get('gid')||new URLSearchParams(u.hash.slice(1)).get('gid'),gid=requestedGid||'0';
-    const token=await this.token();
-    if(token){
-      const meta=await jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'?fields=sheets(properties(sheetId,title))',{hosts:GOOGLE,headers:{Authorization:'Bearer '+token}});
-      const tab=meta.sheets?.find(s=>String(s.properties.sheetId)===gid)||(!requestedGid?meta.sheets?.[0]:null);if(!tab)throw Error(requestedGid?'指定 gid 的工作表不存在，请确认链接中的工作表编号':'表格没有可读取的工作表');
-      const range="'"+tab.properties.title.replace(/'/g,"''")+"'!A1:AZ20000";
-      const data=await jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values/'+encodeURIComponent(range),{hosts:GOOGLE,headers:{Authorization:'Bearer '+token},maxBytes:16*1024*1024});
-      const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';return (data.values||[]).map(row=>row.map(quote).join(',')).join('\r\n');
-    }
+  async _fetchPublicSheetCSV(id,gid){
     const exportUrl='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/export?format=csv&gid='+encodeURIComponent(gid);
     const gvizUrl='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/gviz/tq?tqx=out:csv&gid='+encodeURIComponent(gid);
     let lastErr=null;
@@ -422,6 +476,48 @@ class GoogleService{
     }
     throw lastErr||Error('无法公开读取表格，请配置 Google 凭据或发布 CSV');
   }
+  async sheetCSVWithMeta(value){
+    const u=new URL(String(value));if(u.protocol!=='https:'||u.hostname!=='docs.google.com'||u.username||u.password||(u.port&&u.port!=='443'))throw Error('请输入 Google 表格链接');
+    if(u.pathname.includes('/spreadsheets/d/e/')){u.pathname=u.pathname.replace(/\/pubhtml\/?$/,'/pub');u.searchParams.set('output','csv');const r=await fetchSafe(u.href,{hosts:GOOGLE,maxBytes:16*1024*1024});const text=r.bytes.toString('utf8');if(/<!doctype|<html/i.test(text.slice(0,500)))throw Error('表格返回网页，请使用发布为 CSV 的链接');return {text,via:'published-csv',warning:'',enableUrl:'',apiDisabled:null};}
+    const id=u.pathname.match(/\/spreadsheets\/d\/([\w-]+)/)?.[1];if(!id)throw Error('无法识别 Google 表格 ID');
+    const requestedGid=u.searchParams.get('gid')||new URLSearchParams(u.hash.slice(1)).get('gid'),gid=requestedGid||'0';
+    const token=await this.token();
+    const projectId=this._serviceAccountProjectId();
+    if(token){
+      try{
+        const meta=await this._jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'?fields=sheets(properties(sheetId,title))',{hosts:GOOGLE,headers:{Authorization:'Bearer '+token}});
+        const tab=meta.sheets?.find(s=>String(s.properties.sheetId)===gid)||(!requestedGid?meta.sheets?.[0]:null);
+        if(!tab)throw Error(requestedGid?'指定 gid 的工作表不存在，请确认链接中的工作表编号':'表格没有可读取的工作表');
+        const range="'"+tab.properties.title.replace(/'/g,"''")+"'!A1:AZ20000";
+        const data=await this._jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values/'+encodeURIComponent(range),{hosts:GOOGLE,headers:{Authorization:'Bearer '+token},maxBytes:16*1024*1024});
+        const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+        const text=(data.values||[]).map(row=>row.map(quote).join(',')).join('\r\n');
+        return {text,via:'sheets-api',warning:'',enableUrl:'',apiDisabled:null};
+      }catch(apiErr){
+        const disabled=parseGoogleApiDisabledError(apiErr,projectId);
+        const isPermission=apiErr?.status===403||/HTTP 403|PERMISSION_DENIED/i.test(String(apiErr?.message||''));
+        if(disabled||isPermission){
+          // 表格若已开启“知道链接的任何人可查看/编辑”，自动降级用公开 CSV 读出，绝不阻塞导入！
+          try{
+            const text=await this._fetchPublicSheetCSV(id,gid);
+            const warning=disabled
+              ?`已通过表格公开链接成功读取数据。提示：服务账号所属项目「${disabled.projectLabel}」尚未启用 Google Sheets API，所以本次暂无法自动把「导入日志」写回表格；请在 Google Cloud 切换到项目「${disabled.projectId||disabled.projectNumber}」启用 Google Sheets API（约 1–2 分钟生效）。`
+              :'已通过表格公开链接成功读取数据。提示：服务账号暂缺该表格的 API 访问权限，如需自动写回「导入日志」，请把表格以“编辑者”身份共享给服务账号邮箱。';
+            return {text,via:'public-csv-fallback',warning,enableUrl:disabled?.enableUrl||'',apiDisabled:disabled||null};
+          }catch{
+            throw classifyGoogleError(apiErr,'读取 Google 表格',{projectId});
+          }
+        }
+        throw apiErr;
+      }
+    }
+    const text=await this._fetchPublicSheetCSV(id,gid);
+    return {text,via:'public-csv',warning:'',enableUrl:'',apiDisabled:null};
+  }
+  async sheetCSV(value){
+    const res=await this.sheetCSVWithMeta(value);
+    return res.text;
+  }
   async uploadThumbnail(bytes,name,mime,folder){
     const id=String(folder).match(/\/folders\/([\w-]+)/)?.[1]||String(folder).trim();if(!/^[\w-]{10,200}$/.test(id))throw Error('缩略图文件夹 ID 无效');
     const token=await this.token(true),boundary='muse_'+crypto.randomBytes(16).toString('hex');
@@ -430,4 +526,4 @@ class GoogleService{
     return jsonRequest('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink',{hosts:GOOGLE,headers:{Authorization:'Bearer '+token,'Content-Type':'multipart/related; boundary='+boundary},method:'POST',body:Buffer.concat([head,bytes,Buffer.from('\r\n--'+boundary+'--')]),timeout:60000});
   }
 }
-module.exports={GoogleService,driveId,parseServiceAccount,parseOAuthTokenFile,parseStoredOAuthToken,migrateLegacyDriveToken,tokenExpiryMs,isTokenExpired,getGoogleAuthStatus,importServiceAccountContent,importServiceAccountFile,listServiceAccountsInDir,importOAuthTokenContent,importOAuthTokenFile,clearServiceAccount,clearOAuth,classifyGoogleError,maskTokenTail,CLIENT_CONFIG_MESSAGE,EXPIRED_NO_REFRESH_MESSAGE};
+module.exports={GoogleService,driveId,parseServiceAccount,parseOAuthTokenFile,parseStoredOAuthToken,migrateLegacyDriveToken,tokenExpiryMs,isTokenExpired,getGoogleAuthStatus,importServiceAccountContent,importServiceAccountFile,listServiceAccountsInDir,importOAuthTokenContent,importOAuthTokenFile,clearServiceAccount,clearOAuth,parseGoogleApiDisabledError,classifyGoogleError,maskTokenTail,CLIENT_CONFIG_MESSAGE,EXPIRED_NO_REFRESH_MESSAGE};

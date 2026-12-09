@@ -13,9 +13,9 @@ async function loadMatrixModule() {
   return import(url);
 }
 
-test('V8.1.59: package version is 8.1.59 and timeline panel is wired into App & UI', () => {
+test('V8.1.60: package version is 8.1.60 and timeline panel is wired into App & UI', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.59');
+  assert.equal(pkg.version, '8.1.60');
 
   const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'App.jsx'), 'utf8');
   assert.match(appSrc, /import\s*\{\s*ScheduleMatrixView\s*\}\s*from\s*'\.\/ScheduleMatrix\.jsx'/);
@@ -31,7 +31,7 @@ test('V8.1.59: package version is 8.1.59 and timeline panel is wired into App & 
   assert.match(matrixJsx, /00:00\s*–\s*24:00/);
 });
 
-test('V8.1.59: 24-hour matrix buckets Page vs Group posts across multiple pages', async () => {
+test('V8.1.60: 24-hour matrix buckets Page vs Group posts across multiple pages', async () => {
   const { buildDayScheduleMatrix } = await loadMatrixModule();
   // Use UTC for deterministic clock assertions
   const state = {
@@ -96,7 +96,7 @@ test('V8.1.59: 24-hour matrix buckets Page vs Group posts across multiple pages'
   assert.equal(m.daySummary.coveredHoursCount, 2);
 });
 
-test('V8.1.59: job scheduled at 09:00 but published at 10:00 cancels 09:00 scheduled count and records at 10:00', async () => {
+test('V8.1.60: job scheduled at 09:00 but published at 10:00 cancels 09:00 scheduled count and records at 10:00', async () => {
   const { buildDayScheduleMatrix } = await loadMatrixModule();
   const state = {
     settings: { timezone: 'UTC' },
@@ -158,7 +158,7 @@ test('V8.1.59: job scheduled at 09:00 but published at 10:00 cancels 09:00 sched
   assert.equal(m.daySummary.scheduled, 1);
 });
 
-test('V8.1.59: cross-midnight publish moves slot to next day; archived jobs & nurture filtering & timezone work properly', async () => {
+test('V8.1.60: cross-midnight publish moves slot to next day; archived jobs & nurture filtering & timezone work properly', async () => {
   const { buildDayScheduleMatrix } = await loadMatrixModule();
   // Timezone Asia/Shanghai (UTC+8):
   // 2026-12-09T15:50:00Z -> 2026-12-09 23:50 CST

@@ -114,6 +114,7 @@ function GoogleAuthCard() {
   const keys = secretStatus.keys || {};
   const [authStatus, setAuthStatus] = useState(null);
   const [saTest, setSaTest] = useState('');
+  const [saTestErr, setSaTestErr] = useState('');
   const [oauthTest, setOauthTest] = useState('');
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const loadStatus = async () => {
@@ -123,12 +124,29 @@ function GoogleAuthCard() {
   useEffect(() => { loadStatus(); }, []);
   const sa = authStatus?.serviceAccount || {};
   const oa = authStatus?.oauth || {};
-  const pickSA = async () => { const r = await run('auth:pick-service-account', {}); if (r && !r.canceled) { notify('服务账号已导入'); loadStatus(); } };
-  const testSA = async () => { const r = await run('auth:test-service-account', {}); if (r?.detail) setSaTest(r.detail); else if (r) setSaTest('服务账号连接测试通过'); };
-  const clearSA = async () => { const r = await run('auth:clear-service-account', {}, '已清除服务账号'); if (r?.status) setAuthStatus(r.status); else loadStatus(); setSaTest(''); };
+  const pickSA = async () => { const r = await run('auth:pick-service-account', {}); if (r && !r.canceled) { setSaTest(''); setSaTestErr(''); notify('服务账号已导入'); loadStatus(); } };
+  const testSA = async () => {
+    setSaTest(''); setSaTestErr('');
+    try {
+      const r = await call('auth:test-service-account', {});
+      const msg = r?.detail || '服务账号连接测试通过';
+      setSaTest(msg);
+      notify(msg);
+    } catch (e) {
+      const msg = e?.message || '服务账号测试失败';
+      setSaTestErr(msg);
+      notify(msg, 'error');
+    }
+  };
+  const clearSA = async () => { const r = await run('auth:clear-service-account', {}, '已清除服务账号'); if (r?.status) setAuthStatus(r.status); else loadStatus(); setSaTest(''); setSaTestErr(''); };
   const pickOAuth = async () => { const r = await run('auth:pick-oauth', {}); if (r && !r.canceled) { notify('OAuth 凭据已导入'); loadStatus(); } };
   const testOAuth = async () => { const r = await run('auth:test-oauth', {}); if (r?.detail) setOauthTest(r.detail); else if (r) setOauthTest('Google OAuth 连接测试通过'); };
   const clearOAuth = async () => { const r = await run('auth:clear-oauth', {}, '已清除 Google OAuth 凭据'); if (r?.status) setAuthStatus(r.status); else loadStatus(); setOauthTest(''); };
+  const openCloudApi = api => {
+    const base = `https://console.cloud.google.com/apis/library/${api}`;
+    const target = sa.projectId ? `${base}?project=${encodeURIComponent(sa.projectId)}` : base;
+    run('external:open', { url: target });
+  };
   return <div className="pad stack">
     {statusUnavailable&&<Note tone="warning">授权状态待接入：auth:status 通道未就绪（桌面版主进程已提供该通道，浏览器预览中不可用）。文件选择、测试与清除按钮仍可尝试调用约定通道。</Note>}
     <div className="google-auth-grid">
@@ -138,6 +156,7 @@ function GoogleAuthCard() {
           <div><dt>文件</dt><dd>{sa.fileName || '未选择文件'}</dd></div>
           <div><dt>路径</dt><dd className="break-all">{sa.filePath || '—'}</dd></div>
           <div><dt>服务账号邮箱</dt><dd className="break-all">{sa.clientEmail || '—'}</dd></div>
+          <div><dt>所属项目 ID</dt><dd className="break-all"><code>{sa.projectId || '—'}</code></dd></div>
           <div><dt>状态</dt><dd><Badge tone={sa.configured || keys.googleServiceAccount ? 'green' : ''}>{sa.configured || keys.googleServiceAccount ? '已保存' : '未配置'}</Badge></dd></div>
         </dl>
         <div className="row wrap">
@@ -145,8 +164,15 @@ function GoogleAuthCard() {
           <Button variant="small ghost" onClick={testSA}>测试</Button>
           <Button variant="small ghost" disabled={!sa.configured && !keys.googleServiceAccount} onClick={clearSA}>清除</Button>
         </div>
-        {saTest&&<small className="muted">{saTest}</small>}
-        <small className="muted">把需要访问的表格 / 文件共享给服务账号邮箱。</small>
+        {(sa.configured || keys.googleServiceAccount) && (
+          <div className="row wrap" style={{gap:6}}>
+            <Button icon="globe" variant="small ghost" onClick={() => openCloudApi('sheets.googleapis.com')}>去本项目启用 Sheets API</Button>
+            <Button icon="globe" variant="small ghost" onClick={() => openCloudApi('drive.googleapis.com')}>去本项目启用 Drive API</Button>
+          </div>
+        )}
+        {saTest&&<small className="muted" style={{color:'#157a55'}}>{saTest}</small>}
+        {saTestErr&&<div className="form-error" style={{marginTop:4,fontSize:11.5}}>{saTestErr}</div>}
+        <small className="muted">请确保在 Google Cloud 左上角切换到本项目（{sa.projectId || '见上方项目 ID'}）启用 Google Sheets API 与 Google Drive API，并把表格以“编辑者”共享给服务账号邮箱。</small>
       </div>
       <div className="auth-box">
         <h3>Google OAuth</h3>

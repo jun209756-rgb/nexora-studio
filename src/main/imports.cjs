@@ -36,20 +36,50 @@ function parseDelimited(source){
   if(row.length||field||closed)push();
   return rows;
 }
-function parseImport(kind,content){
+const IMPORT_LOG_HEADER='导入日志';
+const IMPORT_LOG_ALIASES=['导入日志','导入状态','导入结果','日志','importLog','import_log','log'];
+function isImportLogHeader(header){
+  const norm=normalized(header);
+  return Boolean(norm)&&IMPORT_LOG_ALIASES.some(a=>normalized(a)===norm);
+}
+function isAlreadyImportedLog(value){
+  const s=String(value??'').trim();
+  if(!s)return false;
+  if(/^(?:✅|🔄|✔|🎉)/.test(s))return true;
+  if(/^(?:❌|⚠️|⚠|🚫|🔗|🍪|🔁|📝|⏸|❗)/.test(s))return false;
+  if(/(?:导入失败|失败|未导入|出错|错误|无效|缺少|重复编号|格式有误|信息不完整)/i.test(s))return false;
+  return true;
+}
+function errorEmojiForMessage(message){
+  const s=String(message||'');
+  if(/Cookie|c_user|xs/i.test(s))return '🍪';
+  if(/缺少|不能为空|必须提供|至少填写|名称不能为空/i.test(s))return '⚠️';
+  if(/链接|Drive|URL|域名|文件夹|表格链接|HTTPS/i.test(s))return '🔗';
+  if(/重复/i.test(s))return '🔁';
+  if(/ID|数字|背景样式|发布模式|列数|引号|格式/i.test(s))return '📝';
+  return '❌';
+}
+function rowDisplayLabel(kind,item,line){
+  const first=String(item.name||item.foreign||item.zh||item.email||item.id||item.url||'').trim();
+  return first?first.slice(0,48):`第 ${line} 行`;
+}
+function parseImport(kind,content,options={}){
+  const skipLogged=options?.skipLogged===true;
   if(!templates[kind])throw new Error('仅支持专页、小组、账号、帖文库和背景图库导入。');
   if(typeof content!=='string'||Buffer.byteLength(content)>32*1024*1024)throw new Error('导入内容需为 32 MB 以内的 CSV / TSV 文本。');
-  let parsed;try{parsed=parseDelimited(content);}catch(error){return{rows:[],errors:[{row:0,message:error.message}],headers:[]};}
-  if(!parsed.length)return{rows:[],errors:[{row:1,message:'文件为空。'}],headers:[]};
+  let parsed;try{parsed=parseDelimited(content);}catch(error){return{rows:[],errors:[{row:0,message:error.message,emoji:'📝'}],skippedRows:[],headers:[],fatalError:true,hasLogColumn:false,allSkipped:false};}
+  if(!parsed.length)return{rows:[],errors:[{row:1,message:'文件为空。',emoji:'⚠️'}],skippedRows:[],headers:[],fatalError:true,hasLogColumn:false,allSkipped:false};
   const headers=parsed.shift().values,map=headers.map(h=>Object.entries(aliases[kind]).find(([,list])=>list.some(a=>normalized(a)===normalized(h)))?.[0]||'');
-  const errors=[],rows=[],seen=new Set(),accountSecrets=[],secretFlags=[],rowSheetRows=[];
-  if(!map.some(Boolean))errors.push({row:1,message:'无法识别表头，请下载对应模板。'});
-  const mapped=map.filter(Boolean);if(new Set(mapped).size!==mapped.length)errors.push({row:1,message:'表头中有重复的同类字段。'});
-  if(parsed.length>50000)errors.push({row:0,message:'一次最多导入 50000 行。'});
-  if(errors.length)return{rows,errors,headers};
+  const logColIndex=headers.findIndex(isImportLogHeader);
+  const errors=[],rows=[],skippedRows=[],seen=new Set(),accountSecrets=[],secretFlags=[],rowSheetRows=[];
+  if(!map.some(Boolean))errors.push({row:1,message:'无法识别表头，请下载对应模板。',emoji:'📝'});
+  const mapped=map.filter(Boolean);if(new Set(mapped).size!==mapped.length)errors.push({row:1,message:'表头中有重复的同类字段。',emoji:'📝'});
+  if(parsed.length>50000)errors.push({row:0,message:'一次最多导入 50000 行。',emoji:'⚠️'});
+  if(errors.length)return{rows,errors,skippedRows,headers,fatalError:true,hasLogColumn:logColIndex>=0,allSkipped:false};
   for(const source of parsed){
     const item={};
     map.forEach((key,index)=>{if(key)item[key]=['foreign','zh'].includes(key)?source.values[index]??'':String(source.values[index]??'').trim();});
+    const rawLogText=logColIndex>=0?String(source.values[logColIndex]??'').trim():'';
     // V8.1.30: 兼容表格里用 =IMAGE("https://...") 函数包裹的头像列，自动提取内部图片链接。
     for (const imgKey of ['avatar', 'avatarUrl']) {
       if (typeof item[imgKey] === 'string' && /^\s*=?\s*IMAGE\s*\(/i.test(item[imgKey])) {
@@ -57,9 +87,20 @@ function parseImport(kind,content){
         item[imgKey] = m ? m[1].trim() : '';
       }
     }
-    if(source.values.length>headers.length)errors.push({row:source.line,sheetRow:source.record,message:'数据列数超过表头，请检查逗号与引号。'});
+    const sheetRow=source.record||source.line;
+    const label=rowDisplayLabel(kind,item,sheetRow);
+    const hasExtraNonEmpty=source.values.length>headers.length&&source.values.slice(headers.length).some(v=>String(v??'').trim());
+    if(hasExtraNonEmpty){
+      errors.push({row:source.line,sheetRow,message:'数据列数超过表头，请检查逗号与引号。',emoji:'📝',label});
+      continue;
+    }
     // V8.1.24: 若整行有效数据列都为空（例如删除了内容但仍残留“导入日志”列文字），按空行忽略。
     if(!Object.values(item).some(v=>String(v??'').trim()))continue;
+    // V8.1.60: 若开启“跳过已有导入日志”，且该行“导入日志”列已有成功记录（不含失败/错误提示），直接跳过！
+    if(skipLogged&&isAlreadyImportedLog(rawLogText)){
+      skippedRows.push({row:source.line,sheetRow,label,logText:rawLogText});
+      continue;
+    }
     if(item.aiLabel!==undefined)item.aiLabel=!['0','false','否','关','关闭'].includes(String(item.aiLabel).toLowerCase());
     // V8.1.23: “AI标签 / WhatsApp按钮”列：填 是 / 开 / 1 / true / on 表示发布时开启，留空或其他为关。
     for(const flag of ['fbAiLabel','whatsappButton'])if(item[flag]!==undefined)item[flag]=['1','true','是','开','开启','on','yes','y','√','✓'].includes(String(item[flag]).trim().toLowerCase());
@@ -83,24 +124,70 @@ function parseImport(kind,content){
         if(importedPassword||importedTotp||importedCookie)accountSecrets.push({index:rows.length,password:importedPassword,totp:importedTotp,cookie:importedCookie});
         secretFlags.push({hasPassword:Boolean(importedPassword),hasTotp:Boolean(importedTotp),...(importedCookie?{hasCookie:true}:{})});
       }
-      rows.push(row);rowSheetRows.push(source.record||source.line);
-    }catch(error){errors.push({row:source.line,sheetRow:source.record||source.line,message:error.message});}
+      rows.push(row);rowSheetRows.push(sheetRow);
+    }catch(error){errors.push({row:source.line,sheetRow,message:error.message,emoji:errorEmojiForMessage(error.message),label});}
   }
-  if(!rows.length&&!errors.length)errors.push({row:2,message:'没有可导入的数据行。'});
-  return kind==='accounts'?{rows,errors,headers,accountSecrets,secretFlags,rowSheetRows}:{rows,errors,headers,rowSheetRows};
+  const allSkipped=!rows.length&&!errors.length&&skippedRows.length>0;
+  if(!rows.length&&!errors.length&&!skippedRows.length)errors.push({row:2,message:'没有可导入的数据行。',emoji:'⚠️'});
+  const base={rows,errors,skippedRows,headers,rowSheetRows,hasLogColumn:logColIndex>=0,fatalError:false,allSkipped};
+  return kind==='accounts'?{...base,accountSecrets,secretFlags}:base;
 }
-function commitImport(domain,kind,input){
+function commitImport(domain,kind,input,options={}){
   if(!templates[kind])throw new Error('不支持的导入类型。');
-  const parsed=typeof input==='string'?parseImport(kind,input):Array.isArray(input)?{rows:input,errors:[]}:input;
+  const allowPartial=options?.allowPartial===true;
+  const parsed=typeof input==='string'?parseImport(kind,input,{skipLogged:options?.skipLogged===true}):Array.isArray(input)?{rows:input,errors:[],skippedRows:[]}:input;
   if(!parsed||!Array.isArray(parsed.rows))throw new Error('导入预览无效。');
-  if(parsed.errors?.length)throw new Error('导入未执行：第 '+parsed.errors[0].row+' 行 '+parsed.errors[0].message);
-  if(!parsed.rows.length)throw new Error('没有可导入的数据。');
+  if(!allowPartial){
+    if(parsed.errors?.length)throw new Error('导入未执行：第 '+parsed.errors[0].row+' 行 '+parsed.errors[0].message);
+    if(!parsed.rows.length)throw new Error('没有可导入的数据。');
+    const before=new Set(domain.store?.read()[kind]?.map(row=>row.id)||[]);
+    const result=domain.importEntities(kind,parsed.rows),unique=new Set(result.map(row=>row.id));
+    const addedCount=[...unique].filter(id=>!before.has(id)).length;
+    // V8.1.24: 每一行的导入结果（新增 / 更新），用于写回表格“导入日志”列。
+    const rowStatuses=result.map(row=>before.has(row.id)?'updated':'added');
+    return{count:result.length,uniqueCount:unique.size,addedCount,reusedCount:result.length-addedCount,rows:result,rowStatuses};
+  }
+  if(parsed.fatalError)throw new Error('导入未执行：'+(parsed.errors?.[0]?.message||'导入格式无效。'));
+  const parseErrors=Array.isArray(parsed.errors)?parsed.errors:[];
+  const skippedCount=Array.isArray(parsed.skippedRows)?parsed.skippedRows.length:0;
+  if(!parsed.rows.length){
+    return {count:0,uniqueCount:0,addedCount:0,reusedCount:0,skippedCount,failedCount:parseErrors.length,rows:[],rowStatuses:[],committedIndices:[],rowErrors:[...parseErrors],commitErrors:[]};
+  }
   const before=new Set(domain.store?.read()[kind]?.map(row=>row.id)||[]);
-  const result=domain.importEntities(kind,parsed.rows),unique=new Set(result.map(row=>row.id));
+  let savedRows=[],committedIndices=[],commitErrors=[];
+  try{
+    savedRows=domain.importEntities(kind,parsed.rows);
+    committedIndices=savedRows.map((_,idx)=>idx);
+  }catch{
+    // 批量提交异常时降级逐行写入，确保单行错误绝不连累其他正常行！
+    for(let i=0;i<parsed.rows.length;i++){
+      try{
+        const one=domain.importEntities(kind,[parsed.rows[i]]);
+        if(one&&one[0]){savedRows.push(one[0]);committedIndices.push(i);}
+      }catch(err){
+        const sheetRow=parsed.rowSheetRows?.[i]||(i+2);
+        const msg=String(err?.message||err||'写入失败');
+        commitErrors.push({row:sheetRow,sheetRow,message:msg,emoji:errorEmojiForMessage(msg),label:rowDisplayLabel(kind,parsed.rows[i],sheetRow)});
+      }
+    }
+  }
+  const unique=new Set(savedRows.map(row=>row.id));
   const addedCount=[...unique].filter(id=>!before.has(id)).length;
-  // V8.1.24: 每一行的导入结果（新增 / 更新），用于写回表格“导入日志”列。
-  const rowStatuses=result.map(row=>before.has(row.id)?'updated':'added');
-  return{count:result.length,uniqueCount:unique.size,addedCount,reusedCount:result.length-addedCount,rows:result,rowStatuses};
+  const rowStatuses=savedRows.map(row=>before.has(row.id)?'updated':'added');
+  const rowErrors=[...parseErrors,...commitErrors];
+  return {
+    count:savedRows.length,
+    uniqueCount:unique.size,
+    addedCount,
+    reusedCount:savedRows.length-addedCount,
+    skippedCount,
+    failedCount:rowErrors.length,
+    rows:savedRows,
+    rowStatuses,
+    committedIndices,
+    rowErrors,
+    commitErrors,
+  };
 }
 function toCSV(rows,headers){
   const columns=headers.map(h=>typeof h==='string'?{key:h,label:h}:h);
@@ -108,19 +195,47 @@ function toCSV(rows,headers){
   return '\uFEFF'+[columns.map(c=>cell(c.label??c.key)).join(','),...rows.map(row=>columns.map((c,index)=>cell(Array.isArray(row)?row[index]:row[c.key])).join(','))].join('\r\n')+'\r\n';
 }
 function templateCSV(kind){const t=templates[kind];if(!t)throw new Error('未知模板。');return toCSV([],t.headers);}
-// V8.1.24: 按导入结果生成“导入日志”每一行的文字（纯函数，便于测试）。
-const IMPORT_LOG_HEADER='导入日志';
+// V8.1.24 / V8.1.60: 按导入结果生成“导入日志”每一行的带表情符号说明（纯函数，便于测试）。
 function buildImportLogEntries({parsed={},saved=null,error='',stamp=''}={}){
   const out=[];
-  if(error||(parsed.errors||[]).length){
-    for(const e of parsed.errors||[])if(e.sheetRow>1)out.push({row:e.sheetRow,message:'❌ 导入失败 '+stamp+' · '+String(e.message||'').slice(0,300)});
+  if(!saved&&(error||(parsed.errors||[]).length)){
+    for(const e of parsed.errors||[])if(e.sheetRow>1)out.push({row:e.sheetRow,status:'failed',emoji:e.emoji||errorEmojiForMessage(e.message),message:'❌ 导入失败 '+stamp+' · '+String(e.message||'').slice(0,300)});
     const failedRows=new Set(out.map(e=>e.row));
-    for(const row of parsed.rowSheetRows||[])if(!failedRows.has(row))out.push({row,message:'⏸ 未导入 '+stamp+' · 本次有其他行出错，整批未写入，请修正后重新导入'});
+    for(const row of parsed.rowSheetRows||[])if(!failedRows.has(row))out.push({row,status:'paused',emoji:'⏸',message:'⏸ 未导入 '+stamp+' · 本次有其他行出错，整批未写入，请修正后重新导入'});
     return out;
   }
-  const rows=parsed.rowSheetRows||[];
-  rows.forEach((row,i)=>{const st=saved?.rowStatuses?.[i];const id=saved?.rows?.[i]?.id||'';out.push({row,message:(st==='updated'?'🔄 已更新 ':'✅ 已导入 ')+stamp+(id?' · '+id:'')});});
+  const sheetRows=parsed.rowSheetRows||[];
+  const committedIndices=Array.isArray(saved?.committedIndices)?saved.committedIndices:sheetRows.map((_,i)=>i);
+  const savedRows=Array.isArray(saved?.rows)?saved.rows:[];
+  for(let i=0;i<savedRows.length;i++){
+    const origIdx=committedIndices[i];
+    const row=sheetRows[origIdx];
+    if(!(row>1))continue;
+    const st=saved?.rowStatuses?.[i];
+    const id=savedRows[i]?.id||'';
+    const hasCookie=Boolean(parsed.secretFlags?.[origIdx]?.hasCookie);
+    const cookieTag=hasCookie?'（含 Cookie）':'';
+    out.push({
+      row,
+      status:st==='updated'?'updated':'added',
+      emoji:st==='updated'?'🔄':'✅',
+      message:(st==='updated'?'🔄 已更新 ':'✅ 已导入 ')+stamp+cookieTag+(id?' · '+id:''),
+    });
+  }
+  const allErrors=[...(parsed.errors||[]),...(saved?.commitErrors||[])];
+  for(const e of allErrors){
+    if(!(e.sheetRow>1))continue;
+    const em=e.emoji||errorEmojiForMessage(e.message);
+    const prefix=em&&em!=='❌'?`❌ ${em} 导入失败 `:'❌ 导入失败 ';
+    out.push({
+      row:e.sheetRow,
+      status:'failed',
+      emoji:em,
+      message:prefix+stamp+' · '+String(e.message||'').slice(0,300),
+    });
+  }
+  out.sort((a,b)=>a.row-b.row);
   return out;
 }
 function columnLetter(index){let n=Number(index)+1,s='';while(n>0){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26);}return s;}
-module.exports={templates,aliases,parseImport,commitImport,toCSV,templateCSV,parseDelimited,buildImportLogEntries,columnLetter,IMPORT_LOG_HEADER};
+module.exports={templates,aliases,parseImport,commitImport,toCSV,templateCSV,parseDelimited,buildImportLogEntries,columnLetter,IMPORT_LOG_HEADER,IMPORT_LOG_ALIASES,isImportLogHeader,isAlreadyImportedLog,errorEmojiForMessage};

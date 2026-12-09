@@ -63,6 +63,12 @@ function stageAccountImport(text,sourceUrl=''){
   stagedAccountImports.set(token,{text:String(text||''),sourceUrl:String(sourceUrl||''),expiresAt:now+STAGED_IMPORT_TTL_MS});
   return token;
 }
+function peekStagedAccountImport(token){
+  const key=String(token||'').trim();
+  const entry=stagedAccountImports.get(key);
+  if(!entry||entry.expiresAt<=Date.now()){stagedAccountImports.delete(key);throw Error('账号导入预览已过期，请重新读取表格或选择文件。');}
+  return entry;
+}
 function consumeStagedAccountImport(token){
   const key=String(token||'').trim();
   const entry=stagedAccountImports.get(key);
@@ -341,28 +347,55 @@ async function dispatch(method,p){
     case 'groups:manage':return domain.manageGroup(p||{});
     case 'entities:assign-group':return domain.assignGroup(p||{});
     case 'posts:set-flags':return domain.setPostFlags(p||{});
-    case 'import:preview':{assertKind(p.kind);const parsed=parseImport(p.kind,p.text);if(parsed&&Object.hasOwn(parsed,'accountSecrets'))delete parsed.accountSecrets;return parsed;}
+    case 'import:preview':{
+      assertKind(p.kind);
+      const skipLogged=p.skipLogged!==false;
+      let rawText=p.text;
+      if(p.kind==='accounts'&&typeof p.importToken==='string'&&p.importToken.trim()){
+        rawText=peekStagedAccountImport(p.importToken).text;
+      }
+      const parsed=parseImport(p.kind,rawText,{skipLogged});
+      if(parsed&&Object.hasOwn(parsed,'accountSecrets'))delete parsed.accountSecrets;
+      return parsed;
+    }
     case 'import:commit':return (async()=>{
       assertKind(p.kind);
+      const skipLogged=p.skipLogged!==false;
       let rawText=p.text,effectiveSourceUrl=p.sourceUrl;
       if(p.kind==='accounts'&&typeof p.importToken==='string'&&p.importToken.trim()){
         const staged=consumeStagedAccountImport(p.importToken);
         rawText=staged.text;
         if(!effectiveSourceUrl&&staged.sourceUrl)effectiveSourceUrl=staged.sourceUrl;
       }
-      const parsed=parseImport(p.kind,rawText);
-      // V8.1.24: 从 Google 表格读取的导入，结果写回表格最后一列“导入日志”。
+      const parsed=parseImport(p.kind,rawText,{skipLogged});
+      // V8.1.24 / V8.1.60: 从 Google 表格读取的导入，把每行成功/失败结果写回“导入日志”列（已跳过行保留原日志不覆盖）。
       const wantSheetLog=p.writeSheetLog===true&&isGoogleSheetsUrl(effectiveSourceUrl);
       const logStamp=(()=>{try{return new Intl.DateTimeFormat('zh-CN',{timeZone:store.read().settings.timezone||'UTC',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date()).replace(/\//g,'-');}catch{return new Date().toISOString().slice(0,16).replace('T',' ');}})();
-      const writeLog=async(extra)=>{if(!wantSheetLog)return null;try{const r=await google.writeImportLog(String(effectiveSourceUrl).trim(),{headers:parsed.headers||[],entries:buildImportLogEntries({parsed,stamp:logStamp,...extra}),header:IMPORT_LOG_HEADER});if(!r.ok)logger.info('导入日志未写回表格',JSON.stringify({kind:p.kind,message:r.message}));return r;}catch(error){logger.error('导入日志写回失败',error);return {ok:false,message:String(error?.message||error)};}};
+      const kindLabel={pages:'专页',groups:'小组',accounts:'账号',posts:'帖文库',backgrounds:'背景图库'}[p.kind]||p.kind;
+      const writeLog=async(extra)=>{
+        const entries=buildImportLogEntries({parsed,stamp:logStamp,...extra});
+        if(!wantSheetLog)return {sheetLog:null,entries};
+        if(!entries.length)return {sheetLog:{ok:true,rows:0,message:'所有行均已跳过，表格历史导入日志保持不变'},entries};
+        try{
+          const r=await google.writeImportLog(String(effectiveSourceUrl).trim(),{headers:parsed.headers||[],entries,header:IMPORT_LOG_HEADER});
+          if(!r.ok)logger.info('导入日志未写回表格',JSON.stringify({kind:p.kind,message:r.message}));
+          return {sheetLog:r,entries};
+        }catch(error){
+          logger.error('导入日志写回失败',error);
+          return {sheetLog:{ok:false,message:String(error?.message||error)},entries};
+        }
+      };
       let saved;
-      try{saved=commitImport(domain,p.kind,parsed);}
+      try{saved=commitImport(domain,p.kind,parsed,{allowPartial:true});}
       catch(error){await writeLog({error:String(error?.message||error)});throw error;}
       let secretsSaved=0,cookiesSaved=0;
       if(p.kind==='accounts'&&Array.isArray(parsed.accountSecrets)&&parsed.accountSecrets.length){
+        const savedByOrigIdx=new Map();
+        const committedIndices=Array.isArray(saved.committedIndices)?saved.committedIndices:(saved.rows||[]).map((_,idx)=>idx);
+        committedIndices.forEach((origIdx,savedPos)=>{if(saved.rows?.[savedPos])savedByOrigIdx.set(origIdx,saved.rows[savedPos]);});
         const cookieMetaUpdates=[];
         for(const sec of parsed.accountSecrets){
-          const target=saved.rows?.[sec.index];
+          const target=savedByOrigIdx.get(sec.index);
           if(!target?.id)continue;
           const patch={};
           if(sec.password)patch.password=sec.password;
@@ -396,29 +429,49 @@ async function dispatch(method,p){
       if(effectiveSourceUrl&&typeof effectiveSourceUrl==='string'&&effectiveSourceUrl.trim()){
         try{store.update('保存表格来源',s=>{s.sources[p.kind]={url:effectiveSourceUrl.trim(),lastFetched:new Date().toISOString()};});}catch{}
       }
-      if(p.kind==='pages')schedulePageAvatars(store.read().pages.map(x=>x.id));
-      if(p.kind==='accounts')scheduleAccountAvatars((saved.rows||[]).map(x=>x.id));
-      if(p.kind==='posts')schedulePostBackgrounds((saved.rows||[]).map(x=>x.bgId));
-      const sheetLog=await writeLog({saved});
-      return {...saved,secretsSaved,cookiesSaved,sheetLog};
+      if(p.kind==='pages'&&saved.rows?.length)schedulePageAvatars(store.read().pages.map(x=>x.id));
+      if(p.kind==='accounts'&&saved.rows?.length)scheduleAccountAvatars((saved.rows||[]).map(x=>x.id));
+      if(p.kind==='posts'&&saved.rows?.length)schedulePostBackgrounds((saved.rows||[]).map(x=>x.bgId));
+      const {sheetLog,entries:logEntries}=await writeLog({saved});
+      // V8.1.60: 持久化一条可读的导入日志汇总到工作区运行日志，便于随时回顾
+      try{
+        const parts=[`📋 ${kindLabel}导入完成：✅ 新增 ${saved.addedCount||0} 条`];
+        if(saved.reusedCount)parts.push(`🔄 更新 ${saved.reusedCount} 条`);
+        if(saved.skippedCount)parts.push(`⏭️ 跳过已有导入日志 ${saved.skippedCount} 条`);
+        if(saved.failedCount){
+          const errSnip=(saved.rowErrors||[]).slice(0,3).map(e=>`${e.emoji||'❌'} 第${e.sheetRow||e.row}行:${String(e.message||'').slice(0,60)}`).join('；');
+          parts.push(`❌ 失败 ${saved.failedCount} 条（${errSnip}${saved.failedCount>3?'…':''}）`);
+        }
+        if(sheetLog?.message)parts.push(`📝 表格回写：${sheetLog.message}`);
+        store.update('记录导入日志',s=>{
+          s.logs.unshift({id:'log_'+crypto.randomUUID(),time:new Date().toISOString(),level:saved.failedCount?'warn':'info',category:'import',text:parts.join(' · ')});
+          s.logs=s.logs.slice(0,500);
+        });
+      }catch{}
+      return {...saved,secretsSaved,cookiesSaved,sheetLog,logEntries,skippedRows:parsed.skippedRows||[]};
     })();
     case 'import:sheet':return operation('sheet',async()=>{
       assertKind(p.kind);
-      const text=await google.sheetCSV(p.url),preview=parseImport(p.kind,text);
+      const skipLogged=p.skipLogged!==false;
+      const fetched=await google.sheetCSVWithMeta(p.url);
+      const text=fetched.text,preview=parseImport(p.kind,text,{skipLogged});
       store.update('保存表格来源',s=>{s.sources[p.kind]={url:String(p.url),lastFetched:new Date().toISOString()};});
       if(p.preview===false){
         const logStamp=(()=>{try{return new Intl.DateTimeFormat('zh-CN',{timeZone:store.read().settings.timezone||'UTC',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date()).replace(/\//g,'-');}catch{return new Date().toISOString().slice(0,16).replace('T',' ');}})();
         let result;
-        try{result=commitImport(domain,p.kind,preview);}
+        try{result=commitImport(domain,p.kind,preview,{allowPartial:true});}
         catch(error){
           try{await google.writeImportLog(String(p.url),{headers:preview.headers||[],entries:buildImportLogEntries({parsed:preview,stamp:logStamp,error:String(error?.message||error)}),header:IMPORT_LOG_HEADER});}catch{}
           throw error;
         }
         let secretsSaved=0,cookiesSaved=0;
         if(p.kind==='accounts'&&Array.isArray(preview.accountSecrets)&&preview.accountSecrets.length){
+          const savedByOrigIdx=new Map();
+          const committedIndices=Array.isArray(result.committedIndices)?result.committedIndices:(result.rows||[]).map((_,idx)=>idx);
+          committedIndices.forEach((origIdx,savedPos)=>{if(result.rows?.[savedPos])savedByOrigIdx.set(origIdx,result.rows[savedPos]);});
           const cookieMetaUpdates=[];
           for(const sec of preview.accountSecrets){
-            const target=result.rows?.[sec.index];
+            const target=savedByOrigIdx.get(sec.index);
             if(!target?.id)continue;
             const patch={};
             if(sec.password)patch.password=sec.password;
@@ -449,14 +502,19 @@ async function dispatch(method,p){
           }
           if(secretsSaved)notify();
         }
-        if(p.kind==='pages')schedulePageAvatars(store.read().pages.map(x=>x.id));
-        if(p.kind==='accounts')scheduleAccountAvatars((result.rows||[]).map(x=>x.id));
-        if(p.kind==='posts')schedulePostBackgrounds((result.rows||[]).map(x=>x.bgId));
+        if(p.kind==='pages'&&result.rows?.length)schedulePageAvatars(store.read().pages.map(x=>x.id));
+        if(p.kind==='accounts'&&result.rows?.length)scheduleAccountAvatars((result.rows||[]).map(x=>x.id));
+        if(p.kind==='posts'&&result.rows?.length)schedulePostBackgrounds((result.rows||[]).map(x=>x.bgId));
+        const logEntries=buildImportLogEntries({parsed:preview,saved:result,stamp:logStamp});
         let sheetLog=null;
-        try{sheetLog=await google.writeImportLog(String(p.url),{headers:preview.headers||[],entries:buildImportLogEntries({parsed:preview,saved:result,stamp:logStamp}),header:IMPORT_LOG_HEADER});}catch(error){sheetLog={ok:false,message:String(error?.message||error)};}
-        return{...result,secretsSaved,cookiesSaved,sheetLog,text:p.kind==='accounts'?'':text};
+        if(logEntries.length){
+          try{sheetLog=await google.writeImportLog(String(p.url),{headers:preview.headers||[],entries:logEntries,header:IMPORT_LOG_HEADER});}catch(error){sheetLog={ok:false,message:String(error?.message||error)};}
+        }else{
+          sheetLog={ok:true,rows:0,message:'所有行均已跳过，表格历史导入日志保持不变'};
+        }
+        return{...result,secretsSaved,cookiesSaved,sheetLog,logEntries,skippedRows:preview.skippedRows||[],sheetWarning:fetched.warning||'',enableUrl:fetched.enableUrl||'',text:p.kind==='accounts'?'':text};
       }
-      const safePreview={...preview};
+      const safePreview={...preview,sheetWarning:fetched.warning||'',enableUrl:fetched.enableUrl||'',via:fetched.via||''};
       if(Object.hasOwn(safePreview,'accountSecrets'))delete safePreview.accountSecrets;
       if(p.kind==='accounts'){
         const importToken=stageAccountImport(text,String(p.url||''));
@@ -465,9 +523,9 @@ async function dispatch(method,p){
       return{...safePreview,text};
     });
     case 'import:choose':{
-      assertKind(p.kind);const file=await chooseDialog(['csv','tsv','txt'],'选择 UTF-8 CSV 或 TSV 文件');if(!file)return{canceled:true};protectSize(file,32*1024*1024);let text=fs.readFileSync(file);if(text[0]===255&&text[1]===254)text=text.subarray(2).toString('utf16le');else text=text.toString('utf8');
+      assertKind(p.kind);const skipLogged=p.skipLogged!==false;const file=await chooseDialog(['csv','tsv','txt'],'选择 UTF-8 CSV 或 TSV 文件');if(!file)return{canceled:true};protectSize(file,32*1024*1024);let text=fs.readFileSync(file);if(text[0]===255&&text[1]===254)text=text.subarray(2).toString('utf16le');else text=text.toString('utf8');
       if(p.kind==='accounts'){
-        const parsed=parseImport('accounts',text);
+        const parsed=parseImport('accounts',text,{skipLogged});
         const safePreview={...parsed};
         if(Object.hasOwn(safePreview,'accountSecrets'))delete safePreview.accountSecrets;
         const importToken=stageAccountImport(text,'');

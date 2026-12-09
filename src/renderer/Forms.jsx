@@ -62,14 +62,130 @@ export function PostEditor({entity,onClose}) {
 export function ImportModal({initialKind='posts',onClose}) {
   const {state,call,perform,run,notify}=useMuse();
   const savedUrlFor=k=>state.sources?.[k]?.url||(typeof localStorage!=='undefined'?localStorage.getItem('muse.sheetUrl.'+k):'')||'';
-  const[kind,setKind]=useState(initialKind);const[text,setText]=useState('');const[stagedToken,setStagedToken]=useState('');const[url,setUrl]=useState(()=>savedUrlFor(initialKind));const[preview,setPreview]=useState(null);const[working,setWorking]=useState(false);const[error,setError]=useState('');
+  const[kind,setKind]=useState(initialKind);const[text,setText]=useState('');const[stagedToken,setStagedToken]=useState('');const[url,setUrl]=useState(()=>savedUrlFor(initialKind));const[preview,setPreview]=useState(null);const[working,setWorking]=useState(false);const[error,setError]=useState('');const[skipLogged,setSkipLogged]=useState(true);const[report,setReport]=useState(null);
   useEffect(()=>()=>{setText('');setStagedToken('');},[]);
   const rememberUrl=(k,val)=>{try{if(typeof localStorage!=='undefined')localStorage.setItem('muse.sheetUrl.'+k,val);}catch{}};
-  const switchKind=next=>{setKind(next);setUrl(savedUrlFor(next));setText('');setStagedToken('');setPreview(null);setError('');};
-  const inspect=async fromSheet=>{setWorking(true);setError('');try{if(fromSheet&&url.trim())rememberUrl(kind,url.trim());const data=fromSheet?await call('import:sheet',{kind,url,preview:true}):await call('import:preview',{kind,text});if(fromSheet&&data.secretsStaged&&data.importToken){setText('');setStagedToken(data.importToken);}else{setStagedToken('');if(fromSheet&&typeof data.text==='string')setText(data.text);}setPreview({...data,fromSheet});}catch(e){setError(e.message);setPreview(null);setStagedToken('');}finally{setWorking(false)}};
-  const valid=preview&&!(preview.errors||[]).length&&(preview.rows||[]).length>0;
-  return <Modal title="导入资料" description="先预览检查，再写入本机数据库。Google 表格链接会自动记住，下次打开直接读取即可。" wide onClose={onClose} submitLabel="确认导入" onSubmit={async()=>{if(!valid)throw Error('请先预览，并修正所有导入错误。');if(!text.trim()&&!stagedToken)throw Error('预览未返回原始表格内容，请下载 CSV 后导入，保证导入内容与预览一致。');if(url.trim())rememberUrl(kind,url.trim());const result=await perform('import:commit',{kind,text:stagedToken?'':text,importToken:stagedToken||undefined,sourceUrl:url.trim(),writeSheetLog:preview?.fromSheet===true});setText('');setStagedToken('');const secNote=result?.secretsSaved?` · 已加密写入 ${result.secretsSaved} 个账号凭据${result?.cookiesSaved?`（含 ${result.cookiesSaved} 个 Cookie 免重登）`:''}`:'';const logNote=result?.sheetLog?(result.sheetLog.ok?` · ${result.sheetLog.message}`:` · 导入日志未写回表格：${result.sheetLog.message}`):'';notify(`已导入${importKinds[kind]}资料${result?.addedCount!=null?' · 新增 '+result.addedCount+' 条 / 更新 '+result.reusedCount+' 条':result?.count!=null?' · '+result.count+' 条':''}${secNote}${logNote}`,result?.sheetLog&&!result.sheetLog.ok?'warn':'success');onClose();}}>
-    <div className="row import-selector"><Field label="导入类型"><select value={kind} onChange={e=>switchKind(e.target.value)}>{Object.entries(importKinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></Field><span className="spacer"/><Button icon="copy" onClick={()=>run('clipboard:copy',{text:importHeaders[kind].join('\t')},'表头已复制，可直接粘贴到表格第一行')}>复制表头</Button><Button icon="folder" onClick={async()=>{try{const r=await call('import:choose',{kind});if(r?.canceled)return;if(r?.secretsStaged&&r?.importToken){setText('');setStagedToken(r.importToken);setPreview({...r,fromSheet:false});setError('');}else if(typeof r?.text==='string'){setStagedToken('');setText(r.text);setPreview(null);}}catch(e){setError(e.message)}}}>选择文件</Button></div><div className="header-chips">{importHeaders[kind].map(x=><code key={x}>{x}</code>)}</div><Field label="Google 表格链接（自动记住）" hint={kind==='accounts'?'支持直接读取“账号名称 / 登录用户名 / 登录密码 / 二步验证 / Facebook账号ID / Cookie / 用途”；密码、二步验证与 Cookie 仅暂存在主进程内存并直接加密写入本机凭据库，打开账号浏览器时自动注入 Cookie 免重登，界面不回显明文。':kind==='posts'?'表头列可任意拖动顺序，软件严格按第一行表头文字自动识别。支持“帖文类型”列填写：视频、Reels、图文、图片、文字贴、彩色背景文字、彩色背景图文、合成图（留空自动识别）。':'表头列可任意拖动顺序，软件按第一行表头文字自动匹配。链接粘贴一次后自动记住，下次打开直接点“读取并预览”即可。'}><div className="input-action"><input value={url} onChange={e=>{const v=e.target.value;setUrl(v);rememberUrl(kind,v);setStagedToken('');setPreview(null);}} placeholder="https://docs.google.com/spreadsheets/d/…"/><Button disabled={working||!url.trim()} onClick={()=>inspect(true)}>{working?'读取中…':'读取并预览'}</Button></div></Field>{stagedToken&&kind==='accounts'&&<Note>安全保护已生效：账号密码、二步验证密钥与 Cookie 已安全暂存在主进程内存中（不向界面回显明文），点击“确认导入”将直接加密写入本机凭据库。</Note>}<Field label="或粘贴带表头的 CSV / 表格文本"><textarea className={kind==='accounts'?'secret-json':''} value={text} onChange={e=>{setText(e.target.value);setStagedToken('');setPreview(null)}} rows={4} spellCheck="false" autoComplete="off" placeholder={stagedToken&&kind==='accounts'?'已从表格/文件安全暂存账号凭据（不显示明文）；如需改为手动粘贴，直接输入新内容即可替换':importHeaders[kind].join(',')}/></Field><div className="row"><Button icon="eye" disabled={working||!text.trim()} onClick={()=>inspect(false)}>{working?'检查中…':'检查导入内容'}</Button>{preview&&<Badge tone={valid?'green':'orange'}>{preview.rows?.length||0} 行可预览 · {preview.errors?.length||0} 项错误</Badge>}</div>{error&&<div className="form-error">{error}</div>}{preview?.errors?.length>0&&<div className="import-errors">{preview.errors.slice(0,20).map((x,i)=><p key={i}>第 {x.row??'?'} 行：{x.message}</p>)}</div>}{preview?.rows?.length>0&&<div className="import-preview"><Table headers={['行','名称 / 引导语','标识 / 类型 / 素材']}><>{preview.rows.slice(0,12).map((r,i)=>{const sf=preview.secretFlags?.[i];return <tr key={i}><td>{i+2}</td><td className="wrap-cell">{r.name||r.foreign||r.zh||'素材帖'}</td><td className="wrap-cell">{r.publishMode&&<Badge tone={r.publishMode==='reels'?'purple':'blue'}>{publishModeLabel(r.publishMode)}</Badge>} {r.group&&<Badge>{r.group}</Badge>} {r.cover&&<Badge tone="purple">含封面</Badge>} <code>{r.fbid||r.email||r.id||r.drive||r.url||'自动生成 ID'}</code>{r.memberCount!=null&&r.memberCount!==''&&<small> · 小组总人数 {Number(r.memberCount).toLocaleString('zh-CN')} 人</small>}{sf?.hasPassword&&<Badge tone="green">已含密码</Badge>}{sf?.hasTotp&&<Badge tone="blue">已含二步验证</Badge>}{sf?.hasCookie&&<Badge tone="green">已含 Cookie</Badge>}</td></tr>})}</></Table>{preview.rows.length>12&&<small>预览前 12 行；确认后导入全部 {preview.rows.length} 行。</small>}</div>}
+  const switchKind=next=>{setKind(next);setUrl(savedUrlFor(next));setText('');setStagedToken('');setPreview(null);setReport(null);setError('');};
+  const inspect=async(fromSheet,skipOverride)=>{
+    const useSkip=skipOverride!==undefined?skipOverride:skipLogged;
+    setWorking(true);setError('');setReport(null);
+    try{
+      if(fromSheet&&url.trim())rememberUrl(kind,url.trim());
+      const data=fromSheet
+        ?await call('import:sheet',{kind,url,preview:true,skipLogged:useSkip})
+        :await call('import:preview',{kind,text:stagedToken?'':text,importToken:stagedToken||undefined,skipLogged:useSkip});
+      if(fromSheet&&data.secretsStaged&&data.importToken){setText('');setStagedToken(data.importToken);}
+      else if(fromSheet){setStagedToken('');if(typeof data.text==='string')setText(data.text);}
+      setPreview(prev=>({...data,fromSheet,sheetWarning:fromSheet?(data.sheetWarning||''):(prev?.sheetWarning||''),enableUrl:fromSheet?(data.enableUrl||''):(prev?.enableUrl||'')}));
+    }catch(e){setError(e.message);setPreview(null);setStagedToken('');}
+    finally{setWorking(false);}
+  };
+  const toggleSkipLogged=next=>{
+    setSkipLogged(next);
+    if(preview&&(text.trim()||stagedToken)){
+      inspect(false,next);
+    }
+  };
+  const validRowsCount=preview?.rows?.length||0;
+  const errorRowsCount=preview?.errors?.length||0;
+  const skippedRowsCount=preview?.skippedRows?.length||0;
+  const canCommit=Boolean(preview&&!preview.fatalError&&(validRowsCount>0||(preview.fromSheet&&errorRowsCount>0)));
+  const submitLabel=report
+    ?undefined
+    :(validRowsCount>0&&errorRowsCount>0)
+      ?`确认导入 ${validRowsCount} 条有效行（${errorRowsCount} 行记入失败日志）`
+      :(validRowsCount===0&&preview?.fromSheet&&errorRowsCount>0)
+        ?`写回 ${errorRowsCount} 条失败日志到表格`
+        :(validRowsCount>0?`确认导入（${validRowsCount} 条）`:'确认导入');
+
+  const copyReportLogs=()=>{
+    if(!report)return;
+    const lines=[];
+    for(const e of report.logEntries||[])lines.push(`第 ${e.row} 行\t${e.message}`);
+    for(const s of report.skippedRows||[])lines.push(`第 ${s.sheetRow||s.row} 行\t⏭️ 已跳过（原日志：${s.logText}）`);
+    if(!lines.length)return;
+    run('clipboard:copy',{text:lines.join('\n')},'导入日志已复制，可直接粘贴查看');
+  };
+
+  if(report){
+    return <Modal
+      title={`导入完成 · ${importKinds[kind]}导入日志`}
+      description="每条数据的导入结果均已生成带表情符号的导入日志；下次导入时会自动跳过已有成功导入日志的行。"
+      wide
+      onClose={onClose}
+      footer={<><Button icon="copy" onClick={copyReportLogs}>复制导入日志</Button><Button variant="primary" onClick={onClose}>完成</Button></>}
+    >
+      <div className="stack" style={{gap:14}}>
+        <div className="row wrap" style={{gap:8}}>
+          <Badge tone="green">✅ 新增 {report.addedCount||0} 条</Badge>
+          {report.reusedCount>0&&<Badge tone="blue">🔄 更新 {report.reusedCount} 条</Badge>}
+          {report.skippedCount>0&&<Badge>⏭️ 跳过已有日志 {report.skippedCount} 条</Badge>}
+          {report.failedCount>0&&<Badge tone="red">❌ 信息有误未导入 {report.failedCount} 条（未影响其他行）</Badge>}
+          {report.secretsSaved>0&&<Badge tone="green">🔐 写入 {report.secretsSaved} 个凭据{report.cookiesSaved?`（含 ${report.cookiesSaved} 个 Cookie）`:''}</Badge>}
+        </div>
+        {report.sheetLog&&(
+          <Note tone={report.sheetLog.ok?'':'warning'}>
+            <div>
+              <strong>{report.sheetLog.ok?'✅ Google 表格导入日志已写回':'⚠️ Google 表格导入日志未写回'}：</strong>
+              {report.sheetLog.message}
+              {report.sheetLog.enableUrl&&(
+                <div style={{marginTop:8}}>
+                  <Button icon="globe" variant="small primary" onClick={()=>run('external:open',{url:report.sheetLog.enableUrl})}>
+                    一键打开 Google Cloud 启用 Sheets API
+                  </Button>
+                </div>
+              )}
+            </div>
+          </Note>
+        )}
+        <div className="import-log-panel">
+          {(report.logEntries||[]).map((entry,i)=>(
+            <div key={`e-${entry.row}-${i}`} className={`import-log-row ${entry.status||'added'}`}>
+              <code>第 {entry.row} 行</code>
+              <span>{entry.message}</span>
+            </div>
+          ))}
+          {(report.skippedRows||[]).slice(0,30).map((s,i)=>(
+            <div key={`s-${s.sheetRow}-${i}`} className="import-log-row skipped">
+              <code>第 {s.sheetRow||s.row} 行</code>
+              <span>⏭️ 已跳过（{s.label}）· 保留原日志：{s.logText}</span>
+            </div>
+          ))}
+          {(report.skippedRows||[]).length>30&&<small className="muted">另有 {report.skippedRows.length-30} 条已跳过历史记录未全部展开。</small>}
+        </div>
+      </div>
+    </Modal>;
+  }
+
+  return <Modal title="导入资料" description="自动识别「导入日志」列：已有成功导入日志的行自动跳过，信息有误的行单行记入失败日志（带表情符号），绝不影响其他正常行导入。" wide onClose={onClose} submitLabel={submitLabel} submitDisabled={!canCommit} onSubmit={async()=>{
+    if(!canCommit)throw Error(preview?.allSkipped?'全部数据均已有成功「导入日志」，无需重复导入。':'请先读取表格或检查导入内容。');
+    if(!text.trim()&&!stagedToken)throw Error('预览未返回原始表格内容，请下载 CSV 后导入，保证导入内容与预览一致。');
+    if(url.trim())rememberUrl(kind,url.trim());
+    const result=await perform('import:commit',{kind,text:stagedToken?'':text,importToken:stagedToken||undefined,sourceUrl:url.trim(),writeSheetLog:preview?.fromSheet===true,skipLogged});
+    setText('');setStagedToken('');
+    const secNote=result?.secretsSaved?` · 🔐 已加密写入 ${result.secretsSaved} 个账号凭据${result?.cookiesSaved?`（含 ${result.cookiesSaved} 个 Cookie 免重登）`:''}`:'';
+    const skipNote=result?.skippedCount?` · ⏭️ 跳过 ${result.skippedCount} 条`:'';
+    const failNote=result?.failedCount?` · ❌ 失败 ${result.failedCount} 条`:'';
+    const logNote=result?.sheetLog?(result.sheetLog.ok?` · 📝 ${result.sheetLog.message}`:` · ⚠️ 表格日志未写回：${result.sheetLog.message}`):'';
+    notify(`${importKinds[kind]}导入完成：✅ 新增 ${result?.addedCount||0} 条${result?.reusedCount?` · 🔄 更新 ${result.reusedCount} 条`:''}${skipNote}${failNote}${secNote}${logNote}`,(result?.failedCount||(result?.sheetLog&&!result.sheetLog.ok))?'warn':'success');
+    if(result?.failedCount>0||(result?.sheetLog&&!result.sheetLog.ok)||((result?.logEntries?.length||0)>0&&!preview?.fromSheet)){
+      setReport(result);
+    }else{
+      onClose();
+    }
+  }}>
+    <div className="row import-selector"><Field label="导入类型"><select value={kind} onChange={e=>switchKind(e.target.value)}>{Object.entries(importKinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></Field><span className="spacer"/><Button icon="copy" onClick={()=>run('clipboard:copy',{text:importHeaders[kind].join('\t')},'表头已复制，可直接粘贴到表格第一行')}>复制表头</Button><Button icon="folder" onClick={async()=>{try{const r=await call('import:choose',{kind,skipLogged});if(r?.canceled)return;if(r?.secretsStaged&&r?.importToken){setText('');setStagedToken(r.importToken);setPreview({...r,fromSheet:false});setError('');}else if(typeof r?.text==='string'){setStagedToken('');setText(r.text);setPreview(null);}}catch(e){setError(e.message)}}}>选择文件</Button></div><div className="header-chips">{importHeaders[kind].map(x=><code key={x}>{x}</code>)}</div><Field label="Google 表格链接（自动记住）" hint={kind==='accounts'?'支持直接读取“账号名称 / 登录用户名 / 登录密码 / 二步验证 / Facebook账号ID / Cookie / 用途 / 导入日志”；密码、二步验证与 Cookie 仅暂存在主进程内存并直接加密写入本机凭据库，界面不回显明文。':kind==='posts'?'表头列可任意拖动顺序，软件严格按第一行表头文字自动识别。支持“帖文类型”列填写：视频、Reels、图文、图片、文字贴、彩帖、合成图（留空自动识别）；“导入日志”列记录每行成功/失败状态，下次导入自动跳过已成功行。':'表头列可任意拖动顺序，软件按第一行表头文字自动匹配。链接粘贴一次后自动记住，下次打开直接点“读取并预览”即可。'}><div className="input-action"><input value={url} onChange={e=>{const v=e.target.value;setUrl(v);rememberUrl(kind,v);setStagedToken('');setPreview(null);}} placeholder="https://docs.google.com/spreadsheets/d/…"/><Button disabled={working||!url.trim()} onClick={()=>inspect(true)}>{working?'读取中…':'读取并预览'}</Button></div></Field>
+    <div className="row wrap" style={{gap:10,marginBottom:12}}>
+      <label className="check"><input type="checkbox" checked={skipLogged} onChange={e=>toggleSkipLogged(e.target.checked)}/>⏭️ 自动跳过已有成功「导入日志」的行（上次失败的行会自动重试）</label>
+    </div>
+    {preview?.sheetWarning&&<Note tone="warning"><div>{preview.sheetWarning}{preview.enableUrl&&<div style={{marginTop:8}}><Button icon="globe" variant="small primary" onClick={()=>run('external:open',{url:preview.enableUrl})}>一键打开 Google Cloud 启用 Sheets API</Button></div>}</div></Note>}
+    {stagedToken&&kind==='accounts'&&<Note>安全保护已生效：账号密码、二步验证密钥与 Cookie 已安全暂存在主进程内存中（不向界面回显明文），点击“确认导入”将直接加密写入本机凭据库。</Note>}
+    <Field label="或粘贴带表头的 CSV / 表格文本"><textarea className={kind==='accounts'?'secret-json':''} value={text} onChange={e=>{setText(e.target.value);setStagedToken('');setPreview(null)}} rows={4} spellCheck="false" autoComplete="off" placeholder={stagedToken&&kind==='accounts'?'已从表格/文件安全暂存账号凭据（不显示明文）；如需改为手动粘贴，直接输入新内容即可替换':importHeaders[kind].join(',')}/></Field>
+    <div className="row wrap" style={{gap:8}}><Button icon="eye" disabled={working||(!text.trim()&&!stagedToken)} onClick={()=>inspect(false)}>{working?'检查中…':'检查导入内容'}</Button>{preview&&<><Badge tone={validRowsCount>0?'green':''}>✅ 可导入 {validRowsCount} 行</Badge>{skippedRowsCount>0&&<Badge tone="blue">⏭️ 跳过已有日志 {skippedRowsCount} 行</Badge>}{errorRowsCount>0&&<Badge tone="orange">❌ 有误跳过 {errorRowsCount} 行（不影响其他行导入）</Badge>}</>}</div>
+    {error&&<div className="form-error">{error}</div>}
+    {preview?.allSkipped&&<Note>🎉 表格中全部 <strong>{skippedRowsCount}</strong> 行均已有成功「导入日志」，本次已自动跳过，无需重复导入。如需强制重导，可取消勾选上方「自动跳过已有成功导入日志的行」。</Note>}
+    {preview?.errors?.length>0&&<div className="import-errors"><p style={{fontWeight:600,marginBottom:6}}>以下 {preview.errors.length} 行信息有误，将跳过并在「导入日志」说明原因（不影响其余 {validRowsCount} 行正常导入）：</p>{preview.errors.slice(0,25).map((x,i)=><p key={i}>{x.emoji||'❌'} 第 {x.sheetRow??x.row??'?'} 行{x.label?`（${x.label}）`:''}：{x.message}</p>)}{preview.errors.length>25&&<p>……其余 {preview.errors.length-25} 行将在导入后写入完整导入日志。</p>}</div>}
+    {preview?.rows?.length>0&&<div className="import-preview"><Table headers={['表行','名称 / 引导语','标识 / 类型 / 素材']}><>{preview.rows.slice(0,12).map((r,i)=>{const sf=preview.secretFlags?.[i];const sheetRowNo=preview.rowSheetRows?.[i]||(i+2);return <tr key={i}><td>{sheetRowNo}</td><td className="wrap-cell">{r.name||r.foreign||r.zh||'素材帖'}</td><td className="wrap-cell">{r.publishMode&&<Badge tone={r.publishMode==='reels'?'purple':'blue'}>{publishModeLabel(r.publishMode)}</Badge>} {r.group&&<Badge>{r.group}</Badge>} {r.cover&&<Badge tone="purple">含封面</Badge>} <code>{r.fbid||r.email||r.id||r.drive||r.url||'自动生成 ID'}</code>{r.memberCount!=null&&r.memberCount!==''&&<small> · 小组总人数 {Number(r.memberCount).toLocaleString('zh-CN')} 人</small>}{sf?.hasPassword&&<Badge tone="green">已含密码</Badge>}{sf?.hasTotp&&<Badge tone="blue">已含二步验证</Badge>}{sf?.hasCookie&&<Badge tone="green">已含 Cookie</Badge>}</td></tr>})}</></Table>{preview.rows.length>12&&<small>预览前 12 行；确认后导入全部 {preview.rows.length} 行有效数据。</small>}</div>}
   </Modal>;
 }
 
