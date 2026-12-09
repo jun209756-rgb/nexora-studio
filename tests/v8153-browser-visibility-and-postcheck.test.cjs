@@ -46,11 +46,11 @@ function makeStubContext(onClose) {
   };
 }
 
-test('V8.1.58: version is 8.1.58', () => {
-  assert.equal(pkg.version, '8.1.58');
+test('V8.1.59: version is 8.1.59', () => {
+  assert.equal(pkg.version, '8.1.59');
 });
 
-test('V8.1.58: switching showBrowserWindow OFF -> ON closes leftover headless context and relaunches visible window', async () => {
+test('V8.1.59: switching showBrowserWindow OFF -> ON closes leftover headless context and relaunches visible window', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8153-vis-'));
   let store = null;
   let browser = null;
@@ -121,7 +121,7 @@ test('V8.1.58: switching showBrowserWindow OFF -> ON closes leftover headless co
   }
 });
 
-test('V8.1.58: assessPublishedDisplay accepts truncated long captions and whitespace normalization', () => {
+test('V8.1.59: assessPublishedDisplay accepts truncated long captions and whitespace normalization', () => {
   const pageEntity = { id: '900000000000101', name: 'Synthetic Page Alpha', url: 'https://www.facebook.com/900000000000101' };
   const link = 'https://www.facebook.com/groups/900000000000202/posts/900000000000501/';
   const fullCaption = 'First paragraph of a 258-character synthetic post caption with rich details.\n\nSecond paragraph explaining the recipe steps clearly so that Facebook truncates it in the group feed with a See more toggle at the end of the preview text.';
@@ -146,7 +146,7 @@ test('V8.1.58: assessPublishedDisplay accepts truncated long captions and whites
   assert.equal(result.detail.captionOk, true);
 });
 
-test('V8.1.58: Settings Tab 2 auto-saves showBrowserWindow, main.cjs syncs visibility, and inspectOpenedReelPage reads dialogs', () => {
+test('V8.1.59: Settings Tab 2 auto-saves showBrowserWindow, main.cjs syncs visibility, and inspectOpenedReelPage reads dialogs', () => {
   const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'Settings.jsx'), 'utf8');
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.cjs'), 'utf8');
   const browserSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'browser.cjs'), 'utf8');

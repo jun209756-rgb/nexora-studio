@@ -23,11 +23,11 @@ function makeFakeSafeStorage() {
   };
 }
 
-test('V8.1.58: version is 8.1.58', () => {
-  assert.equal(pkg.version, '8.1.58');
+test('V8.1.59: version is 8.1.59', () => {
+  assert.equal(pkg.version, '8.1.59');
 });
 
-test('V8.1.58: buildPersistentLaunchOptions uses native viewport and strips automation/mock flags for visible desktop Chrome', () => {
+test('V8.1.59: buildPersistentLaunchOptions uses native viewport and strips automation/mock flags for visible desktop Chrome', () => {
   const vis = buildPersistentLaunchOptions({ wantHeadless: false, chromiumSandbox: true });
   assert.equal(vis.headless, false);
   assert.equal(vis.viewport, null);
@@ -43,7 +43,7 @@ test('V8.1.58: buildPersistentLaunchOptions uses native viewport and strips auto
   assert.ok(hd.ignoreDefaultArgs.includes('--enable-automation'));
 });
 
-test('V8.1.58: spreadsheet account import parses Cookie column into secrets only and auto-backfills Facebook ID', () => {
+test('V8.1.59: spreadsheet account import parses Cookie column into secrets only and auto-backfills Facebook ID', () => {
   assert.ok(templates.accounts.headers.includes('Cookie'));
   const cookieJson = JSON.stringify([
     { name: 'c_user', value: '6157000099999', domain: '.facebook.com', path: '/', secure: true },
@@ -66,7 +66,7 @@ test('V8.1.58: spreadsheet account import parses Cookie column into secrets only
   assert.equal(parsed.accountSecrets[0].cookie, cookieJson);
 });
 
-test('V8.1.58: Vault encrypts account cookies and browser auto-injects them on first launch without re-login', async () => {
+test('V8.1.59: Vault encrypts account cookies and browser auto-injects them on first launch without re-login', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8157-vault-cookie-'));
   try {
     const dataDir = path.join(root, 'data');
@@ -123,7 +123,7 @@ test('V8.1.58: Vault encrypts account cookies and browser auto-injects them on f
   }
 });
 
-test('V8.1.58: Management UI removes Chrome directory import button, keeps Cookie import, and adds account search inside Cookie modal', () => {
+test('V8.1.59: Management UI removes Chrome directory import button, keeps Cookie import, and adds account search inside Cookie modal', () => {
   const mgmt = fs.readFileSync(path.join(__dirname, '..', 'src/renderer/Management.jsx'), 'utf8');
   const forms = fs.readFileSync(path.join(__dirname, '..', 'src/renderer/Forms.jsx'), 'utf8');
   assert.equal(mgmt.includes('从 Chrome 导入'), false);

@@ -7,6 +7,7 @@ import { Overview, RecordsView, RecordDetails, AnalyticsView, AIView } from './I
 import { ConfigView, LogsView } from './Settings.jsx';
 import { ErrorConsole } from './ErrorConsole.jsx';
 import { NurtureStudioView } from './NurtureStudio.jsx';
+import { ScheduleMatrixView } from './ScheduleMatrix.jsx';
 
 const NURTURE_SUBITEMS=[
   ['nurture-console','console','养号控制台'],
@@ -17,12 +18,12 @@ const NURTURE_SUBITEMS=[
 const NURTURE_ROUTES=new Set(['nurture',...NURTURE_SUBITEMS.map(x=>x[0])]);
 const groups=[
   // V8.1.4: 帖文库在上（核心常用），专页排帖在下。只换顺序，不改路由与入口。
-  {title:'工作空间',items:[['overview','dashboard','工作区概览'],['library','library','帖文库'],['schedule','calendar','专页排帖']]},
+  {title:'工作空间',items:[['overview','dashboard','工作区概览'],['library','library','帖文库'],['schedule','calendar','专页排帖'],['timeline','timeline','排帖时间表']]},
   {title:'身份与资源',items:[['pages','page','专页管理'],['groups','groups','小组管理'],['pools','pool','专页小组池'],['accounts','account','账号管理'],['nurture','spark','个人号养号中心'],['backgrounds','image','背景图库']]},
   {title:'结果与洞察',items:[['records','records','发布记录与采集'],['analytics','chart','数据分析'],['ai','spark','AI 内容洞察']]},
   {title:'工作区',items:[['config','settings','配置中心'],['logs','logs','运行日志']]},
 ];
-const searchable=['library','schedule','pages','groups','accounts','nurture','nurture-console','nurture-library','nurture-queue','nurture-settings','records','collect','logs'];
+const searchable=['library','schedule','timeline','pages','groups','accounts','nurture','nurture-console','nurture-library','nurture-queue','nurture-settings','records','collect','logs'];
 
 class RenderBoundary extends React.Component {
   constructor(props){super(props);this.state={error:null};}
@@ -228,6 +229,7 @@ function Workspace(){
   switch(route){
     case'overview':view=<Overview {...props}/>;break;
     case'schedule':view=<ScheduleView {...props}/>;break;
+    case'timeline':view=<ScheduleMatrixView {...props}/>;break;
     case'library':view=<LibraryView {...props}/>;break;
     case'pages':case'groups':view=<EntitiesView key={route} {...props} kind={route}/>;break;
     case'pools':view=<RelationsView {...props}/>;break;

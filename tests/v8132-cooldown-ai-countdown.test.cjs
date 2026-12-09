@@ -377,7 +377,7 @@ test('V8.1.32: browser service blocks cooldown accounts in nurtureAccounts and a
 
 test('V8.1.32: static IPC, UI cooldown restore, live nurture countdown, AI Vision log filter, and version 8.1.32 checks', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.58');
+  assert.equal(pkg.version, '8.1.59');
 
   const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.cjs'), 'utf8');
   const main = fs.readFileSync(path.join(ROOT, 'src/main/main.cjs'), 'utf8');
