@@ -21,13 +21,13 @@ const {
 const { openStore } = require('../src/main/store.cjs');
 const { createDomain, SETTINGS } = require('../src/main/domain.cjs');
 
-test('V8.1.60: version and video processing timeout constants', () => {
-  assert.equal(pkg.version, '8.1.60');
+test('V8.1.61: version and video processing timeout constants', () => {
+  assert.equal(pkg.version, '8.1.61');
   assert.equal(VIDEO_FETCH_LINK_ATTEMPTS, 480);
   assert.equal(VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, 900000);
 });
 
-test('V8.1.60: VIDEO_PROCESSING_NOTICE_RE detects Chinese/English/Serbian Facebook banners accurately', () => {
+test('V8.1.61: VIDEO_PROCESSING_NOTICE_RE detects Chinese/English/Serbian Facebook banners accurately', () => {
   assert.ok(VIDEO_PROCESSING_NOTICE_RE.test('正在处理视频'));
   assert.ok(VIDEO_PROCESSING_NOTICE_RE.test('正在处理视频，处理完毕后，我们会给你发送通知，帖子即可查看。'));
   assert.ok(VIDEO_PROCESSING_NOTICE_RE.test('正在處理影片，處理完成後會通知你'));
@@ -39,7 +39,7 @@ test('V8.1.60: VIDEO_PROCESSING_NOTICE_RE detects Chinese/English/Serbian Facebo
   assert.equal(VIDEO_PROCESSING_NOTICE_RE.test('Hello group members'), false);
 });
 
-test('V8.1.60: parseRelativeAgeMinutes and isPostFreshForSubmit reject stale posts while allowing long-video delays', () => {
+test('V8.1.61: parseRelativeAgeMinutes and isPostFreshForSubmit reject stale posts while allowing long-video delays', () => {
   assert.equal(parseRelativeAgeMinutes('刚刚'), 0);
   assert.equal(parseRelativeAgeMinutes('Just now'), 0);
   assert.equal(parseRelativeAgeMinutes('30秒'), 0);
@@ -64,7 +64,7 @@ test('V8.1.60: parseRelativeAgeMinutes and isPostFreshForSubmit reject stale pos
   assert.equal(isPostFreshForSubmit(37, 10 * 60 * 1000), false);
 });
 
-test('V8.1.60: videoVerificationCandidates rejects captioned posts when requireCaptionless=true and rejects stale timestamps', () => {
+test('V8.1.61: videoVerificationCandidates rejects captioned posts when requireCaptionless=true and rejects stale timestamps', () => {
   const page = { id: '900000000000101', name: 'Synthetic Page Alpha', url: 'https://www.facebook.com/900000000000101' };
   const job = { target: '900000000000202', targetAliases: [] };
 
@@ -120,10 +120,10 @@ test('V8.1.60: videoVerificationCandidates rejects captioned posts when requireC
   assert.equal(matched[0].link, freshVideoLink);
 });
 
-test('V8.1.60: publishedEvidence enforces maxAgeMinutes freshness filter and surfaces videoProcessing flag', () => {
+test('V8.1.61: publishedEvidence enforces maxAgeMinutes freshness filter and surfaces videoProcessing flag', () => {
   const page = { id: '900000000000101', name: 'Synthetic Page Alpha', url: 'https://www.facebook.com/900000000000101' };
   const job = { target: '900000000000202', targetAliases: [] };
-  const caption = 'Unique video caption for V8.1.60 freshness test';
+  const caption = 'Unique video caption for V8.1.61 freshness test';
   const oldLink = 'https://www.facebook.com/groups/900000000000202/posts/900000000000401/?__cft__[0]=abc&__tn__=xyz';
   const newLink = 'https://www.facebook.com/groups/900000000000202/posts/900000000000402/';
 
@@ -169,7 +169,7 @@ test('V8.1.60: publishedEvidence enforces maxAgeMinutes freshness filter and sur
   assert.equal(cleanPublishedLink(evFresh.link), newLink);
 });
 
-test('V8.1.60: domain supports global defaultFbAiLabel / defaultWhatsappButton and setPostFlags({ all: true })', async () => {
+test('V8.1.61: domain supports global defaultFbAiLabel / defaultWhatsappButton and setPostFlags({ all: true })', async () => {
   assert.ok(SETTINGS.has('defaultFbAiLabel'));
   assert.ok(SETTINGS.has('defaultWhatsappButton'));
 
@@ -222,7 +222,7 @@ test('V8.1.60: domain supports global defaultFbAiLabel / defaultWhatsappButton a
   }
 });
 
-test('V8.1.60: browser.cjs fixes probeGroupVideoSources ReferenceError, hardens recheckPublishedLink, AI label & group WhatsApp ignore', () => {
+test('V8.1.61: browser.cjs fixes probeGroupVideoSources ReferenceError, hardens recheckPublishedLink, AI label & group WhatsApp ignore', () => {
   const browserSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'browser.cjs'), 'utf8');
 
   // 1) probeGroupVideoSources accepts learnGroupAliases parameter and guards before calling
@@ -250,7 +250,7 @@ test('V8.1.60: browser.cjs fixes probeGroupVideoSources ReferenceError, hardens 
   assert.ok(browserSrc.includes('liveSettings.defaultWhatsappButton === true'));
   assert.ok(browserSrc.includes('关闭浏览器超时 (20 秒)。'));
 
-  // 5) V8.1.60: Library selection batch buttons are kept; top GlobalPublishFlagsBar is removed; group WhatsApp ignore is silent
+  // 5) V8.1.61: Library selection batch buttons are kept; top GlobalPublishFlagsBar is removed; group WhatsApp ignore is silent
   const pubSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'Publishing.jsx'), 'utf8');
   const setSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'Settings.jsx'), 'utf8');
   assert.equal(pubSrc.includes('GlobalPublishFlagsBar'), false);

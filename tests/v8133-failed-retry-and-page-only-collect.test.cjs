@@ -423,7 +423,7 @@ test('V8.1.33: time.mjs deriveJobCountdown renders live 失败换号重试倒计
 
 test('V8.1.33: static UI checks for Settings retry config, Publishing retry badges, Insights Page-only filter, and version 8.1.33', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.60');
+  assert.equal(pkg.version, '8.1.61');
 
   const settingsSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/Settings.jsx'), 'utf8');
   const pubSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/Publishing.jsx'), 'utf8');

@@ -102,7 +102,7 @@ test('V8.1.16: Nexora Studio rebrand complete & 发布记录/数据采集 merged
   assert.equal(appSrc.includes('星航智发'), false);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.60');
+  assert.equal(pkg.version, '8.1.61');
   assert.equal(pkg.build.productName, 'Nexora Studio');
   assert.equal(pkg.build.win.executableName, 'NexoraStudio');
   assert.equal(pkg.build.nsis.artifactName, 'NexoraStudio-Setup-${version}.${ext}');

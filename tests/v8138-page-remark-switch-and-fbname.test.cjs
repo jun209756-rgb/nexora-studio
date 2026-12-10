@@ -21,7 +21,7 @@ const {
 const {SELECTORS} = require('../src/main/browser-selectors.cjs');
 
 test('V8.1.44: package version is 8.1.44', () => {
-  assert.equal(pkg.version, '8.1.60');
+  assert.equal(pkg.version, '8.1.61');
 });
 
 test('V8.1.44: sanitizeFacebookPageName strips badge/Facebook suffix and rejects generic UI headings', () => {

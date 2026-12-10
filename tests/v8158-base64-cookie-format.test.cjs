@@ -9,11 +9,11 @@ const {
 } = require('../src/main/cookie-import.cjs');
 const { parseImport } = require('../src/main/imports.cjs');
 
-test('V8.1.60: version is 8.1.60', () => {
-  assert.equal(pkg.version, '8.1.60');
+test('V8.1.61: version is 8.1.61', () => {
+  assert.equal(pkg.version, '8.1.61');
 });
 
-test('V8.1.60: parseFacebookCookies decodes Base64 of semicolon-delimited JSON objects ({...};{...})', () => {
+test('V8.1.61: parseFacebookCookies decodes Base64 of semicolon-delimited JSON objects ({...};{...})', () => {
   const nowSec = Math.floor(Date.now() / 1000);
   const futureSec = nowSec + 86400 * 60;
   const objs = [

@@ -147,11 +147,16 @@ function GoogleAuthCard() {
     const target = sa.projectId ? `${base}?project=${encodeURIComponent(sa.projectId)}` : base;
     run('external:open', { url: target });
   };
+  const hasBothGoogleAuth=(sa.configured||keys.googleServiceAccount)&&(oa.configured||keys.driveToken);
   return <div className="pad stack">
     {statusUnavailable&&<Note tone="warning">授权状态待接入：auth:status 通道未就绪（桌面版主进程已提供该通道，浏览器预览中不可用）。文件选择、测试与清除按钮仍可尝试调用约定通道。</Note>}
+    {hasBothGoogleAuth&&<Note>当前同时保存了 Service Account 与 Google OAuth。读取/回写 Google 表格与下载网盘素材将<strong>优先使用 Service Account{sa.projectId?`（项目 ${sa.projectId}）`:''}</strong>，失败时才自动回退到 Google OAuth；如果旧的 OAuth 授权不再需要，建议点击右侧「清除」。</Note>}
     <div className="google-auth-grid">
       <div className="auth-box">
-        <h3>Service Account</h3>
+        <div className="row" style={{justifyContent:'space-between',alignItems:'center'}}>
+          <h3 style={{margin:0}}>Service Account</h3>
+          {hasBothGoogleAuth&&<Badge tone="blue">当前优先</Badge>}
+        </div>
         <dl className="info-list">
           <div><dt>文件</dt><dd>{sa.fileName || '未选择文件'}</dd></div>
           <div><dt>路径</dt><dd className="break-all">{sa.filePath || '—'}</dd></div>

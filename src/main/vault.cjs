@@ -12,6 +12,29 @@ const SINGLE_TOKEN_FIELDS=['pagePicture','userToken','appToken','googleServiceAc
 const GEMINI_QUOTA_SKIP_MS=60*60*1000;
 const GEMINI_ENABLE_BASE='https://console.developers.google.com/apis/api/generativelanguage.googleapis.com/overview?project=';
 const VALID_KEY_HEALTH_STATUSES=new Set(['disabled','invalid','quota','ok','blocked','error']);
+// V8.1.61: 脱敏记忆白名单——仅记住真正的秘密值（密码、私钥、Token、API Key、Cookie 值），
+// 绝不把 Service Account 的公共元数据（如 universe_domain:"googleapis.com"、project_id、
+// client_email、token_uri）或健康记录状态（如 status:"blocked"）加入脱敏集合，
+// 防止把正常错误提示与启用链接误改写成 sheets.[已隐藏]?project=[已隐藏]。
+const NON_SECRET_OBJECT_KEYS=new Set([
+  'type','project_id','projectId','client_email','clientEmail','client_id','clientId',
+  'auth_uri','token_uri','auth_provider_x509_cert_url','client_x509_cert_url','universe_domain',
+  'fileName','filePath','importedAt','updatedAt','addedAt','rotatedAt','expiry_date','expires_at','expires_in',
+  'token_type','scope','googleServiceAccountMeta','keyMeta','geminiHealth','groqHealth',
+  'reason','model','status','last4','latencyMs','version',
+  'name','domain','path','sameSite','secure','httpOnly','hostOnly','session','storeId','expirationDate',
+]);
+const NON_SECRET_LITERAL_VALUES=new Set([
+  'googleapis.com','google.com','facebook.com','.facebook.com','www.facebook.com',
+  'service_account','Bearer','bearer','blocked','invalid','disabled','untested',
+  'no_restriction','unspecified','strict','pending','active',
+]);
+function isNonSecretLiteral(s){
+  if(NON_SECRET_LITERAL_VALUES.has(s))return true;
+  if(/^https?:\/\/(?:accounts|oauth2|www)\.google(?:apis)?\.com\b/i.test(s))return true;
+  if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(s))return true;
+  return false;
+}
 function geminiEnableUrl(projectId){return GEMINI_ENABLE_BASE+String(projectId||'');}
 function geminiHealthBlocked(record,now=Date.now()){
   if(!record||typeof record!=='object')return false;
@@ -167,10 +190,31 @@ class Vault{
   available(){try{return Boolean(this.safe?.isEncryptionAvailable())&&!(process.platform==='linux'&&this.safe.getSelectedStorageBackend?.()==='basic_text');}catch{return false;}}
   assertAvailable(){if(!this.available())throw Error('操作系统加密服务不可用，无法安全保存账号密码或密钥。');}
   assertUnlocked(){if(this.locked)throw Error(this.warning);}
-  remember(value=this.payload){const walk=(v,depth=0)=>{if(depth>8)return;if(typeof v==='string'){
-    if(v.length>=6&&v.length<=1024){this.known.add(v);this.known.add(JSON.stringify(v).slice(1,-1));this.known.add(encodeURIComponent(v));}
-    if(/^[\s]*[\[{]/.test(v)&&v.length<=512*1024)try{walk(JSON.parse(v),depth+1);}catch{}
-  }else if(v&&typeof v==='object')Object.values(v).forEach(x=>walk(x,depth+1));};walk(value);}
+  remember(value=this.payload){
+    const addSecret=(s,maxLen=1024)=>{
+      if(typeof s!=='string'||s.length<6||s.length>maxLen||isNonSecretLiteral(s))return;
+      this.known.add(s);
+      this.known.add(JSON.stringify(s).slice(1,-1));
+      if(s.length<=1024)this.known.add(encodeURIComponent(s));
+    };
+    const walk=(v,depth=0,key='')=>{
+      if(depth>8||v==null)return;
+      if(typeof v==='string'){
+        if(/^[\s]*[\[{]/.test(v)&&v.length<=512*1024){
+          try{walk(JSON.parse(v),depth+1,key);return;}catch{}
+        }
+        addSecret(v,key==='private_key'?8192:1024);
+      }else if(Array.isArray(v)){
+        v.forEach(x=>walk(x,depth+1,key));
+      }else if(typeof v==='object'){
+        for(const [k,x] of Object.entries(v)){
+          if(NON_SECRET_OBJECT_KEYS.has(k))continue;
+          walk(x,depth+1,k);
+        }
+      }
+    };
+    walk(value);
+  }
   readAll(){this.assertUnlocked();return clone(this.payload);}
   // Internal transaction snapshot only. It deliberately works while the old
   // vault is locked by another OS account: a portable backup can replace it,
