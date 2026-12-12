@@ -1121,6 +1121,8 @@ else{
       catch(error){logger.error('operation '+String(method).slice(0,60),error);return{ok:false,error:safeMessage(error)};}
     });
     const win=await createWindow();
+    // V8.1.62: 后台静默把旧版用 Reels 封面生成的缩略图替换为帖文实际素材的真实缩略图（纯本地提帧，不阻塞启动）。
+    if(!smoke){const coverThumbTimer=setTimeout(()=>{media?.repairCoverThumbs?.().catch(()=>{});},2500);coverThumbTimer.unref?.();}
     // V8.1.7: 托盘 / 自启 / 防休眠在主窗口建好后初始化；托盘提示里的
     // 倒计时每 30 秒刷新一次（菜单本身在每次工作区变化时重建）。
     createTray();applyLoginItem(store.read().settings);evaluateSleepBlocker();

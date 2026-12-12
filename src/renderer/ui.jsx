@@ -24,7 +24,17 @@ export function safeMediaSrc(url) { const s = String(url || '').trim(); if (!s) 
 export const hasMaterial = post => !!(post?.drive || post?.compositeMedia || post?.mediaId);
 export const hasCachedMedia = post => post?.mediaAvailable !== false && !!(post?.compositeMedia || post?.mediaId);
 export const hasCachedThumb = post => post?.thumbAvailable !== false && !!post?.thumbMedia;
-export function imageFor(post) { return (hasCachedThumb(post) ? post.thumbMedia : '') || (post?.coverMedia ? post.coverMedia : '') || (hasCachedMedia(post) ? post.compositeMedia || (post.mediaMime?.startsWith('image/') ? post.mediaId : '') : ''); }
+// V8.1.62: 旧版本对带 Reels 自定义封面的帖文曾把 thumbMedia 生成为封面图而非帖文本身素材的缩略图。
+// 判断是否属于旧封面缩略图：有 coverMedia 且 thumbSource 与实际素材 ID 不一致时，绝不在卡片上显示封面图。
+export function isLegacyCoverThumb(post) {
+  if (!post) return false;
+  const expectedSource = post.compositeMedia || post.mediaId || '';
+  return Boolean(post.coverMedia && expectedSource && post.thumbSource !== expectedSource);
+}
+export function imageFor(post) {
+  const usableThumb = hasCachedThumb(post) && !isLegacyCoverThumb(post) ? post.thumbMedia : '';
+  return usableThumb || (hasCachedMedia(post) ? post.compositeMedia || (post.mediaMime?.startsWith('image/') ? post.mediaId : '') : '');
+}
 // V8.1.10/V8.1.20 发布模式 (渲染层镜像, 与 src/main/domain.cjs 的
 // PUBLISH_MODES / resolvePublishMode 同步, 改一处要改两处)。
 // 模式 ④⑤ 是彩色背景 (正文 + 背景样式 ID + 原始图片, Facebook 渲染);
@@ -102,7 +112,8 @@ export function PostPreview({post, page, background, view: initialView = 'feed'}
       {mode === 'local_composite' && post?.compositeMedia && <div className="post-preview-composite"><Media id={post.compositeMedia} /><small className="muted">模式 ⑦ 本地拼接图（实际发布文件）。</small></div>}
       {isBackgroundMode(mode) && mode === 'bg_text_image' && originalIsImage && (Array.isArray(post?.mediaIds) && post.mediaIds.length > 1 ? <div className="multi-photo-grid">{post.mediaIds.map((mid, idx) => <button key={mid + idx} type="button" className="post-preview-photo" onClick={() => setView('photo')} title={`第 ${idx + 1} 张原图`}><Media id={mid} /></button>)}</div> : <button type="button" className="post-preview-photo" onClick={() => setView('photo')} title="点击查看照片详情预览"><Media id={post.mediaId} fallback={<div className="post-placeholder"><Icon name="image" size={34} /><span>原始图片待同步</span></div>} /></button>)}
       {!isBackgroundMode(mode) && mode !== 'local_composite' && originalIsImage && (Array.isArray(post?.mediaIds) && post.mediaIds.length > 1 ? <div className="multi-photo-grid">{post.mediaIds.map((mid, idx) => <button key={mid + idx} type="button" className="post-preview-photo" onClick={() => setView('photo')} title={`第 ${idx + 1} 张原图`}><Media id={mid} /></button>)}</div> : <button type="button" className="post-preview-photo" onClick={() => setView('photo')} title="点击查看照片详情预览"><Media id={post.mediaId} fallback={<div className="post-placeholder"><Icon name="image" size={34} /><span>原始图片待同步</span></div>} /></button>)}
-      {mode === 'video' && <div className="post-preview-video"><Icon name="video" size={34} /><span>视频素材（预览只显示占位，发布时上传原始视频文件）。</span></div>}
+      {(mode === 'video' || mode === 'reels') && (post?.mediaId ? <div className="post-preview-photo"><PostThumb post={post} fallback={<div className="post-preview-video"><Icon name="video" size={34} /><span>视频素材（发布时上传原始视频文件）。</span></div>} /></div> : <div className="post-preview-video"><Icon name="video" size={34} /><span>视频素材（预览只显示占位，发布时上传原始视频文件）。</span></div>)}
+      {post?.zh && <div className="post-zh-box"><div className="post-zh-head"><span className="post-zh-label">中文内容</span></div><p className="post-translation">{post.zh}</p></div>}
       {post?.promo && <p className="break-all"><small>推广链接：{post.promo}</small></p>}
     </div> : <div className="post-preview-photo-detail">
       <div className="post-preview-photo-left"><Media id={post?.mediaId} fallback={<div className="post-placeholder"><Icon name="image" size={34} /><span>{post?.mediaId ? '原始图片待同步' : '本帖文没有原始图片'}</span></div>} /><small className="muted">左侧只显示原始图片（不含彩色背景、不含正文）。</small></div>
@@ -332,6 +343,21 @@ export function JobCountdown({job, nowMs, reasonText = '', intervalReadyAtMs = n
 export function Note({children,tone=''}) {return <div className={`note ${tone}`}><Icon name={tone==='warning'?'alert':'shield'} size={17}/><div>{children}</div></div>;}
 export function Avatar({entity,size=40,onImageError}) {const src=entity?.avatarMedia?mediaURL(entity.avatarMedia):safeRemote(entity?.avatar);return <Media id="" src={src} className="avatar" style={{width:size,height:size}} onImageError={onImageError} fallback={<span>{(entity?.name || 'M').slice(0,1)}</span>}/>;}
 export function Media({id,src,className='',fallback,style,onImageError,...props}) {const url=(src?safeMediaSrc(src):'')||(id?mediaURL(id):'');const[broken,setBroken]=useState(false);useEffect(()=>setBroken(false),[url]);return <div className={`media ${className}`} style={style}>{url&&!broken?<img src={url} loading="lazy" alt="" onError={()=>{setBroken(true);if(onImageError)onImageError(url);}} {...props}/>:fallback||<Icon name="image" size={28}/>}</div>;}
+// V8.1.62: 帖文缩略图组件 —— 永远显示帖文实际素材的缩略图，绝不显示 Reels 自定义封面。
+// 若旧帖文的视频真实缩略图尚未后台生成完成，直接用原生 <video preload="metadata"> 展示视频首帧，零等待切换。
+export function PostThumb({post,className='',fallback,style}) {
+  const thumbId = postDisplayThumb(post);
+  const mode = resolvePublishModeForView(post || {});
+  const isVideo = Boolean(post?.mediaId && post?.mediaAvailable !== false && (String(post?.mediaMime || '').startsWith('video/') || mode === 'video' || mode === 'reels'));
+  const videoSrc = !thumbId && isVideo ? `${mediaURL(post.mediaId)}#t=0.1` : '';
+  const [videoBroken, setVideoBroken] = useState(false);
+  useEffect(() => setVideoBroken(false), [videoSrc]);
+  if (thumbId) return <Media id={thumbId} className={className} style={style} fallback={fallback}/>;
+  if (videoSrc && !videoBroken) {
+    return <div className={`media ${className}`} style={style}><video className="post-video-thumb" src={videoSrc} muted playsInline preload="metadata" onError={() => setVideoBroken(true)}/></div>;
+  }
+  return <Media id="" className={className} style={style} fallback={fallback}/>;
+}
 export function Kpi({label,value,sub,icon,color=''}) {return <div className="kpi"><div className="row"><span>{label}</span><span className={`kpi-icon ${color}`}><Icon name={icon||'chart'}/></span></div><strong>{value}</strong><small>{sub}</small></div>;}
 export function Table({headers,children,empty}) {return <div className="table-wrap"><table><thead><tr>{headers.map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table>{empty}</div>;}
 export function Search({value,onChange,placeholder='搜索…'}) {return <div className="search"><Icon name="search"/><input value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder}/></div>;}

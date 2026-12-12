@@ -1,5 +1,5 @@
 'use strict';
-// V8.1.61 回归测试：
+// V8.1.62 回归测试：
 // 1. 同时存在 Service Account 与旧 Google OAuth 令牌时，优先使用 Service Account（并在失败时自动回退 OAuth）；
 // 2. 仅 OAuth 报错时明确提示 OAuth 项目，不误报服务账号；
 // 3. Vault 脱敏记忆只遮蔽真实秘密（私钥/密钥/Token/密码），绝不误伤 googleapis.com、project_id、blocked 等正常文本。
@@ -53,9 +53,9 @@ function makeSyntheticSA(projectId = 'synthetic-sa-proj-1') {
   };
 }
 
-test('V8.1.61 版本号与界面双凭据提示、一键启用 API 按钮均已就位', () => {
+test('V8.1.62 版本号与界面双凭据提示、一键启用 API 按钮均已就位', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.61');
+  assert.equal(pkg.version, '8.1.62');
   const settings = fs.readFileSync(path.join(__dirname, '../src/renderer/Settings.jsx'), 'utf8');
   assert.match(settings, /优先使用 Service Account/);
   assert.match(settings, /当前优先/);

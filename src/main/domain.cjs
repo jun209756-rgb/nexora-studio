@@ -587,7 +587,7 @@ function prepareEntity(kind,input,existing,settings=null) {
     // 彩色背景模式下旧合成图标记为已停用, 不再用于发布; 模式 ⑦ 下
     // 正文或背景改了, 旧合成图过期, 按旧规则清掉引用 (须重新生成)。
     if(existing&&(row.foreign!==existing.foreign||row.bgId!==existing.bgId)){
-      if(row.publishMode==='local_composite'){delete row.compositeMedia;if(existing.compositeMedia){delete row.thumbMedia;delete row.mediaMime;}}
+      if(row.publishMode==='local_composite'){delete row.compositeMedia;if(existing.compositeMedia){delete row.thumbMedia;delete row.thumbSource;delete row.mediaMime;}}
       else if(row.compositeMedia){row.compositeLegacy=true;row.compositeLegacyNote=legacyCompositeNote(row);}
     }
     if(row.compositeMedia&&row.bgId&&row.publishMode!=='local_composite'){row.compositeLegacy=true;row.compositeLegacyNote=legacyCompositeNote(row);}
@@ -624,7 +624,7 @@ function prepareEntity(kind,input,existing,settings=null) {
     // 引用也保留, 绝不随换源清掉 (清掉的是发布用的引用, 不是文件)。
     // 正文/背景改动时的拼接图处理见上面按模式分的分支, 这里不再重复删。
     const keepLegacyComposite=isBackgroundMode(row.publishMode)&&!!row.compositeMedia;
-    if(existing&&!sameSource)for(const field of ['mediaId','mediaIds','mediaMime','mediaMimes','mediaSyncedAt','mediaSyncError','mediaSyncStatus','local','cached',...(keepLegacyComposite?[]:['compositeMedia','thumbMedia'])])delete row[field];
+    if(existing&&!sameSource)for(const field of ['mediaId','mediaIds','mediaMime','mediaMimes','mediaSyncedAt','mediaSyncError','mediaSyncStatus','local','cached',...(keepLegacyComposite?[]:['compositeMedia','thumbMedia','thumbSource'])])delete row[field];
     if(existing&&(row.cover||'')!==(existing.cover||''))delete row.coverMedia;
   } else if(kind==='accounts') {
     for(const field of ['name','email','fbid','role'])if(input[field]!==undefined)row[field]=text(input[field]);

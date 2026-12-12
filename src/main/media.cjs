@@ -284,16 +284,16 @@ class MediaService{
       if(coverSource && !this.exists(coverMid)){
         try{coverMid=await this.ensureCover(coverSource,coverMid);}catch(e){warning=this.vault.redact('封面缓存失败：'+e.message);}
       }
-      let thumb=mid===(original.compositeMedia||original.mediaId)?original.thumbMedia:'';
-      if(!this.exists(thumb)&&coverMid&&this.exists(coverMid)){
-        try{thumb=await this.thumbnail(coverMid);}catch{}
-      }
+      // V8.1.62: 帖文库缩略图始终取帖文实际素材（mid），绝不再用 Reels 自定义封面（coverMid）顶替缩略图。
+      // 若旧版本同步过的帖文有 coverMid 且尚未标记 thumbSource===mid，强制按实际素材重新生成缩略图。
+      const reuseThumb=mid===(original.compositeMedia||original.mediaId)&&(!coverMid||original.thumbSource===mid);
+      let thumb=reuseThumb?original.thumbMedia:'';
       if(!this.exists(thumb))try{thumb=await this.thumbnail(mid,remote,token);}catch(e){warning=(warning?warning+'；':'')+this.vault.redact(e.message);}
       const m=this.store.read().media.find(m=>m.id===mid);
       if(!syncedMimes.length&&syncedIds.length){syncedMimes=syncedIds.map(x=>this.store.read().media.find(r=>r.id===x)?.mime||m?.mime||'');}
       this.store.update('同步素材与缩略图',s=>{
         const p=s.posts.find(p=>p.id===id);if(!p)throw Error('帖文在同步期间已被删除');if((p.drive||'')!==source||(p.compositeMedia||'')!==composite||(p.cover||'')!==coverSource)throw Error('帖文素材在同步期间发生变化，请重新同步');
-        if(!composite){p.mediaId=mid;p.mediaIds=syncedIds;p.mediaMimes=syncedMimes;}p.coverMedia=coverMid||'';p.thumbMedia=thumb||'';p.mediaMime=m.mime;p.mediaSyncStatus=warning?'partial':'ready';p.mediaSyncError=warning;p.mediaSyncedAt=now();if(name)p.mediaName=name;
+        if(!composite){p.mediaId=mid;p.mediaIds=syncedIds;p.mediaMimes=syncedMimes;}p.coverMedia=coverMid||'';p.thumbMedia=thumb||'';p.thumbSource=thumb?mid:'';p.mediaMime=m.mime;p.mediaSyncStatus=warning?'partial':'ready';p.mediaSyncError=warning;p.mediaSyncedAt=now();if(name)p.mediaName=name;
         for(const j of s.jobs.filter(j=>j.post===id&&['queued','paused','armed'].includes(j.status))){let matches=false;try{matches=composite?j.assetComposite===composite:!j.assetComposite&&source&&j.assetDrive&&driveIds(source).join(',')===driveIds(j.assetDrive).join(',');}catch{}
           if(matches){if(!j.assetMedia)j.assetMedia=mid;if(!composite&&syncedIds.length){j.assetMediaIds=syncedIds;j.originalMediaIds=syncedIds;}if(coverMid){j.assetCover=coverMid;j.assetCoverSource=coverSource;}if(j.assetMedia===mid){j.assetThumbMedia=thumb||'';j.assetMime=m.mime;}}}
       });
@@ -309,6 +309,41 @@ class MediaService{
       }catch{}
       return this.store.read().posts.find(p=>p.id===id);
     }catch(e){const error=this.vault.redact(e.message);this.store.update('素材同步失败',s=>{const p=s.posts.find(p=>p.id===id);if(p&&(p.drive||'')===source&&(p.compositeMedia||'')===composite){p.mediaSyncStatus='failed';p.mediaSyncError=error;}});throw Error(error);}
+  }
+  // V8.1.62: 自动静默修复旧版本里用 Reels 封面（coverMedia）生成的帖文缩略图：
+  // 直接从本地已缓存的视频/图片文件提取真实缩略图，不重新下载网络素材、不改动 coverMedia。
+  async repairCoverThumbs(){
+    if(this._repairingCoverThumbs)return {repaired:0,skipped:true};
+    this._repairingCoverThumbs=true;
+    let repaired=0;
+    try{
+      const candidates=(this.store.read().posts||[]).filter(p=>{
+        const mid=p?.compositeMedia||p?.mediaId||'';
+        return Boolean(p?.coverMedia&&mid&&p.thumbSource!==mid&&this.exists(mid));
+      });
+      for(const post of candidates){
+        const mid=post.compositeMedia||post.mediaId;
+        if(!mid||!this.exists(mid))continue;
+        try{
+          const thumb=await this.thumbnail(mid);
+          if(!thumb)continue;
+          this.store.update('更新帖文真实缩略图',s=>{
+            const p=s.posts.find(x=>x.id===post.id);
+            if(!p||(p.compositeMedia||p.mediaId)!==mid)return;
+            p.thumbMedia=thumb;
+            p.thumbSource=mid;
+            for(const j of s.jobs.filter(x=>x.post===post.id&&['queued','paused','armed'].includes(x.status)&&x.assetMedia===mid)){
+              j.assetThumbMedia=thumb;
+            }
+          });
+          repaired++;
+          this.emit();
+        }catch{}
+      }
+      return {repaired};
+    }finally{
+      this._repairingCoverThumbs=false;
+    }
   }
   sync(ids){
     const existing=this.tasks.find(t=>['queued','running'].includes(t.status)&&t.type==='media');if(existing)throw Error('已有素材同步任务正在运行');
@@ -599,7 +634,7 @@ class MediaService{
     const m=this.saveBuffer(bytes,'composite-'+postId+'.png'),thumb=await this.thumbnail(m.id);
     this.store.update('保存上下合成图',s=>{const p=s.posts.find(p=>p.id===postId);if(!p)throw Error('帖文不存在');
       if(!p.origThumbMedia&&p.thumbMedia)p.origThumbMedia=p.thumbMedia;
-      p.compositeMedia=m.id;p.thumbMedia=thumb;p.bgId=String(bgId||p.bgId||'');
+      p.compositeMedia=m.id;p.thumbMedia=thumb;p.thumbSource=m.id;p.bgId=String(bgId||p.bgId||'');
       // 模式 ⑦ 的正常拼接图: 历史停用标记清掉 (是新生成的, 不是旧错图)。
       delete p.compositeLegacy;delete p.compositeLegacyNote;
       if(caption!==undefined)p.foreign=String(caption);
@@ -623,7 +658,7 @@ class MediaService{
     if(!post.compositeMedia)return {cleared:false,reason:'没有已保存的合成图'};
     this.store.update('恢复原图',s=>{const p=s.posts.find(p=>p.id===postId);if(!p)return;
       delete p.compositeMedia;delete p.compositeMeta;delete p.compositeError;delete p.compositeLegacy;delete p.compositeLegacyNote;
-      if(p.origThumbMedia){p.thumbMedia=p.origThumbMedia;delete p.origThumbMedia;}
+      if(p.origThumbMedia){p.thumbMedia=p.origThumbMedia;p.thumbSource=p.mediaId||'';delete p.origThumbMedia;}else{delete p.thumbSource;}
       const orig=s.media.find(m=>m.id===p.mediaId);if(orig?.mime)p.mediaMime=orig.mime;else if(p.mediaId)delete p.mediaMime;});
     return {cleared:true};
   }

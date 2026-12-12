@@ -211,5 +211,5 @@ test('V8.1.36: AIService.analyze compacts Groq requests and auto-retries on HTTP
 
 test('V8.1.36: package version is 8.1.36', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.61');
+  assert.equal(pkg.version, '8.1.62');
 });
