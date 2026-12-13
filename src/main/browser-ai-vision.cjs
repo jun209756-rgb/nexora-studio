@@ -625,7 +625,9 @@ async function locateTargetWithAI(page, ai, {
     return {ok: false, reason: 'no-ai-key'};
   }
   const sensitiveCheck = blockSensitive ? await isSensitiveBrowserPage(page) : {sensitive: false};
-  if (sensitiveCheck.sensitive && sensitiveCheck.kind === 'login') {
+  // V8.1.63 安全加固：开启隐私保护时，所有敏感页面（登录、二步验证、安全设置、账单支付、私信等）
+  // 一律禁止外发截图及 DOM 候选文字给外部 AI 接口，避免隐私文本泄露。
+  if (sensitiveCheck.sensitive) {
     recordAiVisionRequest({store, logger, record: {purpose: labelPurpose, provider: 'local-privacy-guard', durationMs: Date.now() - startedAt, ok: false, outcome: 'blocked', jobId, accountId, accountName, pageUrl, reason: '敏感页面禁止外发截图与界面元素'}});
     return {ok: false, reason: 'sensitive-page-blocked'};
   }

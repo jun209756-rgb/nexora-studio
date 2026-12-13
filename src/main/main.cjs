@@ -15,6 +15,7 @@ const {MediaService,sniff}=require('./media.cjs');
 const {AIService}=require('./ai.cjs');
 const {createBrowserService,profilePath,findChromeExecutable}=require('./browser.cjs');
 const {defaultChromeUserDataDir,listChromeProfiles,importChromeProfileToAccount}=require('./chrome-profiles.cjs');
+const {parseFacebookCookies}=require('./cookie-import.cjs');
 const {scanCache,cleanOrphanedCache}=require('./cache-manager.cjs');
 const {createScheduler}=require('./scheduler.cjs');
 const {createLogger}=require('./logger.cjs');
@@ -31,10 +32,20 @@ const PICKER='https://proproller-5-post-background-picker.pages.dev/';
 const OFFICIAL_DOCS_URL='https://jun209756-rgb.github.io/nexora-studio/';
 const argv=process.argv.slice(1),arg=name=>argv.find(v=>v.startsWith(name+'='))?.slice(name.length+1)||'';
 const smoke=argv.includes('--muse-smoke-test');
-let smokeDir='',smokeReport='',smokeToken='';
+let smokeDir='',smokeReport='',smokeToken='',smokeOutputRoot='';
+function isPathInsideDir(targetPath,baseDir){
+  const target=path.resolve(String(targetPath||''));
+  const base=path.resolve(String(baseDir||''));
+  const rel=path.relative(process.platform==='win32'?base.toLowerCase():base,process.platform==='win32'?target.toLowerCase():target);
+  return Boolean(rel)&&!rel.startsWith('..')&&!path.isAbsolute(rel);
+}
 if(smoke){
   smokeDir=arg('--muse-smoke-dir');smokeReport=arg('--muse-smoke-report');smokeToken=arg('--muse-smoke-token');
   if(!path.isAbsolute(smokeDir)||!path.isAbsolute(smokeReport)||!/^[A-Za-z0-9_-]{16,160}$/.test(smokeToken))throw Error('Invalid isolated smoke arguments');
+  smokeDir=path.resolve(smokeDir);
+  smokeReport=path.resolve(smokeReport);
+  smokeOutputRoot=isPathInsideDir(path.dirname(smokeDir),os.tmpdir())?path.dirname(smokeDir):smokeDir;
+  if(!smokeReport.toLowerCase().endsWith('.json')||!isPathInsideDir(smokeReport,smokeOutputRoot))throw Error('Invalid isolated smoke report path');
   fs.mkdirSync(smokeDir,{recursive:true});
 }
 // Data is writable independently of the installation folder, including a
@@ -74,6 +85,22 @@ function consumeStagedAccountImport(token){
   const entry=stagedAccountImports.get(key);
   stagedAccountImports.delete(key);
   if(!entry||entry.expiresAt<=Date.now())throw Error('账号导入预览已过期，请重新读取表格或选择文件。');
+  return entry;
+}
+const stagedCookieFiles=new Map();
+function stageCookieFile(text,fileName=''){
+  const now=Date.now();
+  for(const [k,v] of stagedCookieFiles)if(v.expiresAt<=now)stagedCookieFiles.delete(k);
+  while(stagedCookieFiles.size>=5){const first=stagedCookieFiles.keys().next().value;if(first!==undefined)stagedCookieFiles.delete(first);}
+  const token='ck_'+crypto.randomBytes(24).toString('hex');
+  stagedCookieFiles.set(token,{text:String(text||''),fileName:String(fileName||''),expiresAt:now+STAGED_IMPORT_TTL_MS});
+  return token;
+}
+function consumeStagedCookieFile(token){
+  const key=String(token||'').trim();
+  const entry=stagedCookieFiles.get(key);
+  stagedCookieFiles.delete(key);
+  if(!entry||entry.expiresAt<=Date.now())throw Error('所选 Cookie 文件已过期，请重新选择文件或粘贴 Cookie。');
   return entry;
 }
 function hasUnsafeProtoKey(value,depth=0){
@@ -651,10 +678,13 @@ async function dispatch(method,p){
       if(!file)return{canceled:true};
       protectSize(file,2*1024*1024);
       const text=fs.readFileSync(file,'utf8');
-      return{canceled:false,fileName:path.basename(file),text};
+      const parsed=parseFacebookCookies(text);
+      const fileName=path.basename(file);
+      const cookieToken=stageCookieFile(text,fileName);
+      return{canceled:false,fileName,cookieCount:parsed.totalParsed,hasCUser:Boolean(parsed.cUser),hasXs:Boolean(parsed.hasXs),cookieToken};
     }
     case 'accounts:import-cookies':{
-      const cookieText=String(p.cookieText||'');
+      const cookieText=(typeof p.cookieToken==='string'&&p.cookieToken.trim())?consumeStagedCookieFile(p.cookieToken).text:String(p.cookieText||'');
       let targetAccountId=String(p.accountId||'').trim();
       let createdAccount=null;
       if(p.createNew===true||!targetAccountId){
@@ -938,13 +968,14 @@ async function dispatch(method,p){
 async function openPicker(){
   if(pickerWindow&&!pickerWindow.isDestroyed()){pickerWindow.show();pickerWindow.focus();return;}
   const isolated=session.fromPartition('muse-background-picker');
-  isolated.setPermissionRequestHandler((webContents,permission,callback)=>callback(!!webContents&&new URL(webContents.getURL()||PICKER).origin===new URL(PICKER).origin&&permission==='clipboard-sanitized-write'));
-  isolated.setPermissionCheckHandler((_contents,permission,origin)=>permission==='clipboard-sanitized-write'&&origin===new URL(PICKER).origin);
+  const pickerOrigin=new URL(PICKER).origin;
+  isolated.setPermissionRequestHandler((webContents,permission,callback)=>{let allowed=false;try{allowed=Boolean(webContents)&&permission==='clipboard-sanitized-write'&&new URL(webContents.getURL()||PICKER).origin===pickerOrigin;}catch{allowed=false;}callback(allowed);});
+  isolated.setPermissionCheckHandler((_contents,permission,origin)=>permission==='clipboard-sanitized-write'&&origin===pickerOrigin);
   pickerWindow=new BrowserWindow({title:'背景图选择 · Nexora Studio',width:1100,height:820,autoHideMenuBar:true,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),webPreferences:{partition:'muse-background-picker',preload:path.join(__dirname,'background-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   const current=pickerWindow;
   current.webContents.setWindowOpenHandler(()=>({action:'deny'}));
-  current.webContents.on('will-navigate',(event,url)=>{try{if(new URL(url).origin!==new URL(PICKER).origin)event.preventDefault();}catch{event.preventDefault();}});
-  current.webContents.on('will-redirect',(event,url)=>{try{if(new URL(url).origin!==new URL(PICKER).origin)event.preventDefault();}catch{event.preventDefault();}});
+  current.webContents.on('will-navigate',(event,url)=>{try{if(new URL(url).origin!==pickerOrigin)event.preventDefault();}catch{event.preventDefault();}});
+  current.webContents.on('will-redirect',(event,url)=>{try{if(new URL(url).origin!==pickerOrigin)event.preventDefault();}catch{event.preventDefault();}});
   current.on('closed',()=>{if(pickerWindow===current)pickerWindow=null;});
   try{await current.loadURL(PICKER);}catch(error){logger.error('background site',error);throw Error('背景图网站暂时无法打开，可在背景图库粘贴 ID 或添加对应图片链接。');}
 }
@@ -968,7 +999,7 @@ ipcMain.on('muse:background-selected',async(event,value)=>{
 });
 
 async function createWindow(){
-  const win=new BrowserWindow({title:'Nexora Studio · AI 智能运营工作台 V'+app.getVersion(),width:1460,height:960,minWidth:1000,minHeight:700,show:false,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,devTools:!app.isPackaged||smoke}});
+  const win=new BrowserWindow({title:'Nexora Studio · AI 智能运营工作台 V'+app.getVersion(),width:1460,height:960,minWidth:1000,minHeight:700,show:false,backgroundColor:'#f5f5f7',icon:path.join(app.getAppPath(),'assets','app.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,devTools:!app.isPackaged}});
   mainWindow=win;
   // V8.1.4: restore the persisted zoom before showing the window, and
   // handle Ctrl/Cmd + / - / 0 here in the main process via
@@ -1042,7 +1073,7 @@ async function runSmoke(win){
     report.windowLoaded=ui.loaded;report.bridgeReady=ui.bridge;
     if(!app.isPackaged&&argv.includes('--muse-ui-check')){const runRendererChecks=require(path.join(app.getAppPath(),'scripts','renderer-smoke.cjs'));report.rendererChecks=await runRendererChecks(win);}
     const isolated=path.join(smokeDir,'persistence-check');let test=await openStore({dataDir:isolated});const testDomain=createDomain(test);testDomain.saveEntity('pages',{id:'700000000000001',name:'smoke-'+smokeToken,url:'https://www.facebook.com/700000000000001'});test.close();test=await openStore({dataDir:isolated});report.sqlitePersisted=test.read().pages.some(p=>p.name==='smoke-'+smokeToken);test.close();if(!report.sqlitePersisted)throw Error('SQLite persistence failed');
-    const screenshot=arg('--muse-smoke-screenshot');if(screenshot&&path.isAbsolute(screenshot)&&screenshot.endsWith('.png')){await win.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');await new Promise(resolve=>setTimeout(resolve,350));const image=await win.webContents.capturePage();atomicWriteFile(screenshot,image.toPNG());}
+    const screenshot=arg('--muse-smoke-screenshot');if(screenshot&&path.isAbsolute(screenshot)&&screenshot.toLowerCase().endsWith('.png')&&isPathInsideDir(screenshot,smokeOutputRoot)){await win.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');await new Promise(resolve=>setTimeout(resolve,350));const image=await win.webContents.capturePage();atomicWriteFile(path.resolve(screenshot),image.toPNG());}
     report.ok=true;atomicWriteFile(smokeReport,Buffer.from(JSON.stringify(report,null,2)));logger.info('smoke success');await shutdown(0);
   }catch(error){report.error=safeMessage(error);atomicWriteFile(smokeReport,Buffer.from(JSON.stringify(report,null,2)));logger.error('smoke failure',error);await shutdown(1);}
 }

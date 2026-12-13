@@ -147,7 +147,8 @@ function CookieImportModal({ initialAccount = null, onClose }) {
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState(null);
   const [cookieText, setCookieText] = useState('');
-  const [cookieFileName, setCookieFileName] = useState('');
+  const [cookieToken, setCookieToken] = useState('');
+  const [cookieFileMeta, setCookieFileMeta] = useState(null);
   const [openAfterCookie, setOpenAfterCookie] = useState(true);
 
   const filteredAccounts = useMemo(() => {
@@ -167,15 +168,23 @@ function CookieImportModal({ initialAccount = null, onClose }) {
     try {
       const res = await call('accounts:pick-cookie-file', {});
       if (!res || res.canceled) return;
-      setCookieText(res.text || '');
-      setCookieFileName(res.fileName || '');
-      notify(`已载入 Cookie 文件：${res.fileName || '已选择'}`);
+      if (res.cookieToken) {
+        setCookieToken(res.cookieToken);
+        setCookieText('');
+        setCookieFileMeta({ fileName: res.fileName || '已选择', cookieCount: Number(res.cookieCount) || 0, hasCUser: Boolean(res.hasCUser), hasXs: Boolean(res.hasXs) });
+        notify(`已安全载入 Cookie 文件：${res.fileName || '已选择'}（${res.cookieCount || 0} 条 facebook.com Cookie，仅存于主进程内存）`);
+      } else {
+        setCookieToken('');
+        setCookieText(res.text || '');
+        setCookieFileMeta({ fileName: res.fileName || '已选择', cookieCount: 0 });
+        notify(`已载入 Cookie 文件：${res.fileName || '已选择'}`);
+      }
     } catch (e) { notify(e.message, 'error'); }
   }
 
   async function handleImportCookies() {
     if (importing) return;
-    if (!cookieText.trim()) { notify('请先粘贴 Facebook Cookie，或点击“选择 JSON / TXT 文件”', 'warn'); return; }
+    if (!cookieToken && !cookieText.trim()) { notify('请先粘贴 Facebook Cookie，或点击“选择 JSON / TXT 文件”', 'warn'); return; }
     if (targetMode === 'existing' && !targetAccountId) { notify('请选择要导入到的软件账号，或切换到“新建账号并导入”', 'warn'); return; }
     if (targetMode === 'new' && !newAccountName.trim()) { notify('请填写新建账号名称', 'warn'); return; }
     setImporting(true);
@@ -184,11 +193,14 @@ function CookieImportModal({ initialAccount = null, onClose }) {
         accountId: targetMode === 'existing' ? targetAccountId : '',
         createNew: targetMode === 'new',
         accountName: targetMode === 'new' ? newAccountName.trim() : '',
-        cookieText,
+        cookieToken: cookieToken || '',
+        cookieText: cookieToken ? '' : cookieText,
         openAfter: openAfterCookie,
         verify: true,
       }, '');
       setCookieText('');
+      setCookieToken('');
+      setCookieFileMeta(null);
       setResult(res);
       notify(res?.verified ? `Cookie 导入成功！账号「${res.accountName}」已直接登录 Facebook` : (res?.message || 'Cookie 已写入独立账号目录'));
     } catch (e) {
@@ -284,16 +296,25 @@ function CookieImportModal({ initialAccount = null, onClose }) {
           </Field>
 
           <Field label={<span className="row"><span>粘贴 Facebook Cookie（JSON / cookies.txt / Cookie 字符串）</span><span className="spacer"/><Button type="button" icon="folder" variant="small" onClick={pickCookieFile}>选择 JSON / TXT 文件</Button></span>}>
+            {cookieToken && cookieFileMeta ? (
+              <Note tone="success">
+                <div className="row wrap" style={{gap: 8, alignItems: 'center'}}>
+                  <span>已载入文件 <strong>{cookieFileMeta.fileName}</strong>（识别到 {cookieFileMeta.cookieCount} 条官方 <code>facebook.com</code> Cookie，原文仅暂存于主进程内存、不经界面回传）。</span>
+                  <span className="spacer"/>
+                  <Button type="button" variant="small" onClick={() => { setCookieToken(''); setCookieFileMeta(null); }}>改用手动粘贴</Button>
+                </div>
+              </Note>
+            ) : null}
             <textarea
               className="cookie-textarea"
-              rows={6}
+              rows={cookieToken ? 3 : 6}
               value={cookieText}
-              onChange={e => setCookieText(e.target.value)}
-              placeholder={'粘贴 Cookie-Editor 导出的 JSON 数组，例如：\n[{"name":"c_user","value":"1000...","domain":".facebook.com",...},{"name":"xs","value":"...","httpOnly":true,...}]\n也支持 Netscape cookies.txt 或 c_user=...; xs=...; 字符串'}
+              onChange={e => { if (cookieToken) { setCookieToken(''); setCookieFileMeta(null); } setCookieText(e.target.value); }}
+              placeholder={cookieToken ? '已从本地文件安全载入；如需改为手动粘贴，直接在此输入即可替换。' : '粘贴 Cookie-Editor 导出的 JSON 数组，例如：\n[{"name":"c_user","value":"1000...","domain":".facebook.com",...},{"name":"xs","value":"...","httpOnly":true,...}]\n也支持 Netscape cookies.txt 或 c_user=...; xs=...; 字符串'}
               spellCheck="false"
               autoComplete="off"
             />
-            {cookieFileName && <small className="muted">已载入文件：{cookieFileName}</small>}
+            {!cookieToken && cookieFileMeta?.fileName && <small className="muted">已载入文件：{cookieFileMeta.fileName}</small>}
             <small className="muted">安全说明：仅写入官方 <code>facebook.com</code> 域名下的 Cookie 到本软件独立账号目录，不会上传或记录 Cookie 原文。</small>
           </Field>
 
@@ -302,7 +323,7 @@ function CookieImportModal({ initialAccount = null, onClose }) {
             导入后保持打开浏览器窗口，立即确认 Facebook 在线状态
           </label>
           <div className="row wrap" style={{gap: 8}}>
-            <Button icon="upload" variant="primary" disabled={importing || !cookieText.trim() || (targetMode === 'existing' && !targetAccountId)} onClick={handleImportCookies}>
+            <Button icon="upload" variant="primary" disabled={importing || (!cookieToken && !cookieText.trim()) || (targetMode === 'existing' && !targetAccountId)} onClick={handleImportCookies}>
               {importing ? '正在写入 Cookie 并验证登录…' : '一键导入 Cookie 并验证在线'}
             </Button>
             <span className="spacer"/>

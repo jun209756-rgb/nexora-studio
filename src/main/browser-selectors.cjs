@@ -41,7 +41,7 @@ function postIdentity(value) {
   m = p.match(/\/([^/]+)\/posts\/([^/]+)$/);
   if (m) return {type: 'post', id: m[2], ownerType: 'page', owner: m[1]};
   if (u.searchParams.has('story_fbid')) return {type: 'post', id: u.searchParams.get('story_fbid'), ownerType: 'owner', owner: u.searchParams.get('id') || ''};
-  m = p.match(/\/(?:reel|reels|videos)\/(\w+)$/);
+  m = p.match(/\/(?:reel|reels|videos)\/(\w+)$/) || p.match(/\/videos\/[^/]+\/(\d+)$/);
   if (m) return {type: 'video', id: m[1], ownerType: '', owner: ''};
   if (u.searchParams.has('v') && ['', '/watch', '/video.php'].includes(p)) return {type: 'video', id: u.searchParams.get('v'), ownerType: '', owner: ''};
   if (u.searchParams.has('fbid') && ['/photo', '/photo.php'].includes(p)) {

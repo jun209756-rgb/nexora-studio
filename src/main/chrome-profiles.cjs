@@ -51,7 +51,12 @@ const SKIP_DIR_NAMES = new Set([
   'segmentation_platform',
   'shared_proto_db',
   'persisted_permissions',
+  'sync data',
 ]);
+
+const MAX_COPY_DEPTH = 12;
+const MAX_TOTAL_COPY_FILES = 15000;
+const MAX_TOTAL_COPY_BYTES = 512 * 1024 * 1024;
 
 const SKIP_FILE_NAMES = new Set([
   'lock',
@@ -74,6 +79,19 @@ const SKIP_FILE_NAMES = new Set([
   'network action predictor',
   'network action predictor-journal',
   'google profile.ico',
+  // V8.1.63 安全加固：绝不复制本机 Chrome 保存的其他网站密码、自动填充/支付卡片与书签
+  'login data',
+  'login data-journal',
+  'login data for account',
+  'login data for account-journal',
+  'web data',
+  'web data-journal',
+  'affiliation database',
+  'affiliation database-journal',
+  'extension cookies',
+  'extension cookies-journal',
+  'bookmarks',
+  'bookmarks.bak',
 ]);
 
 function defaultChromeUserDataDir(platform = process.platform, env = process.env) {
@@ -237,10 +255,15 @@ function isCriticalSessionPath(relPath) {
   return norm === 'cookies' || norm === 'network/cookies';
 }
 
-function copyProfileTree(srcDir, dstDir, stats, relPrefix = '') {
+function copyProfileTree(srcDir, dstDir, stats, relPrefix = '', depth = 0) {
+  if (depth > MAX_COPY_DEPTH) { stats.skippedDirs++; return; }
   fs.mkdirSync(dstDir, { recursive: true, mode: 0o700 });
   const entries = fs.readdirSync(srcDir, { withFileTypes: true });
   for (const entry of entries) {
+    if (stats.copiedFiles >= MAX_TOTAL_COPY_FILES || stats.copiedBytes >= MAX_TOTAL_COPY_BYTES) {
+      stats.skippedFiles++;
+      continue;
+    }
     const srcPath = path.join(srcDir, entry.name);
     const dstPath = path.join(dstDir, entry.name);
     const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
@@ -249,12 +272,12 @@ function copyProfileTree(srcDir, dstDir, stats, relPrefix = '') {
     if (lst.isSymbolicLink()) { stats.skippedFiles++; continue; }
     if (lst.isDirectory()) {
       if (SKIP_DIR_NAMES.has(entry.name.toLowerCase())) { stats.skippedDirs++; continue; }
-      copyProfileTree(srcPath, dstPath, stats, relPath);
+      copyProfileTree(srcPath, dstPath, stats, relPath, depth + 1);
       continue;
     }
     if (!lst.isFile()) { stats.skippedFiles++; continue; }
     if (shouldSkipFileName(entry.name, relPath)) { stats.skippedFiles++; continue; }
-    if (lst.size > MAX_SINGLE_COPY_BYTES) { stats.skippedFiles++; continue; }
+    if (lst.size > MAX_SINGLE_COPY_BYTES || stats.copiedBytes + lst.size > MAX_TOTAL_COPY_BYTES) { stats.skippedFiles++; continue; }
     try {
       fs.copyFileSync(srcPath, dstPath);
       stats.copiedFiles++;

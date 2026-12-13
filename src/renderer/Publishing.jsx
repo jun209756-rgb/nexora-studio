@@ -126,6 +126,10 @@ export function SchedulePostModal({post,onClose,navigate}) {
   const initialPage=state.pages[0]?.id||'';
   const [pageId,setPageId]=useState(initialPage);
   const [targets,setTargets]=useState(()=>initialPage&&positionStatus(post.id,initialPage,'@page',state.jobs,state.records).kind==='free'?['@page']:[]);
+  // V8.1.63: 单位置多次排帖数量（默认 1，可 +/- 调整或手动编辑 1–50）+ 已灰位置重新启用（单点/勾选批量启用）
+  const [targetCounts,setTargetCounts]=useState({});
+  const [reEnabledTargets,setReEnabledTargets]=useState([]);
+  const [reEnableChecked,setReEnableChecked]=useState([]);
   const [accounts,setAccounts]=useState([]);
   const [mode,setMode]=useState('automatic');
   // V8.1.10: 彩色背景发布方式 —— 直接适配自动发布是主路径; 人工
@@ -178,11 +182,52 @@ export function SchedulePostModal({post,onClose,navigate}) {
   const groupIds=state.pools.filter(p=>p.page===pageId&&p.enabled!==false).map(p=>p.group);
   const positions=[{id:'@page',name:'专页主页',avatarMedia:page?.avatarMedia},...state.groups.filter(g=>groupIds.includes(g.id))];
   const statusOf=targetId=>positionStatus(post.id,pageId,targetId,state.jobs,state.records);
-  const available=targets.filter(t=>statusOf(t).kind==='free');
+  const clampQty=v=>{const n=Math.trunc(Number(v));return Number.isFinite(n)?Math.min(50,Math.max(1,n)):1;};
+  const countOf=id=>clampQty(targetCounts[id]??1);
+  const isUnlockedTarget=id=>statusOf(id).kind==='free'||reEnabledTargets.includes(id);
+  const stepTargetCount=(id,delta)=>{
+    const next=clampQty(countOf(id)+delta);
+    setTargetCounts(prev=>({...prev,[id]:next}));
+    setTargets(prev=>prev.includes(id)?prev:[...prev,id]);
+  };
+  const editTargetCount=(id,raw)=>{
+    const clean=String(raw??'').replace(/[^\d]/g,'');
+    if(!clean){setTargetCounts(prev=>({...prev,[id]:''}));return;}
+    const next=clampQty(clean);
+    setTargetCounts(prev=>({...prev,[id]:next}));
+    setTargets(prev=>prev.includes(id)?prev:[...prev,id]);
+  };
+  const normalizeTargetCount=id=>{
+    setTargetCounts(prev=>({...prev,[id]:clampQty(prev[id]??1)}));
+  };
+  const enableReservedTargets=ids=>{
+    const valid=[...new Set((ids||[]).filter(id=>statusOf(id).kind!=='free'))];
+    if(!valid.length)return;
+    setReEnabledTargets(prev=>[...new Set([...prev,...valid])]);
+    setTargets(prev=>[...new Set([...prev,...valid])]);
+    setReEnableChecked(prev=>prev.filter(id=>!valid.includes(id)));
+  };
+  const disableReEnabledTarget=id=>{
+    setReEnabledTargets(prev=>prev.filter(x=>x!==id));
+    setTargets(prev=>prev.filter(x=>x!==id));
+  };
+  const available=targets.filter(t=>isUnlockedTarget(t));
+  const expandedPlan=[];
+  for(const t of available){
+    const qty=countOf(t);
+    const allowRepeat=statusOf(t).kind!=='free'||qty>1;
+    for(let k=0;k<qty;k++){
+      expandedPlan.push({target:t,repeatIndex:k+1,repeatTotal:qty,allowRepeat});
+    }
+  }
+  const lockedPositions=positions.filter(t=>!isUnlockedTarget(t.id));
+  const lockedGroupPositions=lockedPositions.filter(t=>t.id!=='@page');
+  const activeCheckedLocked=reEnableChecked.filter(id=>!isUnlockedTarget(id));
+  const allLockedSelected=lockedPositions.length>0&&lockedPositions.every(t=>activeCheckedLocked.includes(t.id));
   const defaultAccounts=bound.length?[(bound.find(a=>a.status==='verified')||bound[0]).id]:[];
   const chosenAccounts=accounts.length?accounts:defaultAccounts;
   const firstAccount=bound.find(a=>a.id===chosenAccounts[0]);
-  const canCreate=!!pageId&&targets.length>0&&chosenAccounts.length>0&&available.length>0;
+  const canCreate=!!pageId&&expandedPlan.length>0&&chosenAccounts.length>0;
   const postJobs=state.jobs.filter(j=>j.post===post.id&&j.status!=='canceled');
   const postRecords=state.records.filter(r=>r.post===post.id);
   // V8.1.5: start time as ISO + the per-task preview. expandSchedule()
@@ -196,9 +241,9 @@ export function SchedulePostModal({post,onClose,navigate}) {
   // start + index * interval expansion and say so — the created jobs
   // remain authoritative either way.
   const [backendPreview,setBackendPreview]=useState(null);
-  const availableKey=available.join(',');
-  useEffect(()=>{let alive=true;if(!startISO||!available.length){setBackendPreview(null);return undefined;}call('jobs:preview-times',{pages:available.map(()=>pageId),startAt:startISO,intervalMinutes:safeInterval}).then(r=>{if(!alive)return;const list=Array.isArray(r)?r:r?.times;if(Array.isArray(list)&&list.length)setBackendPreview(list.map(t=>typeof t==='string'?{time:t,autoDelayed:false,autoDelayReason:''}:t));else setBackendPreview(null);}).catch(()=>{if(alive)setBackendPreview(null);});return()=>{alive=false;};},[startISO,safeInterval,availableKey,pageId]);
-  const localPreview=expandSchedule(startISO,safeInterval,available.length).map(t=>({time:t,autoDelayed:false,autoDelayReason:''}));
+  const availableKey=expandedPlan.map(x=>`${x.target}:${x.repeatIndex}`).join(',');
+  useEffect(()=>{let alive=true;if(!startISO||!expandedPlan.length){setBackendPreview(null);return undefined;}call('jobs:preview-times',{pages:expandedPlan.map(()=>pageId),startAt:startISO,intervalMinutes:safeInterval}).then(r=>{if(!alive)return;const list=Array.isArray(r)?r:r?.times;if(Array.isArray(list)&&list.length)setBackendPreview(list.map(t=>typeof t==='string'?{time:t,autoDelayed:false,autoDelayReason:''}:t));else setBackendPreview(null);}).catch(()=>{if(alive)setBackendPreview(null);});return()=>{alive=false;};},[startISO,safeInterval,availableKey,pageId]);
+  const localPreview=expandSchedule(startISO,safeInterval,expandedPlan.length).map(t=>({time:t,autoDelayed:false,autoDelayReason:''}));
   const previewTimes=backendPreview||localPreview;
   const previewFromBackend=!!backendPreview;
   // V8.1.11 C1 路: 任务安排文案 (设计稿口径) 与今天已过顺延提示。
@@ -207,32 +252,79 @@ export function SchedulePostModal({post,onClose,navigate}) {
   // V8.1.5: groups only (the @page position is rendered separately above
   // the search box); the search filters this list, never `targets`.
   const groupPositions=positions.filter(t=>t.id!=='@page');
-  const visibleGroups=[...groupPositions.filter(t=>matchGroup(t,groupQuery)&&(!showSelectedOnly||targets.includes(t.id))&&(!showAvailableOnly||statusOf(t.id).kind==='free'))].sort((a,b)=>compareGroups(a,b,groupSort,stats));
-  function pickPage(id){setPageId(id);setAccounts([]);setTargets(positionStatus(post.id,id,'@page',state.jobs,state.records).kind==='free'?['@page']:[]);}
+  const visibleGroups=[...groupPositions.filter(t=>matchGroup(t,groupQuery)&&(!showSelectedOnly||targets.includes(t.id))&&(!showAvailableOnly||isUnlockedTarget(t.id)))].sort((a,b)=>compareGroups(a,b,groupSort,stats));
+  function pickPage(id){setPageId(id);setAccounts([]);setTargetCounts({});setReEnabledTargets([]);setReEnableChecked([]);setTargets(positionStatus(post.id,id,'@page',state.jobs,state.records).kind==='free'?['@page']:[]);}
   async function create(){
     if(!pageId)throw Error('请先选择专页。');
-    if(!targets.length)throw Error('请至少选择一个发布位置。');
+    if(!expandedPlan.length)throw Error('请至少选择一个发布位置（已灰置位置可点击「启用」或勾选后「批量启用」）。');
     if(!chosenAccounts.length)throw Error('所选专页还没有绑定账号，请先在“小组池”中绑定。');
-    if(!available.length)throw Error('所选位置都已安排或已发布，无法重复排帖。');
-    if(available.length>500)throw Error('本批最多安排 500 条任务，请缩小选择范围。');
+    if(expandedPlan.length>500)throw Error('本批最多安排 500 条任务，请缩小选择范围或降低单位置次数。');
     if(!startISO)throw Error('请选择有效的开始发布时间。');
     // V8.1.23: 5 合成图还没生成合成图时，排帖前自动生成，不用再手动点“本地拼接”。
     if(resolvePublishModeForView(post)==='local_composite'&&!post.compositeMedia){notify('正在自动生成合成图…');await perform('media:generate-composite',{postId:post.id},'');}
-    // V8.1.31: 同一帖文排往多个目标时自动打乱顺序并附加自然随机时间偏移，避免同帖机械连续发布
-    const orderedTargets=available.length>1?[...available].sort(()=>Math.random()-0.5):available;
-    const jobs=await perform('jobs:create',{entries:orderedTargets.map(t=>({post:post.id,page:pageId,target:t,accounts:chosenAccounts})),startAt:startISO,intervalMinutes:safeInterval,mode,draft:saveAsDraft,randomizeTimes:orderedTargets.length>1,colorBgPublishMethod:isBackgroundMode(resolvePublishModeForView(post))?colorBgMethod:'color-bg-direct'});
-    notify(saveAsDraft?`已保存 ${jobs?.length||available.length} 条草稿，可在专页排帖中启动任务。`:`已创建 ${jobs?.length||available.length} 条排帖，到计划时间自动执行（当前留在帖文库）。`);
+    // V8.1.31/V8.1.63: 多位置或多轮次排帖时自然错开不同目标，同一位置多次发布按轮次交错展开
+    const orderedPlan=expandedPlan.length>1?[...expandedPlan].sort((a,b)=>(a.repeatIndex-b.repeatIndex)||(Math.random()-0.5)):expandedPlan;
+    const jobs=await perform('jobs:create',{entries:orderedPlan.map(item=>({post:post.id,page:pageId,target:item.target,accounts:chosenAccounts,...(item.allowRepeat?{allowRepeat:true}:{})})),startAt:startISO,intervalMinutes:safeInterval,mode,draft:saveAsDraft,randomizeTimes:orderedPlan.length>1,colorBgPublishMethod:isBackgroundMode(resolvePublishModeForView(post))?colorBgMethod:'color-bg-direct'});
+    notify(saveAsDraft?`已保存 ${jobs?.length||orderedPlan.length} 条草稿，可在专页排帖中启动任务。`:`已创建 ${jobs?.length||orderedPlan.length} 条排帖，到计划时间自动执行（当前留在帖文库）。`);
     onClose();
   }
-  // One position row, shared by the @page option and the group list so
-  // both render the same avatar, name, status badge and checkbox.
-  // V8.1.31: 只要该帖文在此小组或专页主页（不论哪个专页）已经排过或发布过，
-  // 彻底隐藏勾选框，改为锁定图标，杜绝人工误勾或跨专页重复排帖。
+  // V8.1.63: 每个发布位置（专页主页与所有小组）在“可排帖”左侧增加「- [数量] +」步进器（支持手动编辑，填 2 即同位置发 2 次）；
+  // 已发布/已排帖位置默认变灰锁定防误重，支持单行点「启用」或勾选多行后点「批量启用」再次排帖。
   function positionRow(target){
-    const st=statusOf(target.id);const reserved=st.kind!=='free';const checked=!reserved&&targets.includes(target.id);const [tone,baseLabel]=positionBadge[st.kind]||['',''];const label=st.otherPage?(st.kind==='published'?'其他专页已发布 · 禁重':'其他专页已排帖 · 禁重'):(reserved?`${baseLabel} · 不可再排`:baseLabel);
-    return <label key={target.id} className={`target-row ${reserved?'reserved':''} ${checked?'selected':''}`}>{reserved?<span className="target-locked-icon" title="该帖文在此位置已排帖或已发布（全专页禁重）"><Icon name="lock" size={14}/></span>:<input type="checkbox" checked={checked} onChange={()=>setTargets(toggleList(targets,target.id))}/>}<Avatar entity={target} size={34} onImageError={url=>reportAvatarFailure('小组',target,url)}/><span style={{minWidth:0,flex:1}}><strong>{target.name}</strong><small>{target.id==='@page'?(st.otherPage?'同一帖文已由其他专页发过/排过专页主页，每个帖文只能由一个专页发布':'以专页身份发到主页'):target.tag||'专页小组池'}{st.job&&['scheduled','running','review','failed'].includes(st.kind)?` · 计划 ${displayDate(st.job.time,state.settings.timezone)}`:''}{st.job?.error&&st.kind==='failed'?` · ${st.job.error}`:''}</small>{target.id!=='@page'&&<small>{formatMemberCount(target)}｜已发布 {stats.publishedCount.get(target.id)||0} 次{st.otherPage?' · 同一帖文已由其他专页发到/排到此小组，全专页禁止重复发布':st.kind==='published'?' · 本帖文已发布':st.kind==='free'?' · 可以发布':' · 已安排，不可重复排帖'}</small>}{st.record?.link&&<small className="break-all">{st.record.link}</small>}</span><span className="spacer"/>{tone?<Badge tone={tone}>{label}</Badge>:<Badge>{label}</Badge>}{st.record?.link&&<Button variant="small ghost" onClick={e=>{e.preventDefault();run('external:open',{url:st.record.link})}}>打开链接</Button>}</label>;
+    const st=statusOf(target.id);
+    const originallyReserved=st.kind!=='free';
+    const isReEnabled=originallyReserved&&reEnabledTargets.includes(target.id);
+    const locked=originallyReserved&&!isReEnabled;
+    const checked=locked?activeCheckedLocked.includes(target.id):targets.includes(target.id);
+    const [tone,baseLabel]=positionBadge[st.kind]||['',''];
+    const label=isReEnabled?'已启用 · 可再排':(st.otherPage?(st.kind==='published'?'其他专页已发布 · 已灰置':'其他专页已排帖 · 已灰置'):(locked?`${baseLabel} · 不可再排`:baseLabel));
+    const badgeTone=isReEnabled?'blue':tone;
+    const toggleRow=()=>{
+      if(locked)setReEnableChecked(prev=>toggleList(prev,target.id));
+      else setTargets(prev=>toggleList(prev,target.id));
+    };
+    const qtyVal=targetCounts[target.id]===''?'':countOf(target.id);
+    return <div key={target.id} className={`target-row ${locked?'reserved':''} ${isReEnabled?'reenabled':''} ${checked?'selected':''}`} onClick={toggleRow}>
+      <input
+        type="checkbox"
+        checked={checked}
+        aria-label={locked?`勾选以批量启用 ${target.name}`:`选择发布位置 ${target.name}`}
+        title={locked?'勾选后点击「批量启用」即可再次排帖':'勾选以安排发布'}
+        onClick={e=>e.stopPropagation()}
+        onChange={toggleRow}
+      />
+      <Avatar entity={target} size={34} onImageError={url=>reportAvatarFailure('小组',target,url)}/>
+      <span style={{minWidth:0,flex:1}}>
+        <strong>{target.name}</strong>
+        <small>{target.id==='@page'?(st.otherPage?'其他专页已发/排过专页主页（默认灰置，启用后可再次发布）':'以专页身份发到主页'):target.tag||'专页小组池'}{st.job&&['scheduled','running','review','failed'].includes(st.kind)?` · 计划 ${displayDate(st.job.time,state.settings.timezone)}`:''}{st.job?.error&&st.kind==='failed'?` · ${st.job.error}`:''}</small>
+        {target.id!=='@page'&&<small>{formatMemberCount(target)}｜已发布 {stats.publishedCount.get(target.id)||0} 次{isReEnabled?' · 已重新启用，可再次排帖':st.otherPage?' · 其他专页已发/排到此小组（默认灰置，可启用）':st.kind==='published'?' · 本帖文已发布（默认灰置，可启用）':st.kind==='free'?' · 可以发布':' · 已安排（默认灰置，可启用）'}</small>}
+        {st.record?.link&&<small className="break-all">{st.record.link}</small>}
+      </span>
+      <span className="spacer"/>
+      {!locked&&(
+        <div className="target-qty-stepper" onClick={e=>e.stopPropagation()} title="设置该位置本次排帖次数（可点 +/- 或直接输入数字，例如 2 表示同位置发 2 次）">
+          <button type="button" className="target-qty-btn" aria-label={`减少 ${target.name} 排帖次数`} disabled={countOf(target.id)<=1} onClick={()=>stepTargetCount(target.id,-1)}>−</button>
+          <input
+            type="number"
+            className="target-qty-input"
+            min="1"
+            max="50"
+            step="1"
+            aria-label={`${target.name} 排帖次数`}
+            value={qtyVal}
+            onChange={e=>editTargetCount(target.id,e.target.value)}
+            onBlur={()=>normalizeTargetCount(target.id)}
+          />
+          <button type="button" className="target-qty-btn" aria-label={`增加 ${target.name} 排帖次数`} disabled={countOf(target.id)>=50} onClick={()=>stepTargetCount(target.id,1)}>+</button>
+        </div>
+      )}
+      {locked&&<Button variant="small" className="target-reenable-btn" onClick={e=>{e.stopPropagation();enableReservedTargets([target.id]);}}>启用</Button>}
+      {badgeTone?<Badge tone={badgeTone}>{label}</Badge>:<Badge>{label}</Badge>}
+      {isReEnabled&&<Button variant="small ghost" onClick={e=>{e.stopPropagation();disableReEnabledTarget(target.id);}}>恢复灰置</Button>}
+      {st.record?.link&&<Button variant="small ghost" onClick={e=>{e.stopPropagation();run('external:open',{url:st.record.link});}}>打开链接</Button>}
+    </div>;
   }
-  return <Modal title="安排发布" description={`为“${postTitle(post)}”选择专页、小组和时间。同一帖文在同一专页、同一位置只发一次；多账号是同一条排帖的备用。`} wide onClose={onClose} onSubmit={create} submitLabel={available.length?`创建 ${available.length} 条排帖`:'没有可新建的排帖'} submitVariant="primary" submitStyle={{minHeight:48,padding:'12px 26px',fontSize:14}} submitDisabled={!canCreate} footer={<span><small className="muted">已选 {targets.length} 个位置 · 预计创建 {available.length} 条排帖</small></span>}>
+  return <Modal title="安排发布" description={`为“${postTitle(post)}”选择专页、小组、次数和时间。发完默认变灰防误重，点击「启用」或批量启用可再次排帖，调高数量可在同一位置发多次。`} wide onClose={onClose} onSubmit={create} submitLabel={expandedPlan.length?`创建 ${expandedPlan.length} 条排帖`:'没有可新建的排帖'} submitVariant="primary" submitStyle={{minHeight:48,padding:'12px 26px',fontSize:14}} submitDisabled={!canCreate} footer={<span><small className="muted">已选 {available.length} 个位置 · 预计创建 {expandedPlan.length} 条排帖</small></span>}>
     <div style={{display:'flex',gap:20,alignItems:'flex-start'}}>
       <div className="schedule-left" style={{flex:'0 0 340px',minWidth:0}}>
         <div className="stack">
@@ -258,8 +350,8 @@ export function SchedulePostModal({post,onClose,navigate}) {
           <Field label="同专页发布间隔（分钟）"><input type="number" min="0" max="1440" step="1" value={interval} onChange={e=>setInterval(e.target.value)}/></Field>
           <div className="segmented">{[2,5,15,30,60].map(m=><button key={m} type="button" className={safeInterval===m?'active':''} onClick={()=>setInterval(m)}>{m} 分钟</button>)}</div>
           <small className="muted">同专页发布间隔：上一条完整任务结束后开始计时（本批按 {safeInterval} 分钟排开并执行；配置中心默认 {fallbackInterval} 分钟）。</small>
-          <Field label="预计发布时间预览">{previewTimes.length?<div className="schedule-preview">{previewTimes.map((entry,i)=>{const target=positions.find(p=>p.id===available[i]);return <div key={`${entry.time}-${i}`} className="row"><small>{i+1} · {target?.name||available[i]}{entry.autoDelayed?'（已顺延）':''}</small><span className="spacer"/><small>{displayDateTime(entry.time,state.settings.timezone)}</small></div>})}</div>:<small className="muted">请检查开始时间与间隔。</small>}<small className="muted">{previewFromBackend?'后端预览：已按同专页已有排帖顺延；正式时间以创建的排帖为准。':'本地估算：按“开始时间 + 序号 × 间隔”展开；后端预览通道（jobs:preview-times）未就绪，正式时间以创建的排帖为准。'}</small></Field>
-          {postJobs.some(j=>j.status==='failed')&&<Note tone="warning">本帖文有 {postJobs.filter(j=>j.status==='failed').length} 条失败的排帖（失败位置仍占位、不可重排；需先取消失败任务再重新安排）。</Note>}
+          <Field label="预计发布时间预览">{previewTimes.length?<div className="schedule-preview">{previewTimes.map((entry,i)=>{const planItem=expandedPlan[i];const target=positions.find(p=>p.id===planItem?.target);const repTag=planItem?.repeatTotal>1?`（第 ${planItem.repeatIndex}/${planItem.repeatTotal} 次）`:'';return <div key={`${entry.time}-${i}`} className="row"><small>{i+1} · {target?.name||planItem?.target||''}{repTag}{entry.autoDelayed?'（已顺延）':''}</small><span className="spacer"/><small>{displayDateTime(entry.time,state.settings.timezone)}</small></div>})}</div>:<small className="muted">请检查开始时间与间隔。</small>}<small className="muted">{previewFromBackend?'后端预览：已按同专页已有排帖顺延；正式时间以创建的排帖为准。':'本地估算：按“开始时间 + 序号 × 间隔”展开；后端预览通道（jobs:preview-times）未就绪，正式时间以创建的排帖为准。'}</small></Field>
+          {postJobs.some(j=>j.status==='failed')&&<Note tone="warning">本帖文有 {postJobs.filter(j=>j.status==='failed').length} 条失败的排帖（失败位置仍占位；可先取消失败任务，或点右侧「启用」重新安排）。</Note>}
         </div>
       </div>
       <div className="stack" style={{flex:'1 1 auto',minWidth:0}}>
@@ -267,17 +359,25 @@ export function SchedulePostModal({post,onClose,navigate}) {
       {page&&firstAccount&&<small className="muted">当前实际发布身份：{identityLabel(firstAccount)}{isCurrentPageIdentity(firstAccount,page)?'（已核对是本专页）':'（尚未核对是本专页，请点下方“核对身份”）'}</small>}
       {!bound.length&&pageId&&<Note tone="warning">这个专页还没有绑定账号。请先在“小组池”中绑定。</Note>}
       {!bound.length&&pageId&&<div className="row wrap"><Button variant="primary" onClick={()=>{onClose();navigate('pools')}}>去小组池绑定账号</Button><Button onClick={()=>{onClose();navigate('pages')}}>去专页管理查看</Button></div>}
-      {!!bound.length&&<Field label="使用这些 Facebook 账号（按勾选顺序：第一个先发，失败时换下一个；同一帖文只发一次）">{bound.map(a=>{const checked=chosenAccounts.includes(a.id);const boundCount=state.bindings.filter(b=>b.account===a.id).length;const isCurrent=isCurrentPageIdentity(a,page);return <label key={a.id} className="check" style={{alignItems:'center'}}><input type="checkbox" checked={checked} onChange={()=>setAccounts(toggleList(chosenAccounts,a.id))}/><Avatar entity={activeIdentityAvatarEntity(a,state.pages)} size={36} onImageError={url=>reportAvatarFailure('账号',a,url)}/><span style={{minWidth:0,flex:1}}><strong>{a.name}{a.group?` · ${a.group}`:''}</strong><small>{humanStatus(a.status)} · 已绑定 {boundCount} 个专页 · {identityLabel(a)}</small></span>{isCurrent&&<Badge tone="green">当前身份</Badge>}<Button variant="small ghost" onClick={e=>{e.preventDefault();run('accounts:switch-identity',{id:a.id,pageId},'已开始核对所选 Facebook 身份')}}>核对身份</Button></label>})}</Field>}
+      {!!bound.length&&<Field label="使用这些 Facebook 账号（按勾选顺序：第一个先发，失败时换下一个）">{bound.map(a=>{const checked=chosenAccounts.includes(a.id);const boundCount=state.bindings.filter(b=>b.account===a.id).length;const isCurrent=isCurrentPageIdentity(a,page);return <label key={a.id} className="check" style={{alignItems:'center'}}><input type="checkbox" checked={checked} onChange={()=>setAccounts(toggleList(chosenAccounts,a.id))}/><Avatar entity={activeIdentityAvatarEntity(a,state.pages)} size={36} onImageError={url=>reportAvatarFailure('账号',a,url)}/><span style={{minWidth:0,flex:1}}><strong>{a.name}{a.group?` · ${a.group}`:''}</strong><small>{humanStatus(a.status)} · 已绑定 {boundCount} 个专页 · {identityLabel(a)}</small></span>{isCurrent&&<Badge tone="green">当前身份</Badge>}<Button variant="small ghost" onClick={e=>{e.preventDefault();run('accounts:switch-identity',{id:a.id,pageId},'已开始核对所选 Facebook 身份')}}>核对身份</Button></label>})}</Field>}
+      {lockedPositions.length>0&&(
+        <div className="target-batch-reenable-bar">
+          <Badge>{lockedPositions.length} 个位置已发布/已排帖（默认灰置）</Badge>
+          <Button variant="small ghost" onClick={()=>setReEnableChecked(allLockedSelected?[]:lockedPositions.map(t=>t.id))}>{allLockedSelected?'取消全选已灰':`全选已灰（${lockedPositions.length}）`}</Button>
+          <Button variant="small primary" disabled={!activeCheckedLocked.length} onClick={()=>enableReservedTargets(activeCheckedLocked)}>批量启用{activeCheckedLocked.length?`（${activeCheckedLocked.length}）`:''}</Button>
+          <small className="muted">单行可点「启用」，或勾选多行后点「批量启用」再次发帖。</small>
+        </div>
+      )}
       <Field label="发布位置（专页主页）">{positionRow(positions[0])}</Field>
       <Field label="小组搜索"><div className="row"><input type="search" value={groupQuery} onChange={e=>setGroupQuery(e.target.value)} placeholder="搜索小组名称、小组 ID 或自定义标签…" aria-label="搜索小组"/><Button variant="small ghost" disabled={!groupQuery} onClick={()=>setGroupQuery('')}>清空搜索</Button></div><div className="row wrap" style={{marginTop:8}}><Button variant={showSelectedOnly?'small':'small ghost'} onClick={()=>setShowSelectedOnly(v=>!v)}>仅看已选{showSelectedOnly?' ✓':''}</Button><Button variant={showAvailableOnly?'small':'small ghost'} onClick={()=>setShowAvailableOnly(v=>!v)}>仅看可排帖{showAvailableOnly?' ✓':''}</Button><small className="muted">搜索立即筛选；已勾选的小组不会因筛选丢失。</small></div></Field>
       <Field label="小组排序"><select value={groupSort} onChange={e=>setGroupSort(e.target.value)}><option value="member-desc">人数从多到少</option><option value="member-asc">人数从少到多</option><option value="name">按名称</option><option value="published-desc">已发布次数多在前</option></select><small className="muted">人数未知排最后。</small></Field>
-      <Field label={`可发布小组（${visibleGroups.length} / ${groupPositions.length}）`}><div className="group-list-scroll">{visibleGroups.map(positionRow)}{!visibleGroups.length&&<p className="muted">{groupPositions.length?'没有符合条件的小组。':'此专页的小组池为空，可在“小组池”中添加小组。'}</p>}</div></Field>
+      <Field label={`可发布小组（${visibleGroups.length} / ${groupPositions.length}${lockedGroupPositions.length?` · ${lockedGroupPositions.length} 个已灰置可启用`:''}）`}><div className="group-list-scroll">{visibleGroups.map(positionRow)}{!visibleGroups.length&&<p className="muted">{groupPositions.length?'没有符合条件的小组。':'此专页的小组池为空，可在“小组池”中添加小组。'}</p>}</div></Field>
       <Field label="执行方式"><select value={mode} onChange={e=>setMode(e.target.value)}><option value="review">浏览器准备 · 由我最后确认</option><option value="automatic">自动提交 · 先核对专页身份</option></select></Field>
       <small>{mode==='automatic'?'任务创建后即已启用，到计划时间自动执行，无需手动启动。身份无法确认或发布结果不明时会暂停，不自动重发。':'打开对应账号浏览器，准备正文和素材；你核对并发布后回填链接。'}</small>
       {isBackgroundMode(resolvePublishModeForView(post))&&<><Field label="彩色背景发布方式"><select value={colorBgMethod} onChange={e=>setColorBgMethod(e.target.value)}><option value="color-bg-direct">直接适配自动发布（主路径）</option><option value="color-bg-manual">人工插件辅助（降级 fallback）</option></select></Field>
       <small>{colorBgMethod==='color-bg-direct'?'到时间自动发帖：复现插件的发布数据流（正文＋背景样式 ID＋原始图片一次提交），不拼图。风险：走插件一直在用的内部接口路径，Facebook 可能随时改接口编号、限流或限制账号；失败时立即停下进人工状态，绝不重试。':'任务进“等待人工操作”，到时间也不自动执行；你在插件里发完后登记真实链接。执行方式选“浏览器准备”时，彩色背景任务一律改走人工。'}</small></>}
       <label className="check"><input type="checkbox" checked={saveAsDraft} onChange={e=>setSaveAsDraft(e.target.checked)}/>保存为草稿（不启用，到时间也不自动执行，需在专页排帖中手动启动）</label>
-      <div className="plan-summary"><div><span>本次新建</span><strong>{available.length}<small>条排帖</small></strong></div><div><span>已安排 / 已发布</span><strong>{targets.length-available.length}<small>条自动排除</small></strong></div></div>
+      <div className="plan-summary"><div><span>本次新建</span><strong>{expandedPlan.length}<small>条排帖（{available.length} 个位置）</small></strong></div><div><span>已重新启用</span><strong>{reEnabledTargets.length}<small>个灰置位置</small></strong></div></div>
       </div>
     </div>
   </Modal>;

@@ -2502,10 +2502,16 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if (!candidates.length) throw new UserActionError('排帖的账号不存在。', 'failed');
     if (!candidates.some(a => s.bindings.some(b => b.page === page.id && b.account === a.id))) throw new UserActionError('该专页尚未绑定其中任何一个账号。', 'failed');
     if (group && !s.pools.some(p => p.page === page.id && p.group === group.id && p.enabled !== false)) throw new UserActionError('目标小组不在此专页启用的小组池中。', 'failed');
-    // Any record for this position blocks a re-post, whoever posted it.
-    if (s.records.some(r => r.page === job.page && r.post === job.post && r.target === job.target)) throw new UserActionError('此帖文已登记在该专页和目标位置发布，已阻止重复提交。', 'failed');
-    // V8.1.24: 同一帖文同一发布位置只发一次（不论哪个专页身份）：小组只发一次；专页主页也只发一次（A 发了 B 就不能发）。
-    if (s.records.some(r => r.post === job.post && r.target === job.target)) throw new UserActionError(job.target === '@page' ? '此帖文已由其他专页发过专页主页，每个帖文只能由一个专页发布，已阻止提交。' : '此帖文已由其他专页身份发到这个小组，为避免重复已阻止提交。', 'failed');
+    // V8.1.63: 显式允许多次发布 / 重新启用的排帖 (allowRepeat===true) 只阻止本条任务自身重复登记；
+    // 普通单次排帖仍保持严格去重保护。
+    if (job.allowRepeat === true) {
+      if (s.records.some(r => r.contentSnapshot?.jobId === job.id)) throw new UserActionError('此排帖任务已登记发布链接，已阻止重复提交。', 'failed');
+    } else {
+      // Any record for this position blocks a re-post, whoever posted it.
+      if (s.records.some(r => r.page === job.page && r.post === job.post && r.target === job.target)) throw new UserActionError('此帖文已登记在该专页和目标位置发布，已阻止重复提交。', 'failed');
+      // V8.1.24: 同一帖文同一发布位置只发一次（不论哪个专页身份）：小组只发一次；专页主页也只发一次（A 发了 B 就不能发）。
+      if (s.records.some(r => r.post === job.post && r.target === job.target)) throw new UserActionError(job.target === '@page' ? '此帖文已由其他专页发过专页主页，每个帖文只能由一个专页发布，已阻止提交。' : '此帖文已由其他专页身份发到这个小组，为避免重复已阻止提交。', 'failed');
+    }
     return {s, job, page, a: candidates[0], group, accounts: candidates};
   }
   function setJob(id, patch, label) { store.update(label || '发布任务状态', s => { const j = s.jobs.find(j => j.id === id); if (j) Object.assign(j, patch, {updated: stamp()}); }); }
@@ -3837,6 +3843,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     for (const rid of await page.evaluate(() => [...document.querySelectorAll('a[href*="/reel/"],a[href*="/reels/"]')].map(a => ((a.href || '').match(/\/reels?\/(\d+)/i) || [])[1]).filter(Boolean)).catch(() => [])) {
       reelIdsBefore.add(rid);
     }
+    const preSubmitReelBaselineLinks = [...reelIdsBefore].slice(0, 120).map(rid => 'https://www.facebook.com/reel/' + rid + '/');
+    setJob(id, {preSubmitBaselineLinks: preSubmitReelBaselineLinks}, 'Reels 记录发布前基线');
     let reelTabCandidates = [];
     // V8.1.28: 严格只监听创建/发布类 GraphQL Mutation（彻底屏蔽首页/列表 Query 里的推荐和历史 Reel），
     // 且无论来自 Mutation 还是专页 Reels 列表，都必须点进该条 Reel 详情页核对“本专页作者 + 本条文案”后才保存！
@@ -3908,15 +3916,19 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         if (verified) { reelLink = verified; break; }
       }
       // 阶段 3：直接回到本专页自己的 Reels 列表（绝不乱点首页），找到刚发出的新 Reel 点进去核对并采集链接
+      // V8.1.63: 延长 Reels 转码等待上限至 3 分钟（180s），并在等待超过 45 秒后穿插查询 /notifications/，大幅减少误落待核查。
       if (!reelLink) {
-        const pollDeadline = clock() + 60000;
+        const pollStartedAt = clock();
+        const pollDeadline = pollStartedAt + 180000;
         const triedIds = new Set(immediateCandidates.map(reelIdOf).filter(Boolean));
         let round = 0;
+        let lastNotifProbeAt = 0;
         while (clock() < pollDeadline && !reelLink) {
           checkCanceled(task);
           round++;
+          const waitedSec = Math.round((clock() - submitStartedAt) / 1000);
           try {
-            await step(task, page, `前往本专页 Reels 列表查找刚发布的帖文（第 ${round} 次）…`);
+            await step(task, page, `前往本专页 Reels 列表查找刚发布的帖文（第 ${round} 次，已等待 ${waitedSec} 秒）…`);
             await page.goto(myReelsTabUrl, {waitUntil: 'domcontentloaded', timeout: 30000});
             await sleep(2200);
             ensureOfficial(page);
@@ -3939,10 +3951,20 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               const verified = await verifyCandidateReel(href, brandNewLinks.length ? 'page-reels-tab-new' : 'page-reels-tab-top', {retries: 2});
               if (verified) { reelLink = verified; break; }
             }
+            if (!reelLink && clock() - submitStartedAt >= 45000 && clock() - lastNotifProbeAt >= 30000) {
+              lastNotifProbeAt = clock();
+              const notifHit = await probePageVideoNotification(task, {
+                context, jobMatch: job, pageEntity, beforeLinks: preSubmitReelBaselineLinks, caption, captionWithoutPromo: job.caption || '', maxAgeMinutes: 20,
+              }).catch(() => null);
+              if (notifHit?.link) {
+                const verified = await verifyCandidateReel(notifHit.link, 'notifications-reel', {retries: 2});
+                if (verified) { reelLink = verified; break; }
+              }
+            }
           } catch (err) {
             if (err instanceof TaskCanceled) throw err;
           }
-          if (!reelLink && clock() < pollDeadline) await sleep(5000);
+          if (!reelLink && clock() < pollDeadline) await sleep(round <= 6 ? 5000 : 8000);
         }
       }
     } finally {
@@ -6874,11 +6896,15 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if(identity?.ownerType==='group' && new URL(link).searchParams.has('multi_permalinks')) link=cleanPublishedLink(link);
     store.update('保存已确认发布结果', s => {
       const row = s.jobs.find(j => j.id === id); if (!row) throw new UserActionError('发布任务已被删除，请人工保存链接。');
-      const duplicate = s.records.find(r => r.page === row.page && r.post === row.post && r.target === row.target && ((r.account || '') === row.account || !(r.account || '')));
+      const byJobId = s.records.find(r => r.contentSnapshot?.jobId === row.id);
+      const duplicate = byJobId || (row.allowRepeat === true
+        ? null
+        : s.records.find(r => (!r.contentSnapshot?.jobId || r.contentSnapshot.jobId === row.id) && r.page === row.page && r.post === row.post && r.target === row.target && ((r.account || '') === row.account || !(r.account || ''))));
       if (s.records.some(r=>r!==duplicate && samePost(r.link,link))) throw new UserActionError('此真实链接已用于其他发布记录，未重复写入。');
-      if (!duplicate) s.records.push({id: 'rec_' + crypto.randomUUID(), page: row.page, post: row.post, target: row.target, account: task.postingAccountId || row.account, identityType: 'page', link,
+      const isRepeatRec = row.allowRepeat === true || s.records.some(r => r !== duplicate && r.page === row.page && r.post === row.post && r.target === row.target);
+      if (!duplicate) s.records.push({id: 'rec_' + crypto.randomUUID(), page: row.page, post: row.post, target: row.target, account: task.postingAccountId || row.account, identityType: 'page', link, ...(isRepeatRec ? {allowRepeat: true} : {}),
         published: row.submissionAttemptedAt || stamp(), captured: '', likes: null, comments: null, shares: null, history: [], source: method==='user-confirmed-open-post'?'用户核对浏览器实际帖文链接':'Facebook 浏览器提交与链接核对',
-        contentSnapshot: {caption: row.caption || '', zh: row.assetZh || '', mediaId: row.assetComposite || row.assetMedia || '', thumbMedia: row.assetThumbMedia || '', mime: row.assetMime || '', drive: row.assetDrive || '', bgId: row.bgId || '', promo: row.promo || '', source: 'job', known: true, jobId: row.id, publishMode: row.publishMode || '', bgStyleId: row.bgStyleId || row.bgId || '', originalMediaId: row.originalMediaId || ''},
+        contentSnapshot: {caption: row.caption || '', zh: row.assetZh || '', mediaId: row.assetComposite || row.assetMedia || '', thumbMedia: row.assetThumbMedia || '', mime: row.assetMime || '', drive: row.assetDrive || '', bgId: row.bgId || '', promo: row.promo || '', source: 'job', known: true, jobId: row.id, ...(isRepeatRec ? {allowRepeat: true} : {}), publishMode: row.publishMode || '', bgStyleId: row.bgStyleId || row.bgId || '', originalMediaId: row.originalMediaId || ''},
       });
       else if (!samePost(duplicate.link, link)) throw new UserActionError('已有不同发布链接，请在发布记录中核查，未覆盖旧记录。');
       const postedAccountId = task.postingAccountId || row.account;
@@ -7232,10 +7258,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     await step(task,null,'正在读取你已打开并确认的帖文地址（不会发布）');
     const pages = openContexts.flatMap(x => x.ctx.pages().filter(p => !p.isClosed?.()));
+    const isPageVideoJob = job.target === '@page' && (job.publishMode === 'reels' || job.publishMode === 'video' || String(job.assetMime || '').startsWith('video/'));
     const candidates=pages.filter(p=>{
       const link=p.url(), identity=postIdentity(link);
-      // A photo or video URL alone cannot prove which group/page posted it.
-      return identity?.type==='post'&&targetMatches(link,jobForMatch,entity);
+      if (!identity || !targetMatches(link, jobForMatch, entity)) return false;
+      if (identity.type === 'post') return true;
+      // V8.1.63: 专页 Reels / 视频帖的永久链接是 /reel/<id>/ 或 /videos/<id>/，允许“读取已打开帖文链接”直接识别。
+      if (isPageVideoJob && identity.type === 'video') return true;
+      return false;
     });
     const distinct=candidates.filter((p,i)=>!candidates.slice(0,i).some(q=>samePost(p.url(),q.url())));
     logger?.info('手动核对链接读取',JSON.stringify({taskId:task.id,jobId:job.id,accountId:task.accountId||job.account,target:job.target,expectedPageId:job.page,openTabs:pages.length,matchingPostTabs:distinct.length,tabs:pages.slice(0,20).map(p=>({route:diagnosticRoute(p.url()),matchesTarget:candidates.includes(p),reason:candidates.includes(p)?'matched':postIdentity(p.url())?'wrong-target-or-media-only':'not-post-detail'}))}));
@@ -7394,13 +7424,62 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         if(pixelConfirms(proof)){link=cleanPublishedLink(candidate.link);break;}
       }
     }
-    // 3) Open each saved review candidate (plus fresh scan candidates) and verify on its own page:
+    // 3) V8.1.63: 专页 Reels / 视频帖重新核查时，专门前往本专页 Reels 列表 (sk=reels_tab) 核验新发布的 Reel，
+    //    并允许 /reel/<id>/ 与 /videos/<id>/ 候选链接（旧版第 7403 行因只认 type==='post' 而把全部 Reels 候选都丢弃了！）。
+    const isPageVideoRecheck = job.target === '@page' && isVideoRecheck;
+    if (!link && isPageVideoRecheck) {
+      try {
+        const myReelsTabUrl = reelsTabURLOf(pageEntity);
+        const reelIdOf = href => ((String(href || '').match(/\/(?:reels?|videos)\/(\d+)/i) || [])[1] || '');
+        const excludedReelIds = new Set(recheckExcludeLinks.map(reelIdOf).filter(Boolean));
+        const reelCandidates = [];
+        const seenReelIds = new Set();
+        const pushReelCand = href => {
+          const rid = reelIdOf(href);
+          if (!rid || seenReelIds.has(rid) || excludedReelIds.has(rid)) return;
+          seenReelIds.add(rid);
+          reelCandidates.push('https://www.facebook.com/reel/' + rid + '/');
+        };
+        for (const c of (job.reviewCandidates || [])) pushReelCand(c?.link);
+        await step(task, page, '正在前往本专页 Reels 列表重新核查链接…');
+        await page.goto(myReelsTabUrl, {waitUntil: 'domcontentloaded', timeout: 35000});
+        await sleep(1800);
+        ensureOfficial(page);
+        const tabLinks = await collectMainReelLinks(page).catch(() => []);
+        for (const href of tabLinks.slice(0, 8)) pushReelCand(href);
+        for (const candUrl of reelCandidates.slice(0, 5)) {
+          checkCanceled(task);
+          try {
+            await page.goto(candUrl, {waitUntil: 'domcontentloaded', timeout: 35000});
+            await sleep(1600);
+            ensureOfficial(page);
+            await expandReelCaptionIfTruncated(page).catch(() => {});
+            const isBrandNewId = !excludedReelIds.has(reelIdOf(candUrl));
+            const ev = await inspectOpenedReelPage(page, pageEntity, caption, {isBrandNewId});
+            logger?.info('Reels 重新核查候选核验', JSON.stringify({taskId: task.id, jobId: job.id, link: candUrl, isBrandNewId, authorOk: ev.authorOk, captionOk: ev.captionOk, verified: ev.verified}));
+            if (ev.verified) {
+              link = candUrl;
+              method = 'recheck-reels-tab-verified';
+              break;
+            }
+          } catch (err) {
+            if (err instanceof TaskCanceled) throw err;
+          }
+        }
+      } catch (err) {
+        if (err instanceof TaskCanceled) throw err;
+        logger?.info('Reels 列表重新核查跳过', JSON.stringify({taskId: task.id, jobId: job.id, error: safeError(err).slice(0, 200)}));
+      }
+    }
+    // 3b) Open each saved review candidate (plus fresh scan candidates) and verify on its own page:
     // unified author check + freshness + caption (including truncated feed caption) or video/pixel proof.
     if(!link){
       const mergedCandidates = [];
       const seenCand = new Set();
       for (const c of [...(job.reviewCandidates || []), ...recentCandidates]) {
-        if (!c?.link || postIdentity(c.link)?.type !== 'post' || !targetMatches(c.link, jobRecheck, pageEntity)) continue;
+        const cid = c?.link ? postIdentity(c.link) : null;
+        const typeAllowed = cid && (cid.type === 'post' || (isPageVideoRecheck && cid.type === 'video'));
+        if (!typeAllowed || !targetMatches(c.link, jobRecheck, pageEntity)) continue;
         const clean = cleanPublishedLink(c.link);
         if (!clean || seenCand.has(clean) || recheckExcludeLinks.some(x => samePost(x, clean))) continue;
         seenCand.add(clean);

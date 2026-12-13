@@ -54,7 +54,15 @@ function createImageTools({BrowserWindow,nativeImage,logger}){
       const mime=bytes=>bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP'?'image/webp':bytes.subarray(1,4).toString()==='PNG'?'image/png':bytes[0]===255&&bytes[1]===216?'image/jpeg':'';
       const urls=[local,remote].map(bytes=>mime(bytes)?'data:'+mime(bytes)+';base64,'+bytes.toString('base64'):'');
       if(urls.some(x=>!x)||local.length>12*1024*1024||remote.length>12*1024*1024)return {matched:false,reason:'fallback-image-format-or-size'};
-      const win=new BrowserWindow({show:false,width:320,height:320,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,webSecurity:true}});windows.add(win);
+      const hardenWin=w=>{
+        try{
+          w.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+          w.webContents.on('will-navigate',(ev,url)=>{if(url!=='about:blank'&&!String(url||'').startsWith('muse://app/'))ev.preventDefault();});
+          w.webContents.on('will-redirect',ev=>ev.preventDefault());
+        }catch{}
+        return w;
+      };
+      const win=hardenWin(new BrowserWindow({show:false,width:320,height:320,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,webSecurity:true}}));windows.add(win);
       try{
         await win.loadURL('about:blank');
         const decode=async urls=>Promise.all(urls.map(async url=>{const im=new Image();im.src=url;await im.decode();if(im.naturalWidth*im.naturalHeight>80e6||im.naturalWidth<128||im.naturalHeight<128)throw Error('image-size');const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.imageSmoothingQuality='high';ctx.drawImage(im,0,0,256,256);const data=ctx.getImageData(0,0,256,256).data;let text='';for(let i=0;i<data.length;i+=8192)text+=String.fromCharCode(...data.subarray(i,i+8192));return {width:im.naturalWidth,height:im.naturalHeight,bitmap:btoa(text)};}));
@@ -75,7 +83,9 @@ function createImageTools({BrowserWindow,nativeImage,logger}){
     },
     async videoThumbnail(id){
       if(!/^[a-f0-9]{64}$/.test(String(id)))throw Error('视频编号无效');
-      const win=new BrowserWindow({show:false,width:900,height:700,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,webSecurity:true}});windows.add(win);
+      const win=new BrowserWindow({show:false,width:900,height:700,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,webSecurity:true}});
+      try{win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(ev,url)=>{if(url!=='about:blank'&&!String(url||'').startsWith('muse://app/'))ev.preventDefault();});win.webContents.on('will-redirect',ev=>ev.preventDefault());}catch{}
+      windows.add(win);
       try{await win.loadURL('muse://app/assets/thumbnail.html');const result=await withTimeout(win.webContents.executeJavaScript('window.makeVideoThumbnail('+JSON.stringify('muse://media/'+id)+')'),JS_EXEC_TIMEOUT_MS,'视频预览生成超时');if(typeof result!=='string'||!result.startsWith('data:image/jpeg;base64,')||result.length>20*1024*1024)throw Error('视频预览生成失败');return Buffer.from(result.slice(result.indexOf(',')+1),'base64');}
       finally{windows.delete(win);if(!win.isDestroyed())win.destroy();}
     },
@@ -95,7 +105,9 @@ function createImageTools({BrowserWindow,nativeImage,logger}){
         serif:'Georgia, "Times New Roman", "Noto Serif CJK SC", "Microsoft YaHei", serif',
         yahei:'"Microsoft YaHei", "Noto Sans CJK SC", sans-serif'};
       const stack=FONT_STACKS[fontFamily]||FONT_STACKS.sans;
-      const win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,webSecurity:true}});windows.add(win);
+      const win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,webSecurity:true}});
+      try{win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(ev,url)=>{if(url!=='about:blank'&&!String(url||'').startsWith('muse://app/'))ev.preventDefault();});win.webContents.on('will-redirect',ev=>ev.preventDefault());}catch{}
+      windows.add(win);
       try{
         await win.loadURL('about:blank');
         const render=async p=>{

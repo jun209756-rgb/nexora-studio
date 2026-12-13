@@ -19,6 +19,7 @@ const SECRET_PATTERNS=[
   [/-----BEGIN[^-]*PRIVATE KEY-----[\s\S]*?-----END[^-]*PRIVATE KEY-----/g,'[私钥已隐藏]'],
   [/((?:private_key|private-key)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;&}]+)/gi,'$1"[已隐藏]"'],
   [/((?:password|passwd|totp|access_token|refresh_token|client_secret|x-goog-api-key|api[_-]?key|app[_-]?token|session[_-]?id|set-cookie|fb_dtsg|jazoest|lsd|secret|token|cookie|authorization)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;&}]+)/gi,'$1"[已隐藏]"'],
+  [/\b((?:xs|c_user|datr|fr|sb)\s*=\s*)[^;\s"'&]+/gi,'$1[已隐藏]'],
   [/\b(?:AIza[0-9A-Za-z\-_]{20,}|gsk_[0-9A-Za-z]{20,}|EAA[A-Za-z0-9]{20,})\b/g,'[密钥已隐藏]'],
   [/((?:fill|type|pressSequentially|insertText)\s*\(\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*')/gi,'$1"[输入内容已隐藏]"'],
   [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[邮箱已隐藏]'],

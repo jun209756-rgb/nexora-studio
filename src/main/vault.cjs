@@ -200,6 +200,13 @@ class Vault{
     const walk=(v,depth=0,key='')=>{
       if(depth>8||v==null)return;
       if(typeof v==='string'){
+        if(key==='cookies'&&v.length<=512*1024){
+          try{
+            const {parseFacebookCookies}=require('./cookie-import.cjs');
+            const parsed=parseFacebookCookies(v);
+            for(const c of parsed.cookies||[])if(c?.value)addSecret(String(c.value),1024);
+          }catch{}
+        }
         if(/^[\s]*[\[{]/.test(v)&&v.length<=512*1024){
           try{walk(JSON.parse(v),depth+1,key);return;}catch{}
         }
@@ -422,6 +429,6 @@ class Vault{
     }
     return {secureStorage:this.available(),locked:this.locked,warning:this.warning,accounts:Object.fromEntries(Object.entries(this.payload.accounts).map(([id,a])=>[id,{password:Boolean(a.password),totp:Boolean(a.totp),cookies:Boolean(a.cookies)}])),keys:{gemini:this.payload.keys.gemini.length,geminiKeys,geminiDetails,groq:this.payload.keys.groq.length,groqKeys,tokenAges,rotationSummary:{rotationDays:rotLimit,dueCount:overdueItems.length,overdueItems},pagePicture:Boolean(this.payload.keys.pagePicture),userToken:Boolean(this.payload.keys.userToken),appToken:Boolean(this.payload.keys.appToken),googleServiceAccount:Boolean(this.payload.keys.googleServiceAccount),googleOAuthToken:Boolean(this.payload.keys.googleOAuthToken),driveToken:Boolean(this.payload.keys.driveToken),metaPages:Object.keys(this.payload.keys.meta)}};
   }
-  redact(value){let text=String(value??'');for(const secret of [...this.known].sort((a,b)=>b.length-a.length))text=text.split(secret).join('[已隐藏]');return text.replace(/(Bearer\s+)[^\s"']+/gi,'$1[已隐藏]').replace(/((?:password|passwd|totp|access_token|refresh_token|private_key|client_secret|x-goog-api-key|api[_-]?key|fb_dtsg|secret|token)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;&}]+)/gi,'$1"[已隐藏]"').replace(/\b(?:AIza[0-9A-Za-z\-_]{20,}|gsk_[0-9A-Za-z]{20,}|EAA[A-Za-z0-9]{20,})\b/g,'[密钥已隐藏]').replace(/-----BEGIN[^-]*PRIVATE KEY-----[\s\S]*?-----END[^-]*PRIVATE KEY-----/g,'[私钥已隐藏]');}
+  redact(value){let text=String(value??'');for(const secret of [...this.known].sort((a,b)=>b.length-a.length))text=text.split(secret).join('[已隐藏]');return text.replace(/(Bearer\s+)[^\s"']+/gi,'$1[已隐藏]').replace(/\b((?:xs|c_user|datr|fr|sb)\s*=\s*)[^;\s"'&]+/gi,'$1[已隐藏]').replace(/((?:password|passwd|totp|access_token|refresh_token|private_key|client_secret|x-goog-api-key|api[_-]?key|fb_dtsg|secret|token)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;&}]+)/gi,'$1"[已隐藏]"').replace(/\b(?:AIza[0-9A-Za-z\-_]{20,}|gsk_[0-9A-Za-z]{20,}|EAA[A-Za-z0-9]{20,})\b/g,'[密钥已隐藏]').replace(/-----BEGIN[^-]*PRIVATE KEY-----[\s\S]*?-----END[^-]*PRIVATE KEY-----/g,'[私钥已隐藏]');}
 }
 module.exports={Vault,normalizeTotp,validatePayload,geminiEnableUrl,geminiHealthBlocked,groqHealthBlocked,parseBatchKeyList,GEMINI_QUOTA_SKIP_MS,DEFAULT_KEY_ROTATION_DAYS};

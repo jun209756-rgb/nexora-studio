@@ -1015,3 +1015,19 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .post-zh-label{display:inline-block;font-size:10px;font-weight:600;color:#2f63a8;background:#e6f0fe;border-radius:4px;padding:1px 6px;line-height:1.4}
 .post-zh-toggle{font-size:10px;color:#5a78a0}
 .post-zh-box .post-translation{margin-top:0;font-size:11.5px;line-height:1.6;color:#334155;white-space:pre-wrap;word-break:break-word}
+
+/* V8.1.63: 排帖位置次数步进器 (- [N] +) 与已灰位置单点/批量启用 */
+.target-qty-stepper{display:inline-flex;align-items:center;border:1px solid #d5e1f0;border-radius:8px;background:#fff;overflow:hidden;flex-shrink:0;box-shadow:0 1px 2px rgba(24,48,84,.04)}
+.target-qty-btn{width:24px;height:26px;border:0;background:#f4f7fc;color:#3b5882;font-size:14px;font-weight:650;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:background .12s,color .12s}
+.target-qty-btn:hover:not(:disabled){background:#e1edfd;color:#1d4ed8}
+.target-qty-btn:disabled{opacity:.4;cursor:not-allowed}
+.target-qty-input{width:38px;height:26px;border:0;border-left:1px solid #e4ecf6;border-right:1px solid #e4ecf6;text-align:center;font-size:12px;font-weight:600;color:#1e293b;background:#fff;padding:0 2px;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+.target-qty-input::-webkit-outer-spin-button,.target-qty-input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.target-qty-input:focus{outline:none;background:#f0f7ff}
+.target-row.reserved{background:#f3f5f8;color:#7c8594;opacity:1}
+.target-row.reserved .avatar{filter:grayscale(1);opacity:.65}
+.target-row.reserved strong,.target-row.reserved small{color:#848d9b}
+.target-row.reenabled{background:#f5f9ff;border-color:#93c5fd}
+.target-reenable-btn{flex-shrink:0;border-color:#93c5fd;color:#1d4ed8;background:#eff6ff}
+.target-reenable-btn:hover{background:#dbeafe;border-color:#60a5fa}
+.target-batch-reenable-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 11px;margin-bottom:8px;border-radius:10px;background:#f5f8fd;border:1px solid #dfe9f6}

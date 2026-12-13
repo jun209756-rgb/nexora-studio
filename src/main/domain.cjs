@@ -374,7 +374,10 @@ function validateState(s) {
   for (const row of s.records) {
     requireRef('pages',row.page,'记录专页'); requireRef('posts',row.post,'记录帖文'); if(row.target!=='@page') requireRef('groups',row.target,'记录小组');
     const link=canonicalPostURL(row.link); const key=recordTuple(row);
-    if(links.has(link)||records.has(key)) throw new Error('发布记录包含重复链接或重复发布位置。'); links.add(link);records.add(key);
+    const isRepeatRecord = row.allowRepeat === true || row.contentSnapshot?.allowRepeat === true;
+    if(links.has(link)||(!isRepeatRecord&&records.has(key))) throw new Error('发布记录包含重复链接或重复发布位置。');
+    links.add(link);
+    if(!isRepeatRecord) records.add(key);
     postedPositions.add(tuple(row));
     for(const field of ['likes','comments','shares']) count(row[field]);
     if(!Array.isArray(row.history)) throw new Error('互动历史格式无效。');
@@ -403,12 +406,8 @@ function validateState(s) {
     if(!JOB_STATUSES.has(row.status))throw new Error('排帖状态无效：'+row.status);
     if(!['review','automatic'].includes(row.mode))throw new Error('排帖方式无效。');
     dateISO(row.time);
-    if(row.status!=='canceled'&&row.status!=='posted'&&!row.submissionAttemptedAt) { const key=tuple(row); if(reservations.has(key)||postedPositions.has(key))throw new Error('同一帖文在同一专页、小组已发布或已有未完成排帖。'); reservations.add(key); }
-    // V8.1.8: 上面的 throw 对已提交过的待核查任务豁免 —— 发布后检查
-    // 异常的任务带着已有发布记录进 needs_review (submissionAttemptedAt
-    // 已写, prepare/start/tick/activate 全部拦截, 绝不能重发), 若不
-    // 豁免, 该任务会让整个数据库无法加载。豁免只认提交标记, 不认状态:
-    // 没有 submissionAttemptedAt 的 needs_review 仍按上面 throw。
+    if(row.status!=='canceled'&&row.status!=='posted'&&!row.submissionAttemptedAt&&row.allowRepeat!==true) { const key=tuple(row); if(reservations.has(key)||postedPositions.has(key))throw new Error('同一帖文在同一专页、小组已发布或已有未完成排帖。'); reservations.add(key); }
+    // V8.1.8/V8.1.63: 上面的 throw 对已提交过的待核查任务及显式允许多次发布/重新启用的任务 (allowRepeat===true) 豁免。
   }
   for(const row of s.media) if(!HASH.test(row.id)||!/^[-A-Za-z0-9_.]+$/.test(row.file||'')||row.file==='.'||row.file==='..'||!Number.isSafeInteger(row.size)||row.size<0)throw new Error('本地媒体索引无效。');
   s.nurture = normalizeNurtureState(s.nurture, {accountIds: s.accounts.map(a => a.id), groupIds: s.groups.map(g => g.id)});
@@ -444,6 +443,8 @@ function mergeDuplicateJobs(s) {
   const groups = new Map();
   for (const job of s.jobs) {
     if (!job || typeof job !== 'object') continue;
+    // V8.1.63: 显式允许多次发布/重新启用的任务 (allowRepeat===true) 不参与旧版重复任务合并或取消。
+    if (job.allowRepeat === true) continue;
     const key = tuple(job);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(job);
@@ -1547,7 +1548,10 @@ function createDomain(store) {
           const uniqueAccounts=[...new Set(accounts)];
           if(!uniqueAccounts.length)throw new Error('请选择至少一个 Facebook 账号。');
           for(const accountId of uniqueAccounts){exists(s,'accounts',accountId);if(!s.bindings.some(r=>r.page===item.page&&r.account===accountId))throw new Error('账号尚未绑定所选专页。');}
-          const key=dedupKey(item);if(reserved.has(key))throw new Error(item.target!=='@page'?'该帖文在这个小组已发布或已排帖（同一小组不论哪个专页身份都只发一次），为避免重复已阻止。':'该帖文已发布或已排帖到专页主页（每个帖文只能由一个专页发布），为避免重复已阻止。');reserved.add(key);
+          const key=dedupKey(item);
+          const allowRepeat=item.allowRepeat===true;
+          if(!allowRepeat&&reserved.has(key))throw new Error(item.target!=='@page'?'该帖文在这个小组已发布或已排帖（同一小组不论哪个专页身份都只发一次），为避免重复已阻止。':'该帖文已发布或已排帖到专页主页（每个帖文只能由一个专页发布），为避免重复已阻止。');
+          reserved.add(key);
           // 注意: 这里的发布模式变量名必须是 pubMode —— createJobs 的
           // 参数 mode 是执行方式 ('review' / 'automatic'), 任务行的
           // mode 字段也必须是它; 发布模式另存为 publishMode, 绝不能
@@ -1581,7 +1585,7 @@ function createDomain(store) {
           const bgMethod=isBg?((colorBgPublishMethod==='color-bg-manual'||mode==='review')?'color-bg-manual':'color-bg-direct'):'';
           const jobStatus=asDraft?'draft':(bgMethod==='color-bg-manual'?'awaiting_manual':'armed');
           jobs.push({id:uid('job'),page:item.page,post:item.post,target:item.target,account:uniqueAccounts[0],accounts:uniqueAccounts,time:slot.time,intervalMinutes:clampDefaultPageIntervalMinutes(interval),autoDelayed:slot.autoDelayed,autoDelayReason:slot.autoDelayReason,mode,status:jobStatus,armedAt:jobStatus==='armed'?now():'',startedAt:'',finishedAt:'',publishedAt:'',delayReason:'',delayUntil:'',phase:'',intervalBaseAt:'',browserCloseResult:'',preflightDurationMs:null,postcheckDurationMs:null,postcheckPassed:null,postcheckError:'',caption:jobCaption,publishCaptionWithComposite:pubMode==='local_composite'?publishCaption:true,assetDrive:pubMode==='local_composite'?'':post.drive,assetMedia:assetId,assetMediaIds,assetThumbMedia:(legacyIgnored&&post.origThumbMedia)||post.thumbMedia||'',assetCover:post.coverMedia||'',assetCoverSource:post.cover||'',assetMime:mime,assetComposite:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeSha256:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeWidth:pubMode==='local_composite'?(post.compositeMeta?.width||''):'' ,assetCompositeHeight:pubMode==='local_composite'?(post.compositeMeta?.height||''):'' ,assetKind:pubMode==='local_composite'?'composite':(post.mediaId?'original':'text'),assetZh:post.zh,bgId:(isBg||pubMode==='local_composite')?post.bgId:'',promo:post.promo,error:'',created:now(),
-            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true});
+            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,...(allowRepeat?{allowRepeat:true}:{})});
         }
         s.jobs.push(...jobs);return jobs;
       });
@@ -1637,13 +1641,14 @@ function createDomain(store) {
     // recheck, via the normal save path) or back to needs_review on
     // failure. Recheck never republishes and never invents a link: a
     // failed recheck only returns the job to needs_review for manual review.
-    beginRecheck(id) {return mutate('重新核查链接',s=>{const j=exists(s,'jobs',id);if(j.status!=='needs_review'||!j.submissionAttemptedAt)throw new Error('仅已提交待核查的任务可以重新核查链接。');const existing=s.records.find(r=>r.page===j.page&&r.post===j.post&&r.target===j.target&&r.link);if(existing){j.status='posted';j.link=existing.link;j.reviewCandidates=[];j.error='';j.publishedAt=j.publishedAt||existing.published||now();j.finishedAt=j.finishedAt||now();return {...j,reconciled:true};}j.status='rechecking';j.error='正在重新核查已提交帖文的链接，不会重发。';return j;});},
+    beginRecheck(id) {return mutate('重新核查链接',s=>{const j=exists(s,'jobs',id);if(j.status!=='needs_review'||!j.submissionAttemptedAt)throw new Error('仅已提交待核查的任务可以重新核查链接。');const existing=s.records.find(r=>r.contentSnapshot?.jobId===j.id&&r.link)||(j.allowRepeat!==true?s.records.find(r=>!r.contentSnapshot?.jobId&&r.page===j.page&&r.post===j.post&&r.target===j.target&&r.link):null);if(existing){j.status='posted';j.link=existing.link;j.reviewCandidates=[];j.error='';j.publishedAt=j.publishedAt||existing.published||now();j.finishedAt=j.finishedAt||now();return {...j,reconciled:true};}j.status='rechecking';j.error='正在重新核查已提交帖文的链接，不会重发。';return j;});},
     reconcilePostedJobs() {
       return mutate('自动对齐已发布任务状态', s => {
         let reconciled = 0;
         for (const j of s.jobs) {
           if (j.status !== 'needs_review' && j.status !== 'awaiting_review') continue;
-          const rec = s.records.find(r => r.page === j.page && r.post === j.post && r.target === j.target && r.link);
+          const rec = s.records.find(r => r.contentSnapshot?.jobId === j.id && r.link)
+            || (j.allowRepeat !== true ? s.records.find(r => !r.contentSnapshot?.jobId && r.page === j.page && r.post === j.post && r.target === j.target && r.link) : null);
           if (!rec) continue;
           j.status = 'posted';
           j.link = rec.link;
@@ -1664,23 +1669,49 @@ function createDomain(store) {
         const position={page:input.page||job?.page,post:input.post||job?.post,target:input.target||job?.target,account:input.account||job?.account||''};
         exists(s,'pages',position.page);const post=exists(s,'posts',position.post);if(position.target!=='@page')exists(s,'groups',position.target);
         if(job&&tuple(job)!==tuple(position))throw new Error('发布记录与排帖位置不一致。');
-        const link=facebookURL(input.link,true),canonical=canonicalPostURL(link);
+        let rawLink=String(input.link??'').replace(/[\u200b-\u200d\ufeff]/g,'').trim();
+        if(input.manual===true&&/^http:\/\/(?:(?:[a-z0-9-]+\.)*facebook\.com|fb\.watch)(?:\/|$)/i.test(rawLink)){
+          rawLink='https://'+rawLink.slice(7);
+        }
+        const link=facebookURL(rawLink,true),canonical=canonicalPostURL(link);
         const group=new URL(link).pathname.match(/^\/groups\/([^/]+)/)?.[1];
         const targetGroup=position.target!=='@page'?s.groups.find(g=>g.id===position.target):null;
         const targetGroupUrlSlug=(()=>{try{const m=targetGroup?.url?new URL(targetGroup.url).pathname.match(/^\/groups\/([^/]+)/):null;return m?decodeURIComponent(m[1]).toLowerCase():'';}catch{return '';}})();
         const allowedGroupOwners=new Set([String(position.target||'').toLowerCase(),String(targetGroup?.slug||'').toLowerCase(),targetGroupUrlSlug,...(Array.isArray(input.targetAliases)?input.targetAliases.map(x=>String(x||'').toLowerCase()):[])].filter(Boolean));
-        if(group&&(position.target==='@page'||!allowedGroupOwners.has(decodeURIComponent(group).toLowerCase())))throw new Error('此链接属于其他小组或发布位置，请核对发布位置。目标：'+position.target+'；实际链接小组：'+group.replace(/[^A-Za-z0-9._-]/g,'?').slice(0,160)+'。');
+        const decodedGroup=group?decodeURIComponent(group):'';
+        const decodedGroupLower=decodedGroup.toLowerCase();
+        const groupMatchesKnown=Boolean(decodedGroup&&allowedGroupOwners.has(decodedGroupLower));
+        const groupIsVanitySlug=Boolean(decodedGroup&&!/^\d+$/.test(decodedGroup));
+        const ownedByOtherGroup=Boolean(decodedGroup&&s.groups.some(g=>g.id!==position.target&&(String(g.id||'').toLowerCase()===decodedGroupLower||String(g.slug||'').toLowerCase()===decodedGroupLower||(()=>{try{const m=g.url?new URL(g.url).pathname.match(/^\/groups\/([^/]+)/):null;return Boolean(m&&decodeURIComponent(m[1]).toLowerCase()===decodedGroupLower);}catch{return false;}})())));
+        const canLearnGroupSlug=Boolean(input.manual===true&&position.target!=='@page'&&targetGroup&&!groupMatchesKnown&&groupIsVanitySlug&&!ownedByOtherGroup);
+        if(group&&(position.target==='@page'||(!groupMatchesKnown&&!canLearnGroupSlug)))throw new Error('此链接属于其他小组或发布位置，请核对发布位置。目标：'+position.target+'；实际链接小组：'+group.replace(/[^A-Za-z0-9._-]/g,'?').slice(0,160)+'。');
+        if(canLearnGroupSlug&&!targetGroup.slug)targetGroup.slug=decodedGroup;
         // A record saved before accounts were part of the key carries no
         // account. Adopt it (and take the account from the matching job)
         // instead of creating a second record for the same posting.
         const matching=job||s.jobs.find(j=>tuple(j)===tuple(position)&&j.status!=='canceled');
         if(!position.account&&matching)position.account=matching.account||'';
-        let row=input.id?s.records.find(r=>r.id===input.id):s.records.find(r=>tuple(r)===tuple(position))||s.records.find(r=>recordTuple(r)===recordTuple(position));
-        if(input.id&&!row)throw new Error('发布记录不存在。');
+        const isRepeatJob=Boolean(matching?.allowRepeat===true);
+        let row=null;
+        if(input.id){
+          row=s.records.find(r=>r.id===input.id)||null;
+          if(!row)throw new Error('发布记录不存在。');
+        }else if(job){
+          row=s.records.find(r=>r.contentSnapshot?.jobId===job.id)||null;
+          if(!row&&!isRepeatJob){
+            const legacy=s.records.find(r=>!r.contentSnapshot?.jobId&&(tuple(r)===tuple(position)||recordTuple(r)===recordTuple(position)));
+            if(legacy)row=legacy;
+          }
+        }else{
+          row=s.records.find(r=>tuple(r)===tuple(position))||s.records.find(r=>recordTuple(r)===recordTuple(position))||null;
+        }
         if(row&&tuple(row)!==tuple(position)&&!(legacyTuple(row)===legacyTuple(position)&&!(row.account||'')))throw new Error('不能把已有历史记录移动到另一个专页或小组。');
         if(s.records.some(r=>canonicalPostURL(r.link)===canonical&&r!==row))throw new Error('该帖文链接已登记。');
-        if(!row){const snapshot=matching?jobSnapshot(matching):postSnapshot(post);snapshot.mime=s.media.find(m=>m.id===snapshot.mediaId)?.mime||snapshot.mime;row={id:uid('record'),...position,published:input.published?dateISO(input.published):now(),captured:'',likes:null,comments:null,shares:null,history:[],contentSnapshot:snapshot,source:'手动回填'};s.records.push(row);}
+        const hasOtherRecordSamePos=s.records.some(r=>r!==row&&(recordTuple(r)===recordTuple(position)||tuple(r)===tuple(position)));
+        const markRepeat=Boolean(isRepeatJob||hasOtherRecordSamePos);
+        if(!row){const snapshot=matching?jobSnapshot(matching):postSnapshot(post);snapshot.mime=s.media.find(m=>m.id===snapshot.mediaId)?.mime||snapshot.mime;if(markRepeat)snapshot.allowRepeat=true;row={id:uid('record'),...position,...(markRepeat?{allowRepeat:true}:{}),published:input.published?dateISO(input.published):now(),captured:'',likes:null,comments:null,shares:null,history:[],contentSnapshot:snapshot,source:'手动回填'};s.records.push(row);}
         if(!row.account&&position.account)row.account=position.account;
+        if(markRepeat){row.allowRepeat=true;if(row.contentSnapshot)row.contentSnapshot.allowRepeat=true;}
         row.link=link;
         if(matching){matching.status='posted';matching.link=link;matching.reviewCandidates=[];matching.error='';matching.finishedAt=now();matching.publishedAt=row.published;}
         return row;
@@ -2213,8 +2244,11 @@ function normalizeLegacyState(input) {
   // would be lost on import — drop the default first so validateState's
   // migration converts uiScale instead.
   if(object(input.settings)&&input.settings.uiScale!==undefined&&input.settings.zoomFactor===undefined)delete s.settings.zoomFactor;
-  // 安全加固：导入/恢复外部备份时绝不沿用备份里附带的本机浏览器可执行文件路径，防止恶意备份指向任意程序。
+  // 安全加固：导入/恢复外部备份时绝不沿用备份里附带的本机浏览器路径、更新仓库源与开机自启设置，
+  // 防止外部备份劫持自动更新源、执行任意本机程序或静默写入开机自启。
   s.settings.browserPath='';
+  s.settings.updateRepo='';
+  s.settings.openAtLogin=false;
   s.sources=object(input.sources)?clone(input.sources):{};
   for(const row of [...s.pages,...s.groups,...s.accounts,...s.posts,...s.jobs,...s.records,...s.backgrounds])row.id=String(row.id);
   // Relation rows carry no id of their own, so the loop above does not
@@ -2323,7 +2357,11 @@ function classifyLegacyActivation(jobs = [], records = []) {
 function activationBlockReason(job, state) {
   if (!job || job.submissionAttemptedAt) return '已进入发布提交阶段, 请先核查真实链接, 不能直接激活。';
   if (!Number.isFinite(Date.parse(job.time || ''))) return '排帖时间无效。';
-  if ((state.records || []).some(r => dedupKey(r) === dedupKey(job))) return '该位置已有发布记录（同一小组不论哪个专页都只发一次）, 不会重复发布。';
+  if (job.allowRepeat === true) {
+    if ((state.records || []).some(r => r.contentSnapshot?.jobId === job.id)) return '这条重复排帖任务已有发布记录, 不会重复发布。';
+  } else if ((state.records || []).some(r => dedupKey(r) === dedupKey(job))) {
+    return '该位置已有发布记录（同一小组不论哪个专页都只发一次）, 不会重复发布。';
+  }
   const accounts = Array.isArray(job.accounts) && job.accounts.length ? job.accounts : [job.account];
   if (!accounts.some(id => (state.bindings || []).some(b => b.page === job.page && b.account === id))) return '请先完成专页与账号绑定。';
   if (job.target !== '@page' && !(state.pools || []).some(p => p.page === job.page && p.group === job.target && p.enabled !== false)) return '目标小组不在专页启用的小组池中。';

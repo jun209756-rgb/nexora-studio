@@ -620,7 +620,7 @@ class MediaService{
       diag.compositeSize={mediaId:saved.mediaId,width:saved.width,height:saved.height,sha256:saved.sha256,size:saved.size};diag.saved={mediaId:saved.mediaId,thumbMedia:saved.thumbMedia};
       return {...saved,topHeight:rendered.topHeight,bottomHeight:rendered.bottomHeight,fontSize:rendered.fontSize,lines:rendered.lines||[],ink:rendered.ink||ink,diagnostics:diag};
     }catch(e){
-      diag.error=this.vault.redact(e.message);diag.stack=String(e.stack||'').slice(0,2000);
+      diag.error=this.vault.redact(e.message);diag.stack=this.vault.redact(String(e.stack||'')).slice(0,2000);
       try{this.store.update('合成图生成失败',s=>{const p=s.posts.find(p=>p.id===postId);if(p)p.compositeError=this.vault.redact(e.message);});}catch{}
       throw Object.assign(new Error(this.vault.redact(e.message)),{diagnostics:diag});
     }

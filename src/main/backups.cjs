@@ -120,7 +120,9 @@ function createBackups({store,dataDir,vault,isBusy=()=>false}){
   async function guardedImport(operation){if(importing)throw new Error('已有恢复任务正在运行，请等待结束。');importing=true;try{return await operation();}finally{importing=false;}}
   const assertIdle=()=>{const s=store.read();if(isBusy()||s.jobs.some(j=>j.status==='running')||s.accounts.some(a=>a.status==='logging_in'))throw new Error('请等待登录、采集或发布任务结束后再恢复备份。');};
   async function exportTo(destination,{includeMedia=false,includeSecrets=false,password=''}={}){
-    const filename=path.resolve(destination);if(filename===path.resolve(store.filename)||filename.startsWith(mediaDir+path.sep)||filename.startsWith(path.join(root,'profiles')+path.sep))throw new Error('备份不能覆盖正在使用的数据文件。');
+    const normCmp=p=>{const r=path.resolve(p);return process.platform==='win32'?r.toLowerCase():r;};
+    const filename=normCmp(destination);
+    if(filename===normCmp(store.filename)||filename.startsWith(normCmp(mediaDir)+path.sep)||filename.startsWith(normCmp(path.join(root,'profiles'))+path.sep))throw new Error('备份不能覆盖正在使用的数据文件。');
     const state=store.read(),manifest={format:'MusePublishBackup',version:1,appVersion:require('../../package.json').version,created:new Date().toISOString(),encryptedCredentials:!!includeSecrets,includesMedia:!!includeMedia,browserProfiles:false,media:[],missingMedia:[]};
     const entries=[{name:'workspace.json',bytes:Buffer.from(JSON.stringify(state))}];
     if(includeSecrets){if(!vault)throw new Error('加密凭据库不可用。');entries.push({name:'credentials.enc',bytes:encryptCredentials(vault.readAll(),password)});}

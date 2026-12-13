@@ -380,7 +380,8 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
         else if (!Number.isFinite(Date.parse(j.time))) reason = '排帖时间无效。';
         else if (!((Array.isArray(j.accounts) && j.accounts.length ? j.accounts : [j.account]).some(id => s.bindings.some(b => b.page === j.page && b.account === id)))) reason = '请先完成专页与账号绑定。';
         else if (j.target !== '@page' && !s.pools.some(p => p.page === j.page && p.group === j.target && p.enabled !== false)) reason = '目标小组不在专页启用的小组池中。';
-        else if (s.records.some(r => r.post === j.post && r.target === j.target)) reason = !s.records.some(r => r.page === j.page && r.post === j.post && r.target === j.target) ? (j.target === '@page' ? '这条帖文已由其他专页发过专页主页（每个帖文只能由一个专页发布），不再发布。' : '这条帖文已由其他专页发到这个小组，为避免重复不再发布。') : '所选排帖中包含已经发布的组合。';
+        else if (j.allowRepeat !== true && s.records.some(r => r.post === j.post && r.target === j.target)) reason = !s.records.some(r => r.page === j.page && r.post === j.post && r.target === j.target) ? (j.target === '@page' ? '这条帖文已由其他专页发过专页主页（每个帖文只能由一个专页发布），不再发布。' : '这条帖文已由其他专页发到这个小组，为避免重复不再发布。') : '所选排帖中包含已经发布的组合。';
+        else if (j.allowRepeat === true && s.records.some(r => r.contentSnapshot?.jobId === j.id)) reason = '这条重复排帖任务已发布并登记链接。';
         if (reason) failed.push({id: j.id, error: reason}); else armed.push(j.id);
       }
       if (armed.length) store.update('启动排帖', state => {

@@ -1,5 +1,5 @@
 'use strict';
-// V8.1.62 回归测试：
+// V8.1.63 回归测试：
 // 1. 帖文库 Reels / 视频帖文缩略图始终取帖文实际素材（视频帧），绝不用 Reels 自定义封面顶替；
 // 2. 启动后台 repairCoverThumbs 自动把旧版本用封面图生成的 thumbMedia 替换为视频真实缩略图，且不破坏 coverMedia；
 // 3. 导入表头识别「中文内容」「中文」「中文翻译」「中文参考」等列名并映射到 post.zh；
@@ -31,9 +31,9 @@ const TINY_MP4 = Buffer.from([
   0x6d, 0x70, 0x34, 0x32, 0x69, 0x73, 0x6f, 0x6d,
 ]);
 
-test('V8.1.62 版本号与前端 PostThumb / 中文内容展示代码就位', () => {
+test('V8.1.63 版本号与前端 PostThumb / 中文内容展示代码就位', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.62');
+  assert.equal(pkg.version, '8.1.63');
 
   const uiSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ui.jsx'), 'utf8');
   assert.ok(uiSrc.includes('export function isLegacyCoverThumb'));
@@ -49,7 +49,7 @@ test('V8.1.62 版本号与前端 PostThumb / 中文内容展示代码就位', ()
   assert.match(pubSrc, /中文内容/);
 });
 
-test('V8.1.62: Reels 同步生成的 thumbMedia 必须来自视频本身，而不是 Reels 自定义封面', async t => {
+test('V8.1.63: Reels 同步生成的 thumbMedia 必须来自视频本身，而不是 Reels 自定义封面', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8162-sync-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -105,7 +105,7 @@ test('V8.1.62: Reels 同步生成的 thumbMedia 必须来自视频本身，而�
   assert.equal(coverThumbCalls, 0);
 });
 
-test('V8.1.62: repairCoverThumbs 自动修复旧版封面缩略图，不破坏 coverMedia 且幂等', async t => {
+test('V8.1.63: repairCoverThumbs 自动修复旧版封面缩略图，不破坏 coverMedia 且幂等', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8162-repair-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -174,7 +174,7 @@ test('V8.1.62: repairCoverThumbs 自动修复旧版封面缩略图，不破坏 c
   assert.equal(videoThumbCalls, 1);
 });
 
-test('V8.1.62: 帖文导入识别「中文内容」「中文」「中文翻译」「中文参考」列并写入 zh', () => {
+test('V8.1.63: 帖文导入识别「中文内容」「中文」「中文翻译」「中文参考」列并写入 zh', () => {
   for (const header of ['中文内容', '中文', '中文翻译', '中文参考', '中文引导语']) {
     const csv = `分组,引导语,${header},Google Drive素材链接,帖文类型\n测试组,Foreign text,这里是中文内容测试,https://drive.google.com/file/d/1SyntheticVideoFileId01/view,Reels`;
     const parsed = parseImport('posts', csv);
