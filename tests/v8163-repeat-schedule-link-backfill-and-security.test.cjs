@@ -18,9 +18,9 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('V8.1.63: package version and UI controls for quantity stepper, single/batch re-enable, manual backfill, and staged cookie import', () => {
+test('V8.1.64: package version and UI controls for quantity stepper, single/batch re-enable, manual backfill, and staged cookie import', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.63');
+  assert.equal(pkg.version, '8.1.64');
 
   const publishingJsx = fs.readFileSync(path.join(ROOT, 'src/renderer/Publishing.jsx'), 'utf8');
   assert.ok(publishingJsx.includes('target-qty-stepper'), 'Publishing.jsx should render quantity stepper controls');
@@ -39,7 +39,7 @@ test('V8.1.63: package version and UI controls for quantity stepper, single/batc
   assert.ok(!mainCjs.includes('devTools:!app.isPackaged||smoke'), 'main.cjs should not enable devTools in packaged smoke mode');
 });
 
-test('V8.1.63 Part A: allowRepeat creates multiple jobs for the same @page or group position while default still blocks duplicates', async () => {
+test('V8.1.64 Part A: allowRepeat creates multiple jobs for the same @page or group position while default still blocks duplicates', async () => {
   const dir = makeTempDir('nexora-v8163-repeat-');
   const store = await openStore({ dataDir: dir });
   try {
@@ -126,7 +126,7 @@ test('V8.1.63 Part A: allowRepeat creates multiple jobs for the same @page or gr
   }
 });
 
-test('V8.1.63 Part B: manual link backfill handles vanity group slugs, http upgrade, zero-width chars, and slugged video URLs', async () => {
+test('V8.1.64 Part B: manual link backfill handles vanity group slugs, http upgrade, zero-width chars, and slugged video URLs', async () => {
   // Selector identity check for /<page>/videos/<slug>/<numericId>/
   const vid = postIdentity('https://www.facebook.com/SamplePage/videos/sample-video-slug/987654321012345/');
   assert.equal(vid.type, 'video');
@@ -200,7 +200,7 @@ test('V8.1.63 Part B: manual link backfill handles vanity group slugs, http upgr
   }
 });
 
-test('V8.1.63 Part C: security regressions (backup import sanitization, AI vision sensitive page block, cookie redaction, Chrome profile minimal copy)', async () => {
+test('V8.1.64 Part C: security regressions (backup import sanitization, AI vision sensitive page block, cookie redaction, Chrome profile minimal copy)', async () => {
   // 1. normalizeLegacyState resets updateRepo, openAtLogin, and browserPath on backup import.
   const normalized = normalizeLegacyState({
     settings: {

@@ -1119,16 +1119,32 @@ function reelsTabURLOf(pageEntity = {}) {
   const pid = String(pageEntity.id || '').trim();
   return pid ? ('https://www.facebook.com/' + encodeURIComponent(pid) + '/reels/') : 'https://www.facebook.com/';
 }
+function videosTabURLOf(pageEntity = {}) {
+  const configured = profileKey(pageEntity.url || '');
+  const numericOwner = String(pageEntity.actingId || configured?.id || '').trim();
+  if (/^\d+$/.test(numericOwner)) return 'https://www.facebook.com/profile.php?id=' + encodeURIComponent(numericOwner) + '&sk=videos';
+  if (configured?.slug) return 'https://www.facebook.com/' + encodeURIComponent(configured.slug) + '/videos/';
+  const pid = String(pageEntity.id || '').trim();
+  return pid ? ('https://www.facebook.com/' + encodeURIComponent(pid) + '/videos/') : 'https://www.facebook.com/';
+}
 function verifyReelDetailEvidence({mainLinks = [], mainText = '', pageEntity = {}, caption = '', isBrandNewId = false} = {}) {
   const text = String(mainText || '');
-  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 50);
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 60);
   const authorOk = pageAuthorMatches({authorLinks: mainLinks || [], authorNames: lines, canonical: ''}, pageEntity || {});
   const wantCap = comparableCaption(caption || '');
   let captionOk = true;
   if (wantCap) {
     const gotCap = comparableCaption(text);
     const prefixLen = Math.min(36, wantCap.length);
-    captionOk = Boolean(gotCap && (gotCap.includes(wantCap) || (prefixLen >= 10 && gotCap.includes(wantCap.slice(0, prefixLen)))));
+    const shortPrefixLen = wantCap.length >= 16 ? Math.min(20, wantCap.length) : 0;
+    captionOk = Boolean(
+      gotCap && (
+        gotCap.includes(wantCap)
+        || captionsMatchForPublished(text, caption)
+        || (prefixLen >= 10 && gotCap.includes(wantCap.slice(0, prefixLen)))
+        || (shortPrefixLen >= 16 && gotCap.includes(wantCap.slice(0, shortPrefixLen)))
+      )
+    );
   }
   const verified = Boolean(authorOk && captionOk && (wantCap ? true : isBrandNewId));
   return {verified, authorOk, captionOk};
@@ -3396,31 +3412,58 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   async function expandReelCaptionIfTruncated(page) {
     if (!page || typeof page.locator !== 'function') return;
     try {
-      const moreRe = /^(?:展开|展開|更多|查看更多|See more|More|Prikaži više|Прикажи више)$/i;
-      const scope = page.locator('[role="main"]').first();
-      const target = (await scope.count().catch(() => 0)) > 0 ? scope : page;
-      const btn = await findReelButton(target, moreRe, 'button', {preferFirst: true});
-      if (btn && await btn.isVisible().catch(() => false)) {
-        await btn.click({timeout: 2500}).catch(() => {});
-        await sleep(350);
+      const moreRe = /^(?:\.{1,3}|…)?\s*(?:展开|展開|更多|查看更多|See more|More|Prikaži više|Прикажи више)$/i;
+      const scopes = [page.locator('[role="dialog"]').last(), page.locator('[role="main"]').first(), page];
+      for (const target of scopes) {
+        if (target !== page && (await target.count().catch(() => 0)) <= 0) continue;
+        const btn = await findReelButton(target, moreRe, 'button', {preferFirst: true});
+        if (btn && await btn.isVisible().catch(() => false)) {
+          await btn.click({timeout: 2500}).catch(() => {});
+          await sleep(400);
+          return;
+        }
       }
     } catch {}
   }
-  async function collectMainReelLinks(page) {
-    return await page.evaluate(() => {
+  async function collectMainReelCards(page, {includeVideos = false} = {}) {
+    return await page.evaluate(({incVid}) => {
       const root = document.querySelector('[role="main"]') || document.body;
       if (!root) return [];
+      const selector = incVid
+        ? 'a[href*="/reel/"], a[href*="/reels/"], a[href*="/videos/"]'
+        : 'a[href*="/reel/"], a[href*="/reels/"]';
       const seen = new Set(), out = [];
-      for (const a of root.querySelectorAll('a[href*="/reel/"], a[href*="/reels/"]')) {
+      for (const a of root.querySelectorAll(selector)) {
         if (a.closest('[role="banner"], [role="navigation"], [role="complementary"]')) continue;
         const href = String(a.href || '');
-        const m = href.match(/\/reels?\/(\d{6,})/i);
-        if (!m) continue;
-        const clean = 'https://www.facebook.com/reel/' + m[1] + '/';
-        if (!seen.has(clean)) { seen.add(clean); out.push(clean); }
+        let rid = '', clean = '';
+        const rm = href.match(/\/reels?\/(\d{6,})/i);
+        if (rm) {
+          rid = rm[1];
+          clean = 'https://www.facebook.com/reel/' + rid + '/';
+        } else if (incVid) {
+          const vm = href.match(/\/videos\/(?:[^/?#]+\/)?(\d{6,})/i);
+          if (vm) {
+            rid = vm[1];
+            clean = 'https://www.facebook.com/watch/?v=' + rid;
+          }
+        }
+        if (!rid || seen.has(rid)) continue;
+        seen.add(rid);
+        const cardRoot = a.closest('[role="article"], [data-pagelet], div') || a;
+        const rawText = [
+          a.getAttribute('aria-label') || '',
+          a.innerText || '',
+          cardRoot && cardRoot !== root ? String(cardRoot.innerText || '').slice(0, 260) : '',
+        ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 320);
+        out.push({id: rid, url: clean, text: rawText});
       }
       return out;
-    }).catch(() => []);
+    }, {incVid: Boolean(includeVideos)}).catch(() => []);
+  }
+  async function collectMainReelLinks(page) {
+    const cards = await collectMainReelCards(page, {includeVideos: false});
+    return cards.map(c => c.url);
   }
   async function inspectOpenedReelPage(page, pageEntity, caption, {isBrandNewId = false} = {}) {
     const snap = await page.evaluate(() => {
@@ -4077,7 +4120,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   const OPTION_DONE_RE = /^(?:知道了|完成|保存|储存|儲存|确定|確定|Done|Got it|Save|OK|Apply|应用|套用|Gotovo|Готово|Sačuvaj|Сачувај|Primeni|Примени)$/i;
   const OPTION_BACK_RE = /^(?:返回|Back|Go\s*back|返回创建帖子|返回發佈|返回发帖|Nazad|Назад)$/i;
   const OPTION_CLOSE_SUBPANEL_RE = /返回|Back|Go\s*back|关闭|關閉|Close|Nazad|Назад/i;
-  const MORE_OPTIONS_RE = /^(?:更多|更多选项|更多選項|更多操作|更多功能|发帖设置|發帖設置|帖子设置|帖子設置|贴文设置|貼文設置|其他|More|More options|More actions|Post settings|Other|Više|Još|Још|Više opcija|Још опција)$/i;
+  const MORE_OPTIONS_RE = /^(?:更多|更多选项|更多選項|更多操作|更多功能|发帖设置|發帖設置|帖子设置|帖子設置|贴文设置|貼文設置|视频选项|影片選項|添加到你的帖子|添加内容到帖子|其他|More|More options|More actions|Post settings|Video options|Add to your post|Other|Više|Još|Још|Više opcija|Још опција)$/i;
   async function controlLabel(loc) { try { return String((await loc.getAttribute('aria-label')) || (await loc.innerText({timeout: 1500})) || '').trim(); } catch { return ''; } }
   // V8.1.26/V8.1.52: 按开关自身标签或仅包含这一个开关的“单行容器”匹配，绝不再用整个 [role="main"] 文本
   // 匹配多个开关（避免把“速推帖子”误判为“添加 AI 标签”）；兼容 switch/checkbox/menuitemcheckbox。
@@ -4185,7 +4228,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     if (typeof root.locator !== 'function') return null;
     const items = root.locator('[role="button"],button,[role="menuitem"],[role="listitem"]');
-    const n = Math.min(await items.count().catch(() => 0), 48);
+    const n = Math.min(await items.count().catch(() => 0), 96);
     for (let i = 0; i < n; i++) {
       const el = items.nth(i);
       if (!(await el.isVisible().catch(() => false))) continue;
@@ -4202,8 +4245,17 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if (!more) return {btn: null, openedMore: false};
     await click(page, more, '展开更多发帖选项（' + label + '）');
     await sleep(850);
+    const findInOverlays = async () => {
+      const topMenu = page.locator('[role="menu"]').last();
+      if ((await topMenu.count().catch(() => 0)) > 0) {
+        const hit = await scanOptionControl(topMenu, nameRe);
+        if (hit) return hit;
+      }
+      const topDialog = page.locator('[role="dialog"]').last();
+      return (await scanOptionControl(topDialog, nameRe)) || (await scanOptionControl(page, nameRe));
+    };
     const topDialog = page.locator('[role="dialog"]').last();
-    btn = await scanOptionControl(topDialog, nameRe) || await scanOptionControl(page, nameRe);
+    btn = await findInOverlays();
     if (!btn) {
       // 部分小组编辑器里「AI 标签」位于「添加到你的帖子」列表下方，尝试在子面板内部温和滚动一次。
       await topDialog.evaluate(d => {
@@ -4211,7 +4263,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         scroller.scrollTop = Math.min(scroller.scrollHeight, scroller.scrollTop + 420);
       }).catch(() => {});
       await sleep(350);
-      btn = await scanOptionControl(topDialog, nameRe) || await scanOptionControl(page, nameRe);
+      btn = await findInOverlays();
     }
     if (!btn) {
       // 关键：在「更多」子面板中未找到该选项时，必须先退回主编辑器，绝不能把编辑器留在子面板里导致发布中断！
@@ -7229,6 +7281,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // V8.1.29: 检查本任务账号及同专页所有已打开的绑定账号浏览器标签页，
     // 任意已打开的目标帖文详情页（或小组待审核页）均可直接读取。
     const sNow = state();
+    const postRow = (sNow.posts || []).find(p => p.id === job.post) || null;
+    const isPageVideoJob = job.target === '@page' && (
+      ['reels', 'video'].includes(String(job.publishMode || postRow?.publishMode || ''))
+      || String(job.assetMime || postRow?.mediaMime || '').startsWith('video/')
+    );
     const boundAccountIds = [...new Set([
       job.account,
       ...(Array.isArray(job.accounts) ? job.accounts : []),
@@ -7238,7 +7295,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       .map(accId => ({accId, ctx: contexts.get(accId)}))
       .filter(x => x.ctx && !isContextClosed(x.ctx));
     const targetURL = job.target === '@page'
-      ? 'https://www.facebook.com/' + encodeURIComponent(entity.id)
+      ? (isPageVideoJob ? reelsTabURLOf(entity) : ('https://www.facebook.com/' + encodeURIComponent(entity.id)))
       : 'https://www.facebook.com/groups/' + encodeURIComponent(job.target);
     if (!openContexts.length) {
       // V8.1.14/V8.1.29: 立即打开该专页可用账号的新浏览器窗口（不排队、不受并发上限阻塞）
@@ -7258,7 +7315,6 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     await step(task,null,'正在读取你已打开并确认的帖文地址（不会发布）');
     const pages = openContexts.flatMap(x => x.ctx.pages().filter(p => !p.isClosed?.()));
-    const isPageVideoJob = job.target === '@page' && (job.publishMode === 'reels' || job.publishMode === 'video' || String(job.assetMime || '').startsWith('video/'));
     const candidates=pages.filter(p=>{
       const link=p.url(), identity=postIdentity(link);
       if (!identity || !targetMatches(link, jobForMatch, entity)) return false;
@@ -7287,7 +7343,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       // of a user-opened target feed can provide review links, but never proves
       // that any of them is the submitted post. No navigation or submission.
       const feeds=pages.filter(p=>onPublishTarget(p.url(),jobForMatch,entity));
-      const found=new Map((job.reviewCandidates||[]).filter(x=>postIdentity(x.link)?.type==='post'&&targetMatches(x.link,jobForMatch,entity)).map(x=>[x.link,x]));
+      const found=new Map((job.reviewCandidates||[]).filter(x=>{const t=postIdentity(x.link)?.type;return (t==='post'||(isPageVideoJob&&t==='video'))&&targetMatches(x.link,jobForMatch,entity);}).map(x=>[x.link,x]));
       for(const feed of feeds.slice(0,3)){
         checkCanceled(task);ensureOfficial(feed);
         try{const scan=await feed.evaluate(articleScan);if(scan.pendingApproval)continue;
@@ -7387,7 +7443,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     let link='';
     let method='recheck-link-verified';
-    const isVideoRecheck = String(job.assetMime || '').startsWith('video/') || job.publishMode === 'video' || job.publishMode === 'reels';
+    const postRow = (state().posts || []).find(p => p.id === job.post) || null;
+    const isVideoRecheck = String(job.assetMime || postRow?.mediaMime || '').startsWith('video/')
+      || ['video', 'reels'].includes(String(job.publishMode || postRow?.publishMode || ''));
     const submittedMs = Date.parse(job.submissionAttemptedAt || '');
     const elapsedSinceSubmitMs = Number.isFinite(submittedMs) ? Math.max(0, Date.now() - submittedMs) : null;
     const withinRecheckHour = elapsedSinceSubmitMs !== null && elapsedSinceSubmitMs <= 60 * 60 * 1000;
@@ -7404,9 +7462,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     // 1) Caption jobs: feed evidence (author + caption, including truncated feed caption) counts when
     // the matched link is NOT in pre-submit baseline/records AND matches submit freshness window.
+    // V8.1.64: 对数天前（超过 1 小时）的待核查任务，只要正文+作者已在发布窗口内精确匹配且不在排除列表中，也应直接确认，
+    // 不再被 withinRecheckHour / recentCandidates.recent 误拦截！
     const evidence=publishedEvidence({beforeLinks:recheckExcludeLinks,after:scan,job:jobRecheck,page:pageEntity,caption,confirmationLinks:scan.confirmationLinks||[],maxAgeMinutes:recheckMaxAgeMinutes});
     const recentCandidates=pendingPostCandidates({scan,job:jobRecheck,page:pageEntity,beforeLinks:recheckExcludeLinks});
-    if(evidence.link&&(recentCandidates.some(c=>c.recent&&samePost(c.link,evidence.link))||(withinRecheckHour&&!recheckExcludeLinks.some(r=>samePost(r,evidence.link)))))link=cleanPublishedLink(evidence.link);
+    const hasComparableCaption = Boolean(comparableCaption(caption));
+    const evidenceExcluded = Boolean(evidence.link && recheckExcludeLinks.some(r => samePost(r, evidence.link)));
+    if(evidence.link && !evidenceExcluded && (hasComparableCaption || withinRecheckHour || recentCandidates.some(c=>c.recent&&samePost(c.link,evidence.link))))link=cleanPublishedLink(evidence.link);
     // 1b) Captionless video jobs: single recent captionless video post by this Page in the target group
     if(!link&&isVideoRecheck&&!comparableCaption(captionWithoutPromo)){
       const videoCands=videoVerificationCandidates({scan,job:jobRecheck,page:pageEntity,beforeLinks:recheckExcludeLinks,maxAgeMinutes:recheckMaxAgeMinutes,requireCaptionless:true});
@@ -7424,46 +7486,127 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         if(pixelConfirms(proof)){link=cleanPublishedLink(candidate.link);break;}
       }
     }
-    // 3) V8.1.63: 专页 Reels / 视频帖重新核查时，专门前往本专页 Reels 列表 (sk=reels_tab) 核验新发布的 Reel，
-    //    并允许 /reel/<id>/ 与 /videos/<id>/ 候选链接（旧版第 7403 行因只认 type==='post' 而把全部 Reels 候选都丢弃了！）。
+    // 3) V8.1.63 / V8.1.64: 专页 Reels / 视频帖重新核查：
+    //    - 滚动加载本专页 Reels 列表 (sk=reels_tab) 最多 8 轮（若仍未找到再查 sk=videos），解决几天前的旧待核查 Reels 沉底被 .slice(0, 8) 截断的问题；
+    //    - 先排除已登记/基线链接，再按卡片文案匹配度优先排序，最多核验 16 条未登记候选。
     const isPageVideoRecheck = job.target === '@page' && isVideoRecheck;
     if (!link && isPageVideoRecheck) {
       try {
-        const myReelsTabUrl = reelsTabURLOf(pageEntity);
-        const reelIdOf = href => ((String(href || '').match(/\/(?:reels?|videos)\/(\d+)/i) || [])[1] || '');
-        const excludedReelIds = new Set(recheckExcludeLinks.map(reelIdOf).filter(Boolean));
-        const reelCandidates = [];
-        const seenReelIds = new Set();
-        const pushReelCand = href => {
-          const rid = reelIdOf(href);
-          if (!rid || seenReelIds.has(rid) || excludedReelIds.has(rid)) return;
-          seenReelIds.add(rid);
-          reelCandidates.push('https://www.facebook.com/reel/' + rid + '/');
+        const reelIdOf = href => {
+          const s = String(href || '');
+          const m = s.match(/\/(?:reels?|videos)\/(?:[^/?#]+\/)?(\d{6,})/i) || s.match(/[?&]v=(\d{6,})/i);
+          return m ? m[1] : '';
         };
-        for (const c of (job.reviewCandidates || [])) pushReelCand(c?.link);
-        await step(task, page, '正在前往本专页 Reels 列表重新核查链接…');
-        await page.goto(myReelsTabUrl, {waitUntil: 'domcontentloaded', timeout: 35000});
-        await sleep(1800);
-        ensureOfficial(page);
-        const tabLinks = await collectMainReelLinks(page).catch(() => []);
-        for (const href of tabLinks.slice(0, 8)) pushReelCand(href);
-        for (const candUrl of reelCandidates.slice(0, 5)) {
+        const canonicalVideoUrl = (href, rid) => {
+          if (/\/reels?\//i.test(String(href || ''))) return 'https://www.facebook.com/reel/' + rid + '/';
+          if (/\/videos\/|[?&]v=/i.test(String(href || ''))) return cleanPublishedLink(href) || ('https://www.facebook.com/watch/?v=' + rid);
+          return 'https://www.facebook.com/reel/' + rid + '/';
+        };
+        const excludedReelIds = new Set(recheckExcludeLinks.map(reelIdOf).filter(Boolean));
+        const wantCap = comparableCaption(caption || '');
+        const wantShortPrefix = wantCap.length >= 16 ? wantCap.slice(0, 20) : wantCap;
+        const cardCaptionHits = txt => {
+          if (!wantCap || !txt) return false;
+          const got = comparableCaption(txt);
+          return Boolean(got && (got.includes(wantCap) || captionsMatchForPublished(txt, caption) || (wantShortPrefix.length >= 12 && got.includes(wantShortPrefix))));
+        };
+        const candidateMap = new Map();
+        const pushReelCand = (href, {cardText = '', priority = 1} = {}) => {
+          const rid = reelIdOf(href);
+          if (!rid || excludedReelIds.has(rid)) return;
+          const url = canonicalVideoUrl(href, rid);
+          const capHit = cardCaptionHits(cardText);
+          const score = capHit ? 0 : priority;
+          const prev = candidateMap.get(rid);
+          if (!prev || score < prev.score) {
+            candidateMap.set(rid, {rid, url, score, capHit, rawHref: String(href || '')});
+          }
+        };
+        for (const c of (job.reviewCandidates || [])) pushReelCand(c?.link, {priority: 1});
+        for (const art of (scan?.articles || [])) {
+          const artText = String(art?.body || '');
+          for (const h of [...(art?.postLinks || []), ...(art?.links || [])]) {
+            if (/\/(?:reels?|videos)\/|[?&]v=\d/i.test(String(h || ''))) pushReelCand(h, {cardText: artText, priority: 1});
+          }
+        }
+        const tabQueue = [
+          {label: 'Reels 列表', url: reelsTabURLOf(pageEntity), maxScrolls: 8, includeVideos: true},
+          {label: '视频列表', url: videosTabURLOf(pageEntity), maxScrolls: 5, includeVideos: true},
+        ];
+        let totalSeenOnTabs = 0;
+        let totalScrollsDone = 0;
+        const inspectedIds = new Set();
+        for (const tab of tabQueue) {
+          if (link) break;
           checkCanceled(task);
-          try {
-            await page.goto(candUrl, {waitUntil: 'domcontentloaded', timeout: 35000});
-            await sleep(1600);
-            ensureOfficial(page);
-            await expandReelCaptionIfTruncated(page).catch(() => {});
-            const isBrandNewId = !excludedReelIds.has(reelIdOf(candUrl));
-            const ev = await inspectOpenedReelPage(page, pageEntity, caption, {isBrandNewId});
-            logger?.info('Reels 重新核查候选核验', JSON.stringify({taskId: task.id, jobId: job.id, link: candUrl, isBrandNewId, authorOk: ev.authorOk, captionOk: ev.captionOk, verified: ev.verified}));
-            if (ev.verified) {
-              link = candUrl;
-              method = 'recheck-reels-tab-verified';
-              break;
+          await step(task, page, `正在前往本专页 ${tab.label} 重新核查链接…`);
+          await page.goto(tab.url, {waitUntil: 'domcontentloaded', timeout: 35000});
+          await sleep(1600);
+          ensureOfficial(page);
+          const seenOnThisTab = new Set();
+          let staleScrolls = 0;
+          for (let scrollIdx = 0; scrollIdx <= tab.maxScrolls; scrollIdx++) {
+            checkCanceled(task);
+            const cards = await collectMainReelCards(page, {includeVideos: tab.includeVideos}).catch(() => []);
+            let addedThisRound = 0;
+            for (const card of cards) {
+              if (!seenOnThisTab.has(card.id)) {
+                seenOnThisTab.add(card.id);
+                addedThisRound++;
+                totalSeenOnTabs++;
+              }
+              pushReelCand(card.url, {cardText: card.text, priority: 2});
             }
-          } catch (err) {
-            if (err instanceof TaskCanceled) throw err;
+            const hasCapPriorityHit = [...candidateMap.values()].some(x => x.capHit && !inspectedIds.has(x.rid));
+            const uninspectedCount = [...candidateMap.values()].filter(x => !inspectedIds.has(x.rid)).length;
+            if (hasCapPriorityHit || uninspectedCount >= 18) break;
+            if (scrollIdx > 0) {
+              if (addedThisRound === 0) staleScrolls++;
+              else staleScrolls = 0;
+              if (staleScrolls >= 2) break;
+            }
+            if (scrollIdx < tab.maxScrolls) {
+              totalScrollsDone++;
+              await page.evaluate(() => {
+                window.scrollTo(0, document.body.scrollHeight);
+                const main = document.querySelector('[role="main"]');
+                if (main && main.scrollHeight > main.clientHeight) main.scrollTop = main.scrollHeight;
+              }).catch(() => {});
+              await sleep(1300);
+            }
+          }
+          const orderedCands = [...candidateMap.values()]
+            .filter(x => !inspectedIds.has(x.rid))
+            .sort((a, b) => a.score - b.score);
+          logger?.info('Reels 列表重新核查扫描汇总', JSON.stringify({
+            taskId: task.id,
+            jobId: job.id,
+            tab: tab.label,
+            tabSeen: seenOnThisTab.size,
+            totalSeenOnTabs,
+            unrecordedCandidates: orderedCands.length,
+            captionPriorityHits: orderedCands.filter(x => x.capHit).length,
+            scrollsDone: totalScrollsDone,
+          }));
+          for (const cand of orderedCands.slice(0, 16)) {
+            checkCanceled(task);
+            inspectedIds.add(cand.rid);
+            try {
+              await page.goto(cand.url, {waitUntil: 'domcontentloaded', timeout: 35000});
+              await sleep(1500);
+              ensureOfficial(page);
+              await expandReelCaptionIfTruncated(page).catch(() => {});
+              const isBrandNewId = !excludedReelIds.has(cand.rid);
+              const ev = await inspectOpenedReelPage(page, pageEntity, caption, {isBrandNewId});
+              logger?.info('Reels 重新核查候选核验', JSON.stringify({taskId: task.id, jobId: job.id, link: cand.url, capHit: cand.capHit, isBrandNewId, authorOk: ev.authorOk, captionOk: ev.captionOk, verified: ev.verified}));
+              if (ev.verified) {
+                link = cand.url;
+                method = 'recheck-reels-tab-verified';
+                break;
+              }
+            } catch (err) {
+              if (err instanceof TaskCanceled) throw err;
+            }
           }
         }
       } catch (err) {
@@ -9260,4 +9403,4 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   return service;
 }
 
-module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, buildPersistentLaunchOptions, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};
+module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, buildPersistentLaunchOptions, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, videosTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};

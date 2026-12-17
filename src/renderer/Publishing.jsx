@@ -224,7 +224,10 @@ export function SchedulePostModal({post,onClose,navigate}) {
   const lockedGroupPositions=lockedPositions.filter(t=>t.id!=='@page');
   const activeCheckedLocked=reEnableChecked.filter(id=>!isUnlockedTarget(id));
   const allLockedSelected=lockedPositions.length>0&&lockedPositions.every(t=>activeCheckedLocked.includes(t.id));
-  const defaultAccounts=bound.length?[(bound.find(a=>a.status==='verified')||bound[0]).id]:[];
+  // V8.1.64: 默认自动勾选该专页下全部“已验证且未冷却”的健康账号（按顺序首号先发、其余作备用链），
+  // 避免只勾选 1 个账号导致失败时无法换号；若无已验证账号则回退选首个账号。
+  const verifiedHealthyBound=bound.filter(a=>a.status==='verified'&&a.cooldown!==true);
+  const defaultAccounts=verifiedHealthyBound.length?verifiedHealthyBound.map(a=>a.id):(bound.length?[bound[0].id]:[]);
   const chosenAccounts=accounts.length?accounts:defaultAccounts;
   const firstAccount=bound.find(a=>a.id===chosenAccounts[0]);
   const canCreate=!!pageId&&expandedPlan.length>0&&chosenAccounts.length>0;
@@ -359,11 +362,11 @@ export function SchedulePostModal({post,onClose,navigate}) {
       {page&&firstAccount&&<small className="muted">当前实际发布身份：{identityLabel(firstAccount)}{isCurrentPageIdentity(firstAccount,page)?'（已核对是本专页）':'（尚未核对是本专页，请点下方“核对身份”）'}</small>}
       {!bound.length&&pageId&&<Note tone="warning">这个专页还没有绑定账号。请先在“小组池”中绑定。</Note>}
       {!bound.length&&pageId&&<div className="row wrap"><Button variant="primary" onClick={()=>{onClose();navigate('pools')}}>去小组池绑定账号</Button><Button onClick={()=>{onClose();navigate('pages')}}>去专页管理查看</Button></div>}
-      {!!bound.length&&<Field label="使用这些 Facebook 账号（按勾选顺序：第一个先发，失败时换下一个）">{bound.map(a=>{const checked=chosenAccounts.includes(a.id);const boundCount=state.bindings.filter(b=>b.account===a.id).length;const isCurrent=isCurrentPageIdentity(a,page);return <label key={a.id} className="check" style={{alignItems:'center'}}><input type="checkbox" checked={checked} onChange={()=>setAccounts(toggleList(chosenAccounts,a.id))}/><Avatar entity={activeIdentityAvatarEntity(a,state.pages)} size={36} onImageError={url=>reportAvatarFailure('账号',a,url)}/><span style={{minWidth:0,flex:1}}><strong>{a.name}{a.group?` · ${a.group}`:''}</strong><small>{humanStatus(a.status)} · 已绑定 {boundCount} 个专页 · {identityLabel(a)}</small></span>{isCurrent&&<Badge tone="green">当前身份</Badge>}<Button variant="small ghost" onClick={e=>{e.preventDefault();run('accounts:switch-identity',{id:a.id,pageId},'已开始核对所选 Facebook 身份')}}>核对身份</Button></label>})}</Field>}
+      {!!bound.length&&<Field label={<span className="row wrap" style={{gap:8}}><span>使用这些 Facebook 账号（按勾选顺序：第一个先发，失败时换下一个）</span><span className="spacer"/>{bound.length>1&&<Button type="button" variant="small" onClick={()=>setAccounts(verifiedHealthyBound.length?verifiedHealthyBound.map(a=>a.id):bound.map(a=>a.id))}>全选健康号（{verifiedHealthyBound.length||bound.length}）</Button>}{bound.length>1&&<Button type="button" variant="small ghost" onClick={()=>setAccounts([(verifiedHealthyBound[0]||bound[0]).id])}>仅选首个</Button>}</span>}>{bound.map(a=>{const checked=chosenAccounts.includes(a.id);const boundCount=state.bindings.filter(b=>b.account===a.id).length;const isCurrent=isCurrentPageIdentity(a,page);return <label key={a.id} className="check" style={{alignItems:'center'}}><input type="checkbox" checked={checked} onChange={()=>setAccounts(toggleList(chosenAccounts,a.id))}/><Avatar entity={activeIdentityAvatarEntity(a,state.pages)} size={36} onImageError={url=>reportAvatarFailure('账号',a,url)}/><span style={{minWidth:0,flex:1}}><strong>{a.name}{a.group?` · ${a.group}`:''}</strong><small>{humanStatus(a.status)} · 已绑定 {boundCount} 个专页 · {identityLabel(a)}</small></span>{isCurrent&&<Badge tone="green">当前身份</Badge>}<Button variant="small ghost" onClick={e=>{e.preventDefault();run('accounts:switch-identity',{id:a.id,pageId},'已开始核对所选 Facebook 身份')}}>核对身份</Button></label>})}</Field>}
       {lockedPositions.length>0&&(
         <div className="target-batch-reenable-bar">
           <Badge>{lockedPositions.length} 个位置已发布/已排帖（默认灰置）</Badge>
-          <Button variant="small ghost" onClick={()=>setReEnableChecked(allLockedSelected?[]:lockedPositions.map(t=>t.id))}>{allLockedSelected?'取消全选已灰':`全选已灰（${lockedPositions.length}）`}</Button>
+          <Button variant="small" onClick={()=>setReEnableChecked(allLockedSelected?[]:lockedPositions.map(t=>t.id))}>{allLockedSelected?'取消全选已灰':`全选已灰（${lockedPositions.length}）`}</Button>
           <Button variant="small primary" disabled={!activeCheckedLocked.length} onClick={()=>enableReservedTargets(activeCheckedLocked)}>批量启用{activeCheckedLocked.length?`（${activeCheckedLocked.length}）`:''}</Button>
           <small className="muted">单行可点「启用」，或勾选多行后点「批量启用」再次发帖。</small>
         </div>
@@ -966,7 +969,9 @@ export function ScheduleView({query='',openModal,navigate}) {
 {rowActions(job).includes('stop')&&<Button variant="small" onClick={()=>run('jobs:stop',{ids:[job.id]},'已请求停止，安全结束后可清理')}>请求停止</Button>}
 {job.status==='needs_review'&&job.submissionAttemptedAt&&<Button variant="small" onClick={()=>run('jobs:recover-link',{id:job.id},'已立即开始读取帖文链接（直接在新标签页或独立浏览器打开，无需排队等待；只读不重发）')}>读取已打开帖文链接</Button>}
 {rowActions(job).includes('recheck')&&<Button variant="small" onClick={()=>run('jobs:recheck-link',{id:job.id},'已立即开始重新核查链接（无需等待其他发布队列，待审核帖文将自动返回成功；只核对不重发）')}>重新核查链接</Button>}
-{job.status!=='canceled'&&<IconButton icon="link" label="回填实际发布链接" onClick={()=>openModal({type:'record',job})}/>}
+{job.status==='needs_review'
+  ? <Button variant="small" icon="link" onClick={()=>openModal({type:'record',job})}>手动回填链接</Button>
+  : (job.status!=='canceled'&&<IconButton icon="link" label="回填实际发布链接" onClick={()=>openModal({type:'record',job})}/>)}
 {rowActions(job).includes('view-link')&&<Button variant="small ghost" disabled={!recordLink} onClick={()=>run('external:open',{url:recordLink})}>查看链接</Button>}
 {rowActions(job).includes('archive')&&<Button variant="small ghost" onClick={()=>archiveJobs([job.id])}>归档</Button>}
 {rowActions(job).includes('cleanup')&&<Button variant="small ghost" onClick={()=>cleanupByStatus(['canceled'],[job.id])}>清理</Button>}
