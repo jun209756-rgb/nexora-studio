@@ -302,7 +302,7 @@ async function expandSeeMoreInPage(page) {
         const r = el.getBoundingClientRect();
         return r.width > 0 && r.height > 0;
       };
-      const re = /^(?:See\s+more|Show\s+more|Read\s+more|查看更多|展開|展开|顯示更多|显示更多|閱讀更多|阅读更多|Prikaži\s+više|Прикажи\s+више|Види\s+више|Vidi\s+više|Вижте\s+още)$/i;
+      const re = /^(?:\.{1,3}|…)?\s*(?:See\s+more|Show\s+more|Read\s+more|查看更多|展開|展开|顯示更多|显示更多|閱讀更多|阅读更多|Prikaži\s+više|Прикажи\s+више|Види\s+више|Vidi\s+više|Вижте\s+още)$/i;
       const root = document.querySelector('[role="main"]') || document.querySelector('[role="dialog"]') || document.body;
       if (!root) return 0;
       const btns = [...root.querySelectorAll('div[role="button"],span[role="button"],button,a[role="button"]')].filter(el => {
@@ -312,12 +312,96 @@ async function expandSeeMoreInPage(page) {
         return re.test(txt);
       });
       let clicked = 0;
-      for (const btn of btns.slice(0, 4)) {
+      for (const btn of btns.slice(0, 6)) {
         try { btn.click(); clicked++; } catch {}
       }
       return clicked;
     });
   } catch { return 0; }
+}
+// V8.1.65: Facebook 小组信息流与成员发帖页 (/groups/<id>/user/<memberId>/) 的时间戳链接（如“8分钟”“刚刚”）
+// 初始常为 href="#"，直到鼠标悬停/聚焦才由 React 水合出真实的 /groups/<id>/posts/<postId>/ 永久链接。
+// 本辅助函数只读触发悬停/聚焦，绝不点击发布或互动按钮。
+async function hydrateArticleTimestampLinks(page, maxArticles = 6) {
+  if (!page || typeof page.evaluate !== 'function') return 0;
+  try {
+    const targets = await page.evaluate((limit) => {
+      const visible = el => {
+        if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const timeRe = /^(?:just now|a moment ago|\d+\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)(?:\s+ago)?|刚刚|剛剛|\d+\s*(?:秒|分钟|分鐘|小时|小時|天)前?|управо сада|upravo sada|пре\s+\d+.*|pre\s+\d+.*)$/i;
+      const postHrefRe = /\/(?:posts|permalink)\/[^/?#]+|[?&](?:story_fbid|multi_permalinks)=/i;
+      const root = document.querySelector('[role="main"]') || document.body;
+      if (!root) return [];
+      const articles = [...root.querySelectorAll('[role="article"],article,[data-pagelet^="FeedUnit_"]')]
+        .filter(el => visible(el) && !el.parentElement?.closest('[role="article"],article'))
+        .slice(0, limit);
+      const boxes = [];
+      for (const art of articles) {
+        const links = [...art.querySelectorAll('a,[role="link"]')].filter(n => visible(n) && !n.closest('[aria-label*="Comment" i],[aria-label*="评论"],[aria-label*="評論"]'));
+        for (const n of links) {
+          const href = String(n.getAttribute('href') || '');
+          if (postHrefRe.test(href)) continue;
+          const txt = [n.innerText, n.getAttribute('aria-label'), n.getAttribute('title')]
+            .map(v => String(v || '').replace(/\s+/g, ' ').trim())
+            .find(v => v && timeRe.test(v));
+          if (!txt) continue;
+          try {
+            n.dispatchEvent(new MouseEvent('pointerover', {bubbles: true}));
+            n.dispatchEvent(new MouseEvent('mouseenter', {bubbles: false}));
+            n.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+            n.focus?.({preventScroll: true});
+          } catch {}
+          const r = n.getBoundingClientRect();
+          boxes.push({x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)});
+          break;
+        }
+      }
+      return boxes;
+    }, maxArticles);
+    if (Array.isArray(targets) && targets.length && page.mouse && typeof page.mouse.move === 'function') {
+      for (const pt of targets.slice(0, 4)) {
+        if (pt.x > 0 && pt.y > 0) {
+          try { await page.mouse.move(pt.x, pt.y); } catch {}
+        }
+      }
+    }
+    return Array.isArray(targets) ? targets.length : 0;
+  } catch { return 0; }
+}
+// V8.1.65: 当只读探针页上目标专页的新视频帖时间戳仍为懒加载 href="#" 时，点击该条帖文自身的时间戳打开详情页获取真实 URL。
+async function clickArticleTimestampToOpenDetail(page, articleIndex = 0) {
+  if (!page || typeof page.evaluate !== 'function') return false;
+  try {
+    const pt = await page.evaluate((idx) => {
+      const visible = el => {
+        if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const timeRe = /^(?:just now|a moment ago|\d+\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)(?:\s+ago)?|刚刚|剛剛|\d+\s*(?:秒|分钟|分鐘|小时|小時|天)前?|управо сада|upravo sada|пре\s+\d+.*|pre\s+\d+.*)$/i;
+      const root = document.querySelector('[role="main"]') || document.body;
+      if (!root) return null;
+      const articles = [...root.querySelectorAll('[role="article"],article,[data-pagelet^="FeedUnit_"]')]
+        .filter(el => visible(el) && !el.parentElement?.closest('[role="article"],article'));
+      const art = articles[idx];
+      if (!art) return null;
+      const links = [...art.querySelectorAll('a,[role="link"]')].filter(n => visible(n) && !n.closest('[aria-label*="Comment" i],[aria-label*="评论"],[aria-label*="評論"]'));
+      const hit = links.find(n => [n.innerText, n.getAttribute('aria-label'), n.getAttribute('title')].some(v => timeRe.test(String(v || '').replace(/\s+/g, ' ').trim())));
+      if (!hit) return null;
+      hit.scrollIntoView?.({block: 'center'});
+      const r = hit.getBoundingClientRect();
+      return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)};
+    }, articleIndex);
+    if (!pt || pt.x <= 0 || pt.y <= 0) return false;
+    if (page.mouse && typeof page.mouse.click === 'function') {
+      await page.mouse.click(pt.x, pt.y);
+      return true;
+    }
+    return false;
+  } catch { return false; }
 }
 // 本地上传文件的纯判断 (V8.1.11, P0-1): 调用方读磁盘后传入
 // exists/sizeBytes/sniffedMime, 这里只作判定。图片必须文件头可
@@ -6678,17 +6762,17 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       }
       if (link || logAttempts.includes(attempt)) logger?.info('发布链接识别诊断',JSON.stringify({taskId:task.id,jobId:id,attempt:attempt+1,elapsedMs:Date.now()-verifyStarted,method:evidence.method,scanFailures,...evidence.counts}));
       if(link)break;
-      // V8.1.46/V8.1.52: 小组视频转码完成后 Facebook 往往不把新帖自动插入旧页面 DOM，且小组默认按“最相关”排序。
+      // V8.1.46/V8.1.52/V8.1.65: 小组视频转码完成后 Facebook 往往不把新帖自动插入旧页面 DOM，
+      // 且旧页面上的“正在处理视频”横幅常在视频已发完数分钟后仍长期残留、小组默认又按“最相关”排序。
       // 在不刷新原提交标签页（避免中断后台上传）的前提下，用临时只读探针页检查：
-      // 1) 小组按时间排序信息流 (?sorting_setting=CHRONOLOGICAL)
-      // 2) 本专页在该小组的发帖列表 (/groups/<id>/user/<actingId>/)
-      // 3) Facebook 通知列表 (/notifications/ —— 处理完毕后系统发的“视频已可查看”通知)
-      // 4) 小组待审核列表 (/groups/<id>/my_pending_content)
-      // 当“正在处理视频”横幅刚消失时立即探测；仍在处理时每 ~50 秒探测一次；其余每 35 秒探测一次。
+      // 1) 本专页在该小组的发帖列表 (/groups/<id>/user/<actingId>/) —— 优先，零噪音
+      // 2) 小组按时间排序信息流 (?sorting_setting=CHRONOLOGICAL)
+      // 3) 若帖文正文被折行截断（如“Snažna molitva... 展开”）或时间戳懒加载 href="#"，当场在只读探针页点进详情核对完整正文
+      // 4) Facebook 通知列表 (/notifications/) 与小组待审核列表 (/my_pending_content)
+      // 横幅刚消失时立即探测；否则自第 12 秒起每 20 秒探测一次，视频一就绪立即取回链接，绝不傻等 8–15 分钟。
       const shouldProbeGroupVideo = isVideoJob && group && !link && !pendingObserved && (
         processingJustFinished ||
-        (!processingNow && attempt >= 24 && (attempt === 24 || (attempt - 24) % 35 === 0)) ||
-        (processingNow && attempt >= 45 && ((Date.now() - lastProbeAt >= 50000) || attempt === 45 || (attempt - 45) % 50 === 0))
+        (attempt >= 12 && ((Date.now() - lastProbeAt >= 20000) || attempt === 12))
       );
       if (shouldProbeGroupVideo) {
         if (processingJustFinished) {
@@ -7173,8 +7257,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       }
     }
   }
-  // V8.1.46/V8.1.52: 小组视频提交后的非侵入式只读探针 —— 不刷新原提交标签页（避免中断视频上传），
-  // 另开临时只读标签页检查小组最新排序流、本专页在小组的发帖列表、Facebook 通知与待审核列表。
+  // V8.1.46/V8.1.52/V8.1.65: 小组视频提交后的非侵入式只读探针 —— 不刷新原提交标签页（避免中断视频上传），
+  // 另开临时只读标签页优先检查本专页在该小组的发帖列表 (/groups/<id>/user/<actingId>/)、小组最新排序流、
+  // 对正文折行截断（如“Snažna molitva... 展开”）或懒加载时间戳 (#) 的新视频帖当场在探针页点进详情核验完整正文，
+  // 并在必要时检查 Facebook 通知与待审核列表。
   async function probeGroupVideoSources(task, {context, submitPage, group, jobMatch, pageEntity, beforeLinks = [], caption = '', captionWithoutPromo = '', reviewCandidates = new Map(), learnGroupAliases = null, maxAgeMinutes = 15, videoProcessingObserved = false, elapsedSinceSubmitMs = 0} = {}) {
     if (!group?.id || !context || typeof context.newPage !== 'function') return null;
     // 若原提交弹窗仍在且正在显示上传进度条，不干扰、等待下一轮
@@ -7190,21 +7276,101 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     let probePage = null;
     try {
       probePage = await context.newPage();
-      const probeUrls = [
-        {kind: 'group-chronological', url: `https://www.facebook.com/groups/${encodeURIComponent(group.id)}/?sorting_setting=CHRONOLOGICAL`},
-      ];
-      const memberId = String(pageEntity?.actingId || pageEntity?.id || '').trim();
+      const probeUrls = [];
+      const memberId = String(pageEntity?.actingId || profileKey(pageEntity?.url || '')?.id || pageEntity?.id || '').trim();
       if (/^\d+$/.test(memberId)) {
+        // V8.1.65: 优先查本专页在该小组的发帖列表——零其他成员噪音，新发视频永远排在第 1 条！
         probeUrls.push({kind: 'group-member-activity', url: `https://www.facebook.com/groups/${encodeURIComponent(group.id)}/user/${encodeURIComponent(memberId)}/`});
       }
+      probeUrls.push({kind: 'group-chronological', url: `https://www.facebook.com/groups/${encodeURIComponent(group.id)}/?sorting_setting=CHRONOLOGICAL`});
+
+      const expectedCapNorm = comparableCaption(caption || '');
+      const hasCaption = Boolean(expectedCapNorm);
+      const shortPrefixMatchesCaption = rawBody => {
+        if (!hasCaption) return true;
+        const bodyNorm = comparableCaption(rawBody || '');
+        if (!bodyNorm) return true; // 视频卡片在列表视图可能暂未展开正文，允许点进详情页核验
+        if (captionsMatchForPublished(rawBody || '', caption)) return true;
+        const cleaned = bodyNorm.replace(/(?:\.\.\.|…)?\s*(?:展开|展開|查看更多|显示更多|顯示更多|see\s*more|show\s*more|read\s*more|prikaži\s*više|прикажи\s*више)$/i, '').replace(/[.…]+$/g, '').trim();
+        if (cleaned.length >= 6 && expectedCapNorm.startsWith(cleaned)) return true;
+        if (cleaned.length >= 10 && expectedCapNorm.includes(cleaned)) return true;
+        return false;
+      };
+
+      const verifyOpenedGroupDetail = async (kind, candidateUrl = '') => {
+        if (candidateUrl) {
+          await probePage.goto(candidateUrl, {waitUntil: 'domcontentloaded', timeout: 35000});
+          await sleep(1200);
+        }
+        ensureOfficial(probePage);
+        checkCanceled(task || {});
+        if (await expandSeeMoreInPage(probePage)) await sleep(400);
+        await expandReelCaptionIfTruncated(probePage).catch(() => {});
+        const detail = await probePage.evaluate(articleScan);
+        detail.currentURL = probePage.url();
+        if (typeof learnGroupAliases === 'function') learnGroupAliases(detail);
+        const targetLink = [
+          candidateUrl,
+          detail.currentURL,
+          detail.canonical,
+          ...(detail.articles || []).flatMap(a => a.postLinks || []),
+        ].find(u => u && postIdentity(u)?.type === 'post' && targetMatches(u, jobMatch, pageEntity));
+        if (!targetLink || beforeLinks.some(b => samePost(b, targetLink))) return null;
+        const assessment = assessPostCheckAuthor(detail, targetLink, pageEntity);
+        const first = assessment.article;
+        if (!first) {
+          // 部分小组视频详情页会以视频剧场模式打开（无 [role="article"] 容器），改用只读主区/弹窗核验作者与完整正文。
+          const theaterEv = await inspectOpenedReelPage(probePage, pageEntity, caption, {isBrandNewId: true}).catch(() => null);
+          if (hasCaption && theaterEv?.verified) {
+            return {link: cleanPublishedLink(targetLink), method: `${kind}:verified-detail-theater`};
+          }
+          return null;
+        }
+        const detailAge = articleLinkAgeMinutes(first, targetLink);
+        const detailTooOld = Number.isFinite(detailAge) && detailAge > maxAgeMinutes;
+        if (detailTooOld) return null;
+        let authorOk = assessment.authorOk || pageAuthorMatches(first, pageEntity);
+        let captionOk = !hasCaption || captionsMatchForPublished(first.body || '', caption);
+        if (!authorOk || !captionOk) {
+          const videoEv = await inspectOpenedReelPage(probePage, pageEntity, caption, {isBrandNewId: true}).catch(() => null);
+          if (videoEv?.authorOk) authorOk = true;
+          if (videoEv?.captionOk) captionOk = true;
+        }
+        const headerLink = (first.postLinks || []).find(l => samePost(l, targetLink)) || targetLink;
+        if (!headerLink || beforeLinks.some(b => samePost(b, headerLink))) return null;
+        if (hasCaption && authorOk && captionOk) {
+          return {link: cleanPublishedLink(headerLink), method: `${kind}:verified-detail-post`};
+        }
+        const bodyLen = comparableCaption(first.body || '').length;
+        if (!hasCaption && authorOk && bodyLen < 25 && first.hasVideo) {
+          return {link: cleanPublishedLink(headerLink), method: `${kind}:verified-detail-video`};
+        }
+        return null;
+      };
 
       for (const target of probeUrls) {
         checkCanceled(task || {});
         try {
           await probePage.goto(target.url, {waitUntil: 'domcontentloaded', timeout: 35000});
-          await sleep(1600);
+          // 等待首屏帖文卡片挂载（最多 3.5 秒），避免成员页尚未渲染完就急着扫描。
+          const waitArtUntil = Date.now() + 3500;
+          while (Date.now() < waitArtUntil) {
+            checkCanceled(task || {});
+            const ready = await probePage.evaluate(() => {
+              const arts = document.querySelectorAll('[role="article"],article,[data-pagelet^="FeedUnit_"]');
+              return arts.length > 0;
+            }).catch(() => true);
+            if (ready) break;
+            await sleep(350);
+          }
+          await sleep(600);
           ensureOfficial(probePage);
-          if (await expandSeeMoreInPage(probePage)) await sleep(300);
+          if (await expandSeeMoreInPage(probePage)) {
+            await sleep(450);
+            if (await expandSeeMoreInPage(probePage)) await sleep(300);
+          }
+          const hydrated = await hydrateArticleTimestampLinks(probePage, 6);
+          if (hydrated > 0) await sleep(300);
           const probeScan = await probePage.evaluate(articleScan);
           probeScan.currentURL = probePage.url();
           if (typeof learnGroupAliases === 'function') learnGroupAliases(probeScan);
@@ -7226,6 +7392,66 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               return {link: cleanPublishedLink(videoCands[0].link), method: `${target.kind}:verified-author-recent-new-video`};
             }
           }
+
+          // V8.1.65: 当列表卡片里已出现本专页新视频帖，但正文被折行截断（如“Snažna molitva... 展开”短于 40 字）
+          // 或时间戳 href 仍是懒加载 "#" 时，当场在只读探针页点进该帖详情核验完整正文并取回真实链接，绝不傻等 15 分钟！
+          const strongArticles = [];
+          for (const art of (probeScan.articles || []).slice(0, 6)) {
+            const authorMatched = pageAuthorMatches(art, pageEntity);
+            if (!authorMatched) continue;
+            const artHasVideo = Boolean(art.hasVideo || (art.links || []).some(l => /\/(?:videos?|watch|reels?)(?:[/?]|$)/i.test(String(l || ''))));
+            if (!artHasVideo) continue;
+            if (!shortPrefixMatchesCaption(art.body || '')) continue;
+            const newTargetLinks = (art.postLinks || []).filter(l => {
+              if (postIdentity(l)?.type !== 'post' || !targetMatches(l, jobMatch, pageEntity)) return false;
+              if (beforeLinks.some(b => samePost(b, l))) return false;
+              const age = articleLinkAgeMinutes(art, l);
+              return age === null || age <= maxAgeMinutes;
+            });
+            if (newTargetLinks.length) {
+              strongArticles.push({art, link: newTargetLinks[0]});
+            } else if (target.kind === 'group-member-activity' && (art.index ?? 0) <= 2 && !(art.postLinks || []).some(l => beforeLinks.some(b => samePost(b, l)))) {
+              strongArticles.push({art, link: ''});
+            }
+          }
+          for (const item of strongArticles.slice(0, 2)) {
+            checkCanceled(task || {});
+            try {
+              if (item.link) {
+                const hit = await verifyOpenedGroupDetail(target.kind, item.link);
+                if (hit) return hit;
+              } else {
+                const beforeClickUrl = probePage.url();
+                const clicked = await clickArticleTimestampToOpenDetail(probePage, item.art.index ?? 0);
+                if (clicked) {
+                  const navUntil = Date.now() + 3500;
+                  while (Date.now() < navUntil) {
+                    checkCanceled(task || {});
+                    const cur = probePage.url();
+                    if (cur !== beforeClickUrl && postIdentity(cur)?.type === 'post') break;
+                    await sleep(250);
+                  }
+                  if (postIdentity(probePage.url())?.type === 'post') {
+                    const hit = await verifyOpenedGroupDetail(target.kind, '');
+                    if (hit) return hit;
+                  }
+                }
+              }
+            } catch (detailErr) {
+              if (detailErr instanceof TaskCanceled) throw detailErr;
+              logger?.info('小组视频探针详情核验跳过', JSON.stringify({taskId: task?.id || null, jobId: jobMatch?.id || null, kind: target.kind, error: safeError(detailErr).slice(0, 200)}));
+            }
+          }
+          logger?.info('小组视频只读探针扫描汇总', JSON.stringify({
+            taskId: task?.id || null,
+            jobId: jobMatch?.id || null,
+            kind: target.kind,
+            articles: (probeScan.articles || []).length,
+            hydratedTimestamps: hydrated,
+            strongVideoCandidates: strongArticles.length,
+            evidenceMethod: ev.method,
+            ...(ev.counts || {}),
+          }));
         } catch (err) {
           if (err instanceof TaskCanceled) throw err;
           logger?.info('小组视频只读探针单项跳过', JSON.stringify({taskId: task?.id || null, jobId: jobMatch?.id || null, kind: target.kind, error: safeError(err).slice(0, 200), detail: (logger?.clean || redact)(String(err?.message || err)).slice(0, 200)}));
@@ -7413,18 +7639,21 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         scan=mergeArticleScans(scan,more);
       }catch(error){logger?.info('重新核查滚动加载失败',JSON.stringify({taskId:task.id,jobId:job.id,scroll:n+1,error:safeError(error).slice(0,200)}));break;}
     }
-    // V8.1.46: 小组帖文（尤其是视频帖）在默认“最相关”排序下可能沉底；
-    // 补充扫描按时间最新排序 (?sorting_setting=CHRONOLOGICAL) 及本专页小组发帖列表 (/groups/<id>/user/<actingId>/)。
+    // V8.1.46/V8.1.65: 小组帖文（尤其是视频帖）在默认“最相关”排序下可能沉底；
+    // 优先扫描本专页小组发帖列表 (/groups/<id>/user/<actingId>/)，再扫描按时间最新排序 (?sorting_setting=CHRONOLOGICAL)，
+    // 并主动水合懒加载时间戳链接与展开折行正文。
     if (job.target && job.target !== '@page') {
-      const extraUrls = [`https://www.facebook.com/groups/${encodeURIComponent(job.target)}/?sorting_setting=CHRONOLOGICAL`];
-      const memberId = String(pageEntity?.actingId || pageEntity?.id || '').trim();
+      const extraUrls = [];
+      const memberId = String(pageEntity?.actingId || profileKey(pageEntity?.url || '')?.id || pageEntity?.id || '').trim();
       if (/^\d+$/.test(memberId)) extraUrls.push(`https://www.facebook.com/groups/${encodeURIComponent(job.target)}/user/${encodeURIComponent(memberId)}/`);
+      extraUrls.push(`https://www.facebook.com/groups/${encodeURIComponent(job.target)}/?sorting_setting=CHRONOLOGICAL`);
       for (const extraUrl of extraUrls) {
         checkCanceled(task);
         try {
           await page.goto(extraUrl, {waitUntil: 'domcontentloaded', timeout: 35000});
           await sleep(1400); ensureOfficial(page);
-          if (await expandSeeMoreInPage(page)) await sleep(300);
+          if (await expandSeeMoreInPage(page)) await sleep(400);
+          if (await hydrateArticleTimestampLinks(page, 6)) await sleep(300);
           const extraScan = await page.evaluate(articleScan); extraScan.currentURL = page.url();
           scan = mergeArticleScans(scan, extraScan);
         } catch (err) {
@@ -9403,4 +9632,4 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   return service;
 }
 
-module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, buildPersistentLaunchOptions, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, videosTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};
+module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, hydrateArticleTimestampLinks, clickArticleTimestampToOpenDetail, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, buildPersistentLaunchOptions, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, videosTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};

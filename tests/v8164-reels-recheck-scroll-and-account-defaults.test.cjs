@@ -20,9 +20,9 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('V8.1.64: version, videosTabURLOf, truncated Reel caption matching, and UI controls', () => {
+test('V8.1.65: version, videosTabURLOf, truncated Reel caption matching, and UI controls', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.64');
+  assert.equal(pkg.version, '8.1.65');
 
   assert.equal(
     videosTabURLOf({ id: '900000000000101', actingId: '61500000000201' }),
@@ -77,7 +77,7 @@ test('V8.1.64: version, videosTabURLOf, truncated Reel caption matching, and UI 
   assert.ok(browserSrc.includes('collectMainReelCards('), 'browser.cjs should collect Reel cards with preview text across scrolls');
 });
 
-test('V8.1.64: recheckPublishedLink scrolls sk=reels_tab past >8 recorded Reels and recovers a 5-day-old Reel by caption', async () => {
+test('V8.1.65: recheckPublishedLink scrolls sk=reels_tab past >8 recorded Reels and recovers a 5-day-old Reel by caption', async () => {
   const dir = makeTempDir('nexora-v8164-recheck-');
   const store = await openStore({ dataDir: dir });
   let service = null;

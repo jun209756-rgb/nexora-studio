@@ -36,11 +36,11 @@ async function makeWorkspace(t) {
   return { dir, store, domain };
 }
 
-test('V8.1.64: version is 8.1.64', () => {
-  assert.equal(pkg.version, '8.1.64');
+test('V8.1.65: version is 8.1.65', () => {
+  assert.equal(pkg.version, '8.1.65');
 });
 
-test('V8.1.64: isAlreadyImportedLog skips succeeded logs and retries failed/empty rows', () => {
+test('V8.1.65: isAlreadyImportedLog skips succeeded logs and retries failed/empty rows', () => {
   assert.equal(isAlreadyImportedLog(''), false);
   assert.equal(isAlreadyImportedLog('   '), false);
   assert.equal(isAlreadyImportedLog('✅ 已导入 2026-12-09 18:00 · post_1'), true);
@@ -53,7 +53,7 @@ test('V8.1.64: isAlreadyImportedLog skips succeeded logs and retries failed/empt
   assert.equal(isAlreadyImportedLog('⏸ 未导入 2026-12-09 · 其他行出错'), false);
 });
 
-test('V8.1.64: skipLogged skips already-imported rows across posts, accounts, and groups while isolating bad rows without blocking valid rows', async t => {
+test('V8.1.65: skipLogged skips already-imported rows across posts, accounts, and groups while isolating bad rows without blocking valid rows', async t => {
   const { domain, store } = await makeWorkspace(t);
 
   // Posts CSV:
@@ -126,7 +126,7 @@ test('V8.1.64: skipLogged skips already-imported rows across posts, accounts, an
   assert.equal(grpParsed.skippedRows.length, 1);
 });
 
-test('V8.1.64: parseGoogleApiDisabledError detects project-mismatch 403 and sheetCSVWithMeta falls back to public CSV', async t => {
+test('V8.1.65: parseGoogleApiDisabledError detects project-mismatch 403 and sheetCSVWithMeta falls back to public CSV', async t => {
   const rawErr = new Error('远程服务返回 HTTP 403');
   rawErr.status = 403;
   rawErr.bodyText = JSON.stringify({

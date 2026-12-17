@@ -314,7 +314,7 @@ function articleScan() {
         const blocks = [...el.querySelectorAll('div[dir="auto"],span[dir="auto"]')]
           .filter(n => scoped(el, n) && visible(n) && !n.parentElement?.closest('div[dir="auto"],span[dir="auto"]') && !n.closest('h1,h2,h3,h4,button,[role="button"],a[href],[role="toolbar"],form,[contenteditable="true"],[aria-label*="Comment" i],[aria-label*="评论"],[aria-label*="評論"]'))
           .map(n => String(n.innerText || '').trim())
-          .filter(t => t.length >= 20 && !/^(?:Like|Comment|Share|Send|Follow|Join|赞|评论|分享|发送|关注|加入|Sviđa mi se|Komentariši|Podeli)$/i.test(t));
+          .filter(t => t.length >= 6 && !/^(?:Like|Comment|Share|Send|Follow|Join|AI\s*(?:内容|內容|info)|Sponsored|赞|评论|分享|发送|关注|加入|赞助内容|公开小组|Sviđa mi se|Komentariši|Podeli|\d+\s*(?:秒|分钟|分鐘|小时|小時|天|s|m|h|d)前?)$/i.test(t));
         if (blocks.length) bodyText = blocks.slice(0, 6).join('\n');
       }
       return {index, links: anchors.map(a=>a.href), postLinks, recentPostLinks, postLinkAges, layout, hasVideo,
