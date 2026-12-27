@@ -689,7 +689,7 @@ function totpCode(secret, {timestamp = Date.now() / 1000, digits = 6} = {}) {
 // a human can clear (CAPTCHA, device approval, SMS code) does not end the
 // task: the window stays open and the loop waits for the user to finish, then
 // picks the login back up on its own.
-async function loginSequence({inspect, submitPassword, submitOtp, credentials, username, wait = delay, canceled = () => false, maxPolls = 120, maxHumanPolls = 480, clock = Date.now, progress = async () => {}}) {
+async function loginSequence({inspect, submitPassword, submitOtp, credentials, username, wait = delay, canceled = () => false, maxPolls = 120, maxHumanPolls = 1600, clock = Date.now, progress = async () => {}}) {
   let passwordSent = false, otpAttempts = 0, afterPassword = 0, afterOtp = 0, humanWaits = 0, humanNotified = false;
   for (let n = 0; n < maxPolls + humanWaits; n++) {
     if (canceled()) throw new TaskCanceled();
@@ -1025,6 +1025,9 @@ function buildPersistentLaunchOptions({ wantHeadless = false, chromiumSandbox = 
       '--enable-unsafe-swiftshader',
       '--use-mock-keychain',
       '--password-store=basic',
+      // V8.1.67: 允许在每个账号的独立浏览器里安装并使用 Chrome 插件（Playwright 默认会带 --disable-extensions）。
+      '--disable-extensions',
+      '--disable-component-extensions-with-background-pages',
     ],
     args: [
       '--window-size=1360,920',
@@ -1678,7 +1681,19 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     for (const [page] of pageRegistry) if (isPageClosed(page)) pageRegistry.delete(page);
     const runningTaskIds = new Set([...tasks.values()].filter(t => RUNNING.has(t.status)).map(t => String(t.id)));
     runningTaskIds.add(String(task?.id || ''));
-    return classifyPages(pages, {taskId: task?.id || '', jobId: task?.jobId || '', registry: pageRegistry, draftPages, runningTaskIds});
+    const classified = classifyPages(pages, {taskId: task?.id || '', jobId: task?.jobId || '', registry: pageRegistry, draftPages, runningTaskIds});
+    // V8.1.67: 任务结束时顺手清掉“没人认领的残留 Facebook / 空白标签页”（例如发布后人工查看打开的首页），
+    // 否则它们会被当作用户页，导致浏览器永远关不掉。插件页、其他网站标签页仍保留。可在配置中心关闭。
+    try {
+      if (classified && state().settings.autoCloseSweepStrayTabs !== false && classified.userPages?.length) {
+        const strayRe = /^(?:about:blank|chrome:\/\/newtab\/?|https:\/\/(?:www\.|m\.|web\.|mbasic\.)?facebook\.com(?:[\/?#].*)?)$/i;
+        const keep = [], sweep = [];
+        for (const p of classified.userPages) (strayRe.test(String(pageUrlOf(p) || '')) ? sweep : keep).push(p);
+        classified.userPages = keep;
+        classified.ownPages = [...classified.ownPages, ...sweep];
+      }
+    } catch {}
+    return classified;
   }
   function pageOwnershipSnapshot() {
     return [...pageRegistry.values()].map(e => ({taskId: e.taskId, jobId: e.jobId, accountId: e.accountId, kind: e.kind, url: pageUrlOf(e.page), closed: isPageClosed(e.page), registeredAt: e.registeredAt}));

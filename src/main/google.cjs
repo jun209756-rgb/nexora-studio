@@ -684,6 +684,44 @@ class GoogleService{
     const res=await this.sheetCSVWithMeta(value);
     return res.text;
   }
+  // V8.1.67: 列出 Google Drive 文件夹里的视频（供“批量铺帖”按文件夹自动分发到多个专页）。
+  // 需要服务账号/OAuth；文件夹必须共享给服务账号邮箱（查看者即可）。只读，不下载任何文件内容。
+  async listFolderFiles(folderLink,{kind='video',maxFiles=1000}={}){
+    const raw=String(folderLink||'').trim();
+    let id='';
+    if(/^[A-Za-z0-9_-]{10,200}$/.test(raw))id=raw;
+    else{
+      let u;try{u=new URL(raw);}catch{throw Error('请输入有效的 Google Drive 文件夹链接。');}
+      if(u.protocol!=='https:'||u.hostname!=='drive.google.com'||u.username||u.password||(u.port&&u.port!=='443'))throw Error('请输入 drive.google.com 的文件夹链接。');
+      id=u.pathname.match(/\/folders\/([A-Za-z0-9_-]+)/)?.[1]||u.searchParams.get('id')||'';
+    }
+    if(!/^[A-Za-z0-9_-]{10,200}$/.test(id))throw Error('无法识别文件夹 ID，请粘贴形如 https://drive.google.com/drive/folders/xxxx 的链接。');
+    const candidates=this._authCandidates();
+    if(!candidates.length)throw Error('读取 Drive 文件夹需要 Google 凭据：请先在配置中心导入服务账号，并把该文件夹共享给服务账号邮箱（查看者即可）。');
+    const mimeClause=kind==='image'?" and mimeType contains 'image/'":kind==='any'?" and (mimeType contains 'video/' or mimeType contains 'image/')":" and mimeType contains 'video/'";
+    const q="'"+id+"' in parents and trashed=false"+mimeClause;
+    const failures=[];
+    for(const cand of candidates){
+      try{
+        const token=await cand.getToken();
+        const files=[];
+        let pageToken='';
+        for(let guard=0;guard<20&&files.length<maxFiles;guard++){
+          const url='https://www.googleapis.com/drive/v3/files?q='+encodeURIComponent(q)+'&pageSize=200&orderBy=name&fields='+encodeURIComponent('nextPageToken,files(id,name,mimeType,size)')+'&supportsAllDrives=true&includeItemsFromAllDrives=true'+(pageToken?'&pageToken='+encodeURIComponent(pageToken):'');
+          const data=await this._jsonRequest(url,{hosts:GOOGLE,headers:{Authorization:'Bearer '+token}});
+          for(const f of data.files||[])if(f?.id&&f?.name)files.push({id:String(f.id),name:String(f.name),mime:String(f.mimeType||''),size:Number(f.size)||0,url:'https://drive.google.com/file/d/'+f.id+'/view'});
+          pageToken=data.nextPageToken||'';
+          if(!pageToken)break;
+        }
+        files.sort((a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true,sensitivity:'base'}));
+        return {folderId:id,files:files.slice(0,maxFiles),authSource:cand.source};
+      }catch(error){
+        failures.push({cand,error});
+      }
+    }
+    const primaryFail=failures.find(f=>f.cand.source==='service_account')||failures[failures.length-1];
+    throw classifyGoogleError(primaryFail.error,'读取 Drive 文件夹',{projectId:primaryFail.cand.projectId,source:primaryFail.cand.source});
+  }
   async uploadThumbnail(bytes,name,mime,folder){
     const id=String(folder).match(/\/folders\/([\w-]+)/)?.[1]||String(folder).trim();if(!/^[\w-]{10,200}$/.test(id))throw Error('缩略图文件夹 ID 无效');
     const candidates=this._authCandidates();

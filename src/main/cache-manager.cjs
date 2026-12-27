@@ -368,13 +368,56 @@ function cleanOrphanedCache({
   };
 }
 
+// V8.1.67: 只清理某一个账号“浏览器缓存”（网页缓存/代码缓存/GPU 缓存/Service Worker 缓存），
+// 绝不碰 Cookies、Local Storage、IndexedDB、Preferences 与 Extensions —— 登录状态与已装插件全部保留。
+const ACCOUNT_BROWSER_CACHE_SUBPATHS = [
+  'Default/Cache',
+  'Default/Code Cache',
+  'Default/GPUCache',
+  'Default/DawnCache',
+  'Default/Media Cache',
+  'Default/Service Worker/CacheStorage',
+  'Default/Service Worker/ScriptCache',
+  'GrShaderCache',
+  'ShaderCache',
+  'GraphiteDawnCache',
+  'DawnCache',
+  'component_crx_cache',
+];
+function clearAccountBrowserCache({ dataDir, accountId, profilePathFn }) {
+  if (!dataDir || !accountId || typeof profilePathFn !== 'function') throw new Error('缺少账号或目录信息。');
+  const root = path.resolve(profilePathFn(dataDir, accountId));
+  if (!isStrictChildPath(path.join(dataDir, 'profiles'), root) && !isStrictChildPath(dataDir, root)) throw new Error('账号浏览器目录不在数据目录内，已拒绝清理。');
+  const removed = [], skipped = [];
+  let freedBytes = 0;
+  for (const rel of ACCOUNT_BROWSER_CACHE_SUBPATHS) {
+    const target = path.join(root, ...rel.split('/'));
+    if (!isStrictChildPath(root, target)) { skipped.push({ rel, reason: 'outside-root' }); continue; }
+    let lst;
+    try { lst = fs.lstatSync(target); } catch { continue; }
+    if (lst.isSymbolicLink()) { skipped.push({ rel, reason: 'symlink' }); continue; }
+    if (!lst.isDirectory()) continue;
+    const usage = dirDiskUsage(target);
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+      freedBytes += usage.bytes;
+      removed.push(rel);
+    } catch (error) {
+      skipped.push({ rel, reason: String(error?.message || error).slice(0, 120) });
+    }
+  }
+  return { accountId, root, removed, skipped, freedBytes };
+}
+
 module.exports = {
   SHA256_RE,
   MEDIA_FILE_RE,
   ACCOUNT_PROFILE_DIR_RE,
+  ACCOUNT_BROWSER_CACHE_SUBPATHS,
   collectActiveMediaIds,
   collectActiveProfileDirNames,
   dirDiskUsage,
   scanCache,
   cleanOrphanedCache,
+  clearAccountBrowserCache,
 };

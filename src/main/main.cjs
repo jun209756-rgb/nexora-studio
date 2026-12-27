@@ -16,7 +16,7 @@ const {AIService}=require('./ai.cjs');
 const {createBrowserService,profilePath,findChromeExecutable}=require('./browser.cjs');
 const {defaultChromeUserDataDir,listChromeProfiles,importChromeProfileToAccount}=require('./chrome-profiles.cjs');
 const {parseFacebookCookies}=require('./cookie-import.cjs');
-const {scanCache,cleanOrphanedCache}=require('./cache-manager.cjs');
+const {scanCache,cleanOrphanedCache,clearAccountBrowserCache}=require('./cache-manager.cjs');
 const {createScheduler}=require('./scheduler.cjs');
 const {createLogger}=require('./logger.cjs');
 const {diagnosticText}=require('./diagnostics.cjs');
@@ -972,6 +972,18 @@ async function dispatch(method,p){
     case 'sheet-auto:cancel':return sheetAutomation.cancelItem(p||{});
     case 'sheet-auto:clear-finished':return sheetAutomation.clearFinished();
     case 'sheet-auto:status':return sheetAutomation?.getStatus()||null;
+    case 'sheet-auto:quick-create':return sheetAutomation.quickCreatePages(p||{});
+    case 'sheet-auto:fleet-preview':return operation('fleet-preview',()=>sheetAutomation.previewFleet(p||{}));
+    case 'sheet-auto:fleet-launch':return operation('fleet-launch',()=>sheetAutomation.launchFleet(p||{}));
+    case 'accounts:clear-browser-cache':{
+      const aid=String(p.id||'').trim();
+      if(!aid||!store.read().accounts.some(a=>a.id===aid))throw Error('账号不存在。');
+      if(browser.isAccountBusy?.(aid))throw Error('该账号正在执行浏览器任务，请等任务结束后再清理缓存。');
+      try{await browser.closeAccount(aid);}catch{}
+      const res=clearAccountBrowserCache({dataDir,accountId:aid,profilePathFn:profilePath});
+      logger.info('已清理账号浏览器缓存（保留登录与插件）',JSON.stringify({accountId:aid,removed:res.removed.length,freedBytes:res.freedBytes}));
+      return res;
+    }
     case 'sheet-auto:template:save':{
       const kind=p.kind==='autoPost'?'autoPost':'pageCreate';
       const defaultName=kind==='autoPost'?'NexoraStudio-自动发帖任务模板.csv':'NexoraStudio-排队建专页模板.csv';

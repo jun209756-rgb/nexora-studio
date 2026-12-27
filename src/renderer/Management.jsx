@@ -643,7 +643,7 @@ export function AccountsView({query='',openModal}) {
                   <div className="row wrap" style={{gap:6}}>
                     <Button icon="play" variant="small primary" disabled={!!task} onClick={()=>run('accounts:login',{id:account.id},'已启动账号验证')}>{task?'进行中':'登录验证'}</Button>
                     <Button icon="globe" variant="small ghost" onClick={()=>run('accounts:open',{id:account.id,url:'https://www.facebook.com/'})}>浏览器</Button>
-                    <IconButton icon="folder" label="打开账号配置目录" onClick={()=>run('accounts:reveal-profile',{id:account.id},'已在文件管理器中打开账号配置目录')}/>
+                    <IconButton icon="folder" label="打开账号配置目录" onClick={()=>run('accounts:reveal-profile',{id:account.id},'已在文件管理器中打开账号配置目录')}/><IconButton icon="refresh" label="清理此账号的浏览器缓存（保留登录状态与已装插件）" onClick={async()=>{if(await confirm('清理「'+account.name+'」的浏览器缓存？\n只清网页/代码/GPU 缓存，不会退出登录，也不会删除你装的插件；该账号的浏览器窗口会先关闭。',{confirmLabel:'清理缓存'}))run('accounts:clear-browser-cache',{id:account.id},'已清理该账号的浏览器缓存');}}/>
                     <IconButton icon="lock" label="导入 Facebook Cookie（免重登）" onClick={()=>setChromeImportTarget({open:true,account})}/>
                     <IconButton icon="edit" label="编辑账号和凭据" onClick={()=>openModal({type:'account',entity:account})}/>
                     <IconButton icon="refresh" label="刷新账号头像" onClick={()=>syncAvatars('accounts',[account.id])}/>

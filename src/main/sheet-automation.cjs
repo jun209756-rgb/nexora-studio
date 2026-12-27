@@ -214,6 +214,8 @@ function normalizePageCreateJob(raw = {}) {
     avatarUrl: sanitizeHttpOrDrive(r.avatarUrl),
     coverUrl: sanitizeHttpOrDrive(r.coverUrl),
     note: text(r.note).slice(0, 200),
+    batchTag: text(r.batchTag).slice(0, 60),
+    source: ['sheet', 'quick'].includes(r.source) ? r.source : 'sheet',
     status,
     taskId: text(r.taskId).slice(0, 160),
     pageId: text(r.pageId).slice(0, 40),
@@ -259,6 +261,10 @@ function normalizeAutoPostItem(raw = {}) {
     scheduledTimeInput: text(r.scheduledTimeInput).slice(0, 80),
     group: text(r.group).slice(0, 40),
     note: text(r.note).slice(0, 240),
+    fleetId: text(r.fleetId).slice(0, 80),
+    fileName: text(r.fileName).slice(0, 200),
+    allowRepeat: r.allowRepeat === true,
+    source: ['sheet', 'fleet'].includes(r.source) ? r.source : (text(r.fleetId) ? 'fleet' : 'sheet'),
     postId: text(r.postId).slice(0, 160),
     jobId: text(r.jobId).slice(0, 160),
     status,
@@ -456,6 +462,46 @@ function pageCreateTemplateCSV() {
 function autoPostTemplateCSV() {
   const { toCSV } = require('./imports.cjs');
   return toCSV([AUTO_POST_TEMPLATE_SAMPLE], AUTO_POST_TEMPLATE_HEADERS);
+}
+
+// 自动给建页任务挑账号：优先未受限/未暂停/已验证、当前排队建页最少的母号（表格「所属账号」留空时用）。
+function pickAutoAccount(full, auto, extraJobs = []) {
+  const paused = auto?.pausedAccounts || {};
+  const eligible = (full?.accounts || []).filter(a => a
+    && a.cooldown !== true
+    && !['account_restricted', 'disabled', 'banned'].includes(String(a.status || ''))
+    && !paused[a.id]);
+  if (!eligible.length) return null;
+  const load = new Map(eligible.map(a => [a.id, 0]));
+  for (const j of [...(auto?.pageCreateJobs || []), ...extraJobs]) {
+    if (load.has(j.accountId) && ['queued', 'running'].includes(j.status)) load.set(j.accountId, load.get(j.accountId) + 1);
+  }
+  eligible.sort((a, b) => (load.get(a.id) - load.get(b.id)) || ((b.status === 'verified' ? 1 : 0) - (a.status === 'verified' ? 1 : 0)));
+  return eligible[0];
+}
+
+// 批量铺帖分配（纯函数，可单测）：
+//   split：文件夹里每个视频只发一次，轮流分给各专页（适合“铺量”）；
+//   same ：每个专页都发同样的前 K 个视频（适合“同内容对比各专页效果”，需要允许重复发布）。
+function planFleet({ files = [], targets = [], perPage = 0, mode = 'split', startMs = Date.now(), staggerMinutes = 3 } = {}) {
+  const N = targets.length;
+  const per = clampInt(perPage, 0, 200, 0);
+  const stagger = clampInt(staggerMinutes, 0, 240, 3) * 60000;
+  const plan = targets.map((t, i) => ({ target: t, startMs: startMs + i * stagger, files: [] }));
+  const warnings = [];
+  if (!N) return { plan, warnings: ['请至少选择一个专页。'], total: 0 };
+  if (!files.length) return { plan, warnings: ['文件夹里没有可用的视频（请确认已共享给服务账号邮箱）。'], total: 0 };
+  if (mode === 'same') {
+    const k = per > 0 ? Math.min(per, files.length) : Math.min(files.length, 20);
+    if (per > files.length) warnings.push(`文件夹只有 ${files.length} 个视频，每个专页发 ${k} 个。`);
+    for (const p of plan) p.files = files.slice(0, k);
+  } else {
+    const limit = per > 0 ? Math.min(files.length, N * per) : files.length;
+    if (per > 0 && files.length < N * per) warnings.push(`视频不足：${N} 个专页 × 每个 ${per} 条需要 ${N * per} 个视频，实际只有 ${files.length} 个，将均分。`);
+    files.slice(0, limit).forEach((f, i) => plan[i % N].files.push(f));
+    if (limit < N) warnings.push(`视频（${limit}）比专页（${N}）少，有 ${N - limit} 个专页分不到视频。`);
+  }
+  return { plan, warnings, total: plan.reduce((n, p) => n + p.files.length, 0) };
 }
 
 function createSheetAutomation({
@@ -742,6 +788,20 @@ function createSheetAutomation({
         }
         return { ok: true, waiting: true };
       }
+      const failedCreate = auto.pageCreateJobs.find(j =>
+        ['paused', 'failed'].includes(j.status)
+        && j.name && j.name.trim().toLowerCase() === item.targetPageQuery.trim().toLowerCase()
+      );
+      if (failedCreate) {
+        const waitMsg = `专页「${item.targetPageQuery}」建页${failedCreate.status === 'paused' ? '已暂停' : '失败'}（${failedCreate.error || '请到建专页队列处理'}），处理并重试建页后会自动继续发帖`;
+        if (item.status !== 'waiting_page' || item.error !== waitMsg) {
+          store.update('发帖等待专页建页恢复', s => {
+            const it = s.sheetAutomation.autoPostItems.find(x => x.id === itemId);
+            if (it) { it.status = 'waiting_page'; it.error = waitMsg.slice(0, 400); it.writebackStatus = 'pending'; it.updatedAt = new Date(clock()).toISOString(); }
+          });
+        }
+        return { ok: true, waiting: true };
+      }
       store.update('表格发帖未找到目标专页', s => {
         const it = s.sheetAutomation.autoPostItems.find(x => x.id === itemId);
         if (it) {
@@ -820,11 +880,12 @@ function createSheetAutomation({
         whatsappButton: item.whatsappButton === true,
         note: item.note || `来自自动发帖表格第 ${item.sheetRow} 行`,
       };
-      const [savedPost] = domain.importEntities('posts', [postInput]);
+      const presetPost = item.postId ? full.posts.find(p => p.id === item.postId) : null;
+      const [savedPost] = presetPost ? [presetPost] : domain.importEntities('posts', [postInput]);
       if (!savedPost?.id) throw new Error('未能创建帖文库条目');
 
       // 2. 尝试预同步视频与封面到本地缓存（失败不阻塞，发布前仍会自动兜底同步）
-      if (media && typeof media.ensurePost === 'function') {
+      if (!item.fleetId && media && typeof media.ensurePost === 'function') {
         try { await media.ensurePost(savedPost.id); } catch (syncErr) {
           logger?.warn?.('表格自动发帖预缓存素材警告', JSON.stringify({ itemId, postId: savedPost.id, error: String(syncErr?.message || syncErr).slice(0, 200) }));
         }
@@ -838,6 +899,7 @@ function createSheetAutomation({
           target: '@page',
           account: primaryAcc.id,
           accounts: accountIds,
+          ...(item.allowRepeat ? { allowRepeat: true } : {}),
         }],
         startAt: scheduledIso,
         mode: 'automatic',
@@ -930,7 +992,7 @@ function createSheetAutomation({
         errored++;
         continue;
       }
-      const acc = resolveAccountFromCell(accountCell, full.accounts);
+      const acc = accountCell ? resolveAccountFromCell(accountCell, full.accounts) : pickAutoAccount(full, auto, toAdd);
       if (!acc) {
         toAdd.push(normalizePageCreateJob({
           sheetUrl, sheetRow, rowKey,
@@ -942,7 +1004,7 @@ function createSheetAutomation({
           coverUrl: sanitizeHttpOrDrive(item.coverUrl),
           note: text(item.note),
           status: 'failed',
-          error: accountCell ? `未在软件账号管理中找到所属账号「${accountCell}」` : '缺少「所属账号」，请填写已导入的账号名称 / 邮箱 / FB ID',
+          error: accountCell ? `未在软件账号管理中找到所属账号「${accountCell}」` : '软件里暂无可用账号（均未登录验证、受限或已暂停建页），请先登录账号',
           writebackStatus: 'pending',
         }));
         errored++;
@@ -1159,6 +1221,7 @@ function createSheetAutomation({
               actingId,
               ...(res.avatarMediaId ? { avatarMedia: res.avatarMediaId } : {}),
               createdByAccount: job.accountId,
+              ...(job.batchTag ? { batchTag: job.batchTag } : {}),
               createdAt: existsIdx >= 0 ? (s.pages[existsIdx].createdAt || nowIso) : nowIso,
             };
             if (existsIdx >= 0) s.pages[existsIdx] = pageRow;
@@ -1323,16 +1386,14 @@ function createSheetAutomation({
       const synced = syncJobOutcomes();
       if (synced > 0) await flushPendingWritebacks().catch(() => {});
 
-      if (!auto.settings.enabled) return;
-
-      // 派发到冷却时间的排队建专页任务
+      // 批量建页 / 批量铺帖不依赖 Google 表格，始终推进（定时巡检开关只管“读表格”）
       dispatchDuePageCreateJobs();
-
-      // 推进 waiting_page / queued 发帖行
-      const pendingPosts = getAutoState().auto.autoPostItems.filter(it => ['queued', 'waiting_page'].includes(it.status));
+      const pendingPosts = getAutoState().auto.autoPostItems.filter(it => ['queued', 'waiting_page'].includes(it.status)).slice(0, 25);
       for (const it of pendingPosts) {
         await processAutoPostItem(it.id).catch(() => {});
       }
+
+      if (!auto.settings.enabled) return;
 
       // 到达巡检周期则自动拉取 Google 表格新行
       const lastPollMs = Date.parse(auto.settings.lastPollAt || '');
@@ -1347,6 +1408,171 @@ function createSheetAutomation({
     } finally {
       ticking = false;
     }
+  }
+
+  // ===== V8.1.67 一步式批量建专页：粘贴专页名字（每行一个）→ 自动分给多个母号排队建 =====
+  function quickCreatePages({ names = [], accountIds = [], category = '', bio = '', avatarUrl = '', coverUrl = '', batchTag = '' } = {}) {
+    const { full, auto } = getAutoState();
+    const rawNames = Array.isArray(names) ? names : String(names || '').split(/\r?\n/);
+    const cleanNames = [...new Set(rawNames.map(n => text(n).replace(/\s+/g, ' ')).filter(Boolean))].slice(0, 500);
+    if (!cleanNames.length) throw new Error('请至少输入一个专页名称（每行一个）。');
+    const wanted = new Set((Array.isArray(accountIds) ? accountIds : []).map(text).filter(Boolean));
+    const pool = { ...full, accounts: wanted.size ? full.accounts.filter(a => wanted.has(a.id)) : full.accounts };
+    if (!pickAutoAccount(pool, auto)) throw new Error('没有可用的 Facebook 账号：请先登录账号，或检查账号是否受限 / 已因限频暂停建页。');
+
+    const taken = new Set();
+    for (const p of full.pages) { if (p.name) taken.add(p.name.trim().toLowerCase()); if (p.fbName) taken.add(String(p.fbName).trim().toLowerCase()); }
+    for (const j of auto.pageCreateJobs) if (j.name && ['queued', 'running', 'succeeded', 'paused'].includes(j.status)) taken.add(j.name.trim().toLowerCase());
+
+    const tag = text(batchTag).slice(0, 60) || `批量建页 ${dayKeyInZone(full.settings?.timezone || 'UTC', clock())}`;
+    const added = [], skipped = [], perAccount = {};
+    const extra = [];
+    const avUrl = sanitizeHttpOrDrive(avatarUrl), cvUrl = sanitizeHttpOrDrive(coverUrl);
+    for (const [i, name] of cleanNames.entries()) {
+      if (taken.has(name.toLowerCase())) { skipped.push({ name, reason: '同名专页已存在或已在建页队列中' }); continue; }
+      const acc = pickAutoAccount(pool, auto, extra);
+      if (!acc) { skipped.push({ name, reason: '没有可用账号' }); continue; }
+      const job = normalizePageCreateJob({
+        sheetUrl: '', sheetRow: 2, rowKey: `quick:${clock()}:${i}:${name}`.slice(0, 240),
+        accountId: acc.id, accountLabel: acc.name || acc.email || acc.id,
+        name, category: text(category), bio: String(bio || '').slice(0, 500),
+        avatarUrl: avUrl, coverUrl: cvUrl, batchTag: tag, source: 'quick',
+        status: 'queued', writebackStatus: '',
+      });
+      extra.push(job); added.push(job); taken.add(name.toLowerCase());
+      perAccount[acc.id] = (perAccount[acc.id] || 0) + 1;
+    }
+    if (added.length) {
+      store.update('批量加入建专页队列', s => {
+        s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
+        s.sheetAutomation.pageCreateJobs.push(...added);
+      });
+      logHistory('info', 'page-create', `批量加入 ${added.length} 个专页到建页队列（批次：${tag}），分配给 ${Object.keys(perAccount).length} 个母号`);
+      emit();
+      setImmediate(() => { if (!closed) try { dispatchDuePageCreateJobs(); } catch {} });
+    }
+    const dailyLimit = auto.settings.pageCreateDailyLimitPerAccount;
+    const maxPer = Math.max(0, ...Object.values(perAccount));
+    return {
+      ok: true, added: added.length, skipped, batchTag: tag,
+      perAccount: Object.entries(perAccount).map(([id, count]) => ({ id, name: full.accounts.find(a => a.id === id)?.name || id, count })),
+      estimateDays: maxPer ? Math.ceil(maxPer / dailyLimit) : 0,
+      dailyLimit,
+    };
+  }
+
+  // ===== V8.1.67 批量铺帖：指定 Drive 文件夹 → 一次性分发到多个专页（含还在建的专页） =====
+  function resolveFleetTargets(full, auto, rawTargets) {
+    const out = [];
+    const seen = new Set();
+    for (const t of (Array.isArray(rawTargets) ? rawTargets : []).slice(0, 300)) {
+      if (t?.pageId) {
+        const page = full.pages.find(p => p.id === String(t.pageId));
+        if (!page || seen.has('p:' + page.id)) continue;
+        seen.add('p:' + page.id);
+        const bound = full.bindings.find(b => String(b.page) === page.id);
+        const acc = bound ? full.accounts.find(a => a.id === bound.account) : null;
+        out.push({ key: 'p:' + page.id, name: page.name, pageId: page.id, pending: false, accountName: acc ? (acc.name || acc.email || acc.id) : '' });
+      } else if (t?.pendingName) {
+        const name = text(t.pendingName);
+        const job = auto.pageCreateJobs.find(j => j.name && j.name.trim().toLowerCase() === name.toLowerCase() && j.status !== 'canceled');
+        if (!name || !job || seen.has('n:' + name.toLowerCase())) continue;
+        seen.add('n:' + name.toLowerCase());
+        out.push({ key: 'n:' + name.toLowerCase(), name, pageId: '', pending: true, accountName: job.accountLabel || '' });
+      }
+    }
+    return out;
+  }
+
+  function usedDriveIds(full, auto) {
+    const ids = new Set();
+    const grab = v => { const m = String(v || '').match(/\/d\/([A-Za-z0-9_-]{10,})/) || String(v || '').match(/^([A-Za-z0-9_-]{10,200})$/); if (m) ids.add(m[1]); };
+    for (const it of auto.autoPostItems) if (!['canceled', 'failed'].includes(it.status)) grab(it.driveUrl);
+    const reservedPosts = new Set([...full.jobs.filter(j => j.status !== 'canceled').map(j => j.post), ...full.records.map(r => r.post)]);
+    for (const p of full.posts) if (reservedPosts.has(p.id)) grab(p.drive);
+    return ids;
+  }
+
+  async function buildFleetPlan(opts = {}) {
+    const { full, auto } = getAutoState();
+    if (typeof google?.listFolderFiles !== 'function') throw new Error('当前版本不支持读取 Drive 文件夹。');
+    const listing = await google.listFolderFiles(opts.folderUrl, { kind: 'video' });
+    const mode = opts.mode === 'same' ? 'same' : 'split';
+    const targets = resolveFleetTargets(full, auto, opts.targets);
+    if (!targets.length) throw new Error('请至少选择一个专页。');
+    let files = listing.files;
+    let usedSkipped = 0;
+    if (mode === 'split' && opts.skipUsed !== false) {
+      const used = usedDriveIds(full, auto);
+      const before = files.length;
+      files = files.filter(f => !used.has(f.id));
+      usedSkipped = before - files.length;
+    }
+    const delay = clampInt(opts.startDelayMinutes, 0, 1440, 5);
+    const startMs = clock() + delay * 60000;
+    const plan = planFleet({ files, targets, perPage: opts.perPage, mode, startMs, staggerMinutes: opts.staggerMinutes });
+    if (!files.length && usedSkipped > 0) plan.warnings = [`文件夹里的 ${usedSkipped} 个视频都已经排过帖了，没有新视频可分发（已自动跳过，避免重复发布）。`];
+    return { full, auto, listing, mode, targets, files, usedSkipped, plan, startMs };
+  }
+
+  async function previewFleet(opts = {}) {
+    const b = await buildFleetPlan(opts);
+    return {
+      ok: true,
+      folderId: b.listing.folderId,
+      totalFiles: b.listing.files.length,
+      usedSkipped: b.usedSkipped,
+      mode: b.mode,
+      total: b.plan.total,
+      warnings: b.plan.warnings,
+      pages: b.plan.plan.map(p => ({
+        key: p.target.key, name: p.target.name, pageId: p.target.pageId, pending: p.target.pending,
+        accountName: p.target.accountName, count: p.files.length,
+        startAt: new Date(p.startMs).toISOString(),
+        sample: p.files.slice(0, 4).map(f => f.name),
+      })),
+    };
+  }
+
+  async function launchFleet(opts = {}) {
+    const b = await buildFleetPlan(opts);
+    if (!b.plan.total) throw new Error(b.plan.warnings[0] || '没有可分发的视频。');
+    const fleetId = 'fleet_' + crypto.randomUUID().slice(0, 12);
+    const tz = b.full.settings?.timezone || 'UTC';
+    const label = text(opts.label).slice(0, 40) || `批量铺帖 ${dayKeyInZone(tz, clock())}`;
+    const aiLabel = opts.fbAiLabel === undefined ? b.auto.settings.defaultFbAiLabel !== false : opts.fbAiLabel === true;
+    const publishMode = opts.publishMode === 'video' ? 'video' : 'reels';
+    const existingKeys = new Set(b.auto.autoPostItems.filter(it => !['canceled', 'failed'].includes(it.status)).map(it => `${it.pageId || it.targetPageQuery.toLowerCase()}|${it.driveUrl}`));
+    const items = [];
+    let duplicates = 0;
+    for (const p of b.plan.plan) {
+      for (const f of p.files) {
+        const dupKey = `${p.target.pageId || p.target.name.toLowerCase()}|${f.url}`;
+        if (existingKeys.has(dupKey)) { duplicates++; continue; }
+        existingKeys.add(dupKey);
+        items.push(normalizeAutoPostItem({
+          sheetUrl: '', sheetRow: 2, rowKey: `${fleetId}:${p.target.key}:${f.id}`,
+          targetPageQuery: p.target.name, pageId: p.target.pageId, pageName: p.target.name,
+          driveUrl: f.url, fileName: f.name,
+          caption: String(opts.caption || ''), zh: '',
+          publishMode, fbAiLabel: aiLabel,
+          scheduledTimeInput: new Date(p.startMs).toISOString(),
+          group: label, note: `批量铺帖：${f.name}`.slice(0, 240),
+          fleetId, source: 'fleet', allowRepeat: b.mode === 'same',
+          status: p.target.pending ? 'waiting_page' : 'queued',
+          writebackStatus: '',
+        }));
+      }
+    }
+    if (!items.length) throw new Error('所选专页与视频都已在队列里（重复提交已自动拦截）。');
+    store.update('创建批量铺帖任务', s => {
+      s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
+      s.sheetAutomation.autoPostItems.push(...items);
+    });
+    logHistory('info', 'fleet', `批量铺帖 ${fleetId}：${b.plan.plan.length} 个专页 × 共 ${items.length} 条视频（${b.mode === 'same' ? '每个专页发同样内容' : '视频轮流分给各专页'}）`);
+    emit();
+    setImmediate(() => { if (!closed) tick().catch(() => {}); });
+    return { ok: true, fleetId, created: items.length, pages: b.plan.plan.length, duplicates, warnings: b.plan.warnings, label };
   }
 
   function saveSettings(patch = {}) {
@@ -1446,8 +1672,8 @@ function createSheetAutomation({
     store.update('清理已完成的表格自动化队列历史', s => {
       s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
       const before = s.sheetAutomation.pageCreateJobs.length + s.sheetAutomation.autoPostItems.length;
-      s.sheetAutomation.pageCreateJobs = s.sheetAutomation.pageCreateJobs.filter(j => !(j.status === 'canceled' || (j.status === 'succeeded' && j.writebackStatus === 'done')));
-      s.sheetAutomation.autoPostItems = s.sheetAutomation.autoPostItems.filter(it => !(it.status === 'canceled' || (it.status === 'posted' && it.writebackStatus === 'done')));
+      s.sheetAutomation.pageCreateJobs = s.sheetAutomation.pageCreateJobs.filter(j => !(j.status === 'canceled' || (j.status === 'succeeded' && (j.writebackStatus === 'done' || !j.sheetUrl))));
+      s.sheetAutomation.autoPostItems = s.sheetAutomation.autoPostItems.filter(it => !(it.status === 'canceled' || (it.status === 'posted' && (it.writebackStatus === 'done' || !it.sheetUrl))));
       removed = before - (s.sheetAutomation.pageCreateJobs.length + s.sheetAutomation.autoPostItems.length);
     });
     emit();
@@ -1456,8 +1682,8 @@ function createSheetAutomation({
 
   function getStatus() {
     const { full, auto } = getAutoState();
-    const pendingWritebacks = auto.pageCreateJobs.filter(j => j.writebackStatus === 'pending').length
-      + auto.autoPostItems.filter(it => it.writebackStatus === 'pending').length;
+    const pendingWritebacks = auto.pageCreateJobs.filter(j => j.writebackStatus === 'pending' && j.sheetUrl).length
+      + auto.autoPostItems.filter(it => it.writebackStatus === 'pending' && it.sheetUrl).length;
     return {
       enabled: auto.settings.enabled,
       polling,
@@ -1522,6 +1748,9 @@ function createSheetAutomation({
     processAutoPostItem,
     onBrowserTaskDone,
     saveSettings,
+    quickCreatePages,
+    previewFleet,
+    launchFleet,
     resumeAccount,
     retryItem,
     cancelItem,
@@ -1552,5 +1781,7 @@ module.exports = {
   resolvePageFromCell,
   pageCreateTemplateCSV,
   autoPostTemplateCSV,
+  planFleet,
+  pickAutoAccount,
   createSheetAutomation,
 };

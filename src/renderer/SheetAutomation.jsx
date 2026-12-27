@@ -8,6 +8,7 @@ import {
   Note,
   Empty,
   Icon,
+  Avatar,
 } from './ui.jsx';
 import { displayDateTime } from './time.mjs';
 
@@ -56,11 +57,245 @@ function statusMeta(status) {
   }
 }
 
-function writebackMeta(wb) {
+function writebackMeta(wb, hasSheet = true) {
+  if (!hasSheet) return { label: '无需回填表格', tone: '' };
   if (wb === 'done') return { label: '已回填表格', tone: 'green' };
   if (wb === 'pending') return { label: '排队回填中', tone: 'orange' };
   if (wb === 'failed') return { label: '回填待重试', tone: 'red' };
   return { label: '未回填', tone: '' };
+}
+
+const BAD_ACCOUNT_STATUS = ['account_restricted', 'disabled', 'banned'];
+
+// ① 一步批量建专页：粘贴专页名字（每行一个），自动分给多个母号排队建，不用先填表格。
+function QuickCreateCard({ state, auto, call, notify }) {
+  const [names, setNames] = useState('');
+  const [category, setCategory] = useState('');
+  const [bio, setBio] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [tag, setTag] = useState('');
+  const [picked, setPicked] = useState(null); // null = 自动使用全部可用账号
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const usable = (state.accounts || []).filter(a => a.cooldown !== true && !BAD_ACCOUNT_STATUS.includes(String(a.status || '')));
+  const selectedIds = picked ?? usable.map(a => a.id);
+  const nameList = names.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const daily = auto.settings?.pageCreateDailyLimitPerAccount || 2;
+  const estDays = nameList.length && selectedIds.length ? Math.ceil(nameList.length / selectedIds.length / daily) : 0;
+  const toggle = id => setPicked(prev => {
+    const base = prev ?? usable.map(a => a.id);
+    return base.includes(id) ? base.filter(x => x !== id) : [...base, id];
+  });
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const res = await call('sheet-auto:quick-create', { names: nameList, accountIds: picked ?? [], category, bio, avatarUrl, coverUrl, batchTag: tag });
+      const skip = res.skipped?.length ? `，${res.skipped.length} 个已存在/重复已跳过` : '';
+      notify(`已加入 ${res.added} 个专页到建页队列（批次：${res.batchTag}）${skip}；预计约 ${res.estimateDays} 天建完`);
+      setNames('');
+    } catch (e) { notify(e.message || '加入建页队列失败', 'error'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card title="① 批量建专页：粘贴名字就行" description="每行一个专页名称，软件自动平均分给你勾选的母号，按「每号每天上限 + 冷却间隔」排队建；建好自动入库并绑定该母号权限。">
+      <div className="stack" style={{ gap: 12 }}>
+        <textarea className="input sa-textarea" rows={6} placeholder={'每行一个专页名称，例如：\nMorning Light Studio\nDaily Short Clips\nSunny Reels Hub'} value={names} onChange={e => setNames(e.target.value)} />
+        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+          <strong style={{ fontSize: 12 }}>使用这些母号建页：</strong>
+          <Button variant="small ghost" onClick={() => setPicked(null)}>全部可用（{usable.length}）</Button>
+          <Button variant="small ghost" onClick={() => setPicked([])}>清空</Button>
+        </div>
+        <div className="sa-chip-list">
+          {usable.length === 0 && <span className="muted">还没有可用账号，请先到「账号管理」登录。</span>}
+          {usable.map(a => (
+            <label key={a.id} className={`sa-chip ${selectedIds.includes(a.id) ? 'on' : ''}`}>
+              <input type="checkbox" checked={selectedIds.includes(a.id)} onChange={() => toggle(a.id)} />
+              <span>{a.name || a.email || a.id}</span>
+            </label>
+          ))}
+        </div>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <Button variant="small ghost" onClick={() => setMore(v => !v)}>{more ? '收起可选资料' : '展开可选资料（类别 / 简介 / 头像 / 封面 / 批次名）'}</Button>
+        </div>
+        {more && (
+          <div className="sa-policy-grid">
+            <label className="field"><span>专页类别（留空=数字创作者）</span><input value={category} onChange={e => setCategory(e.target.value)} placeholder="数字创作者" /></label>
+            <label className="field"><span>批次名（方便按批次对比效果）</span><input value={tag} onChange={e => setTag(e.target.value)} placeholder="例如 12月测试批" /></label>
+            <label className="field"><span>头像链接（Google Drive，可选，所有专页共用）</span><input value={avatarUrl} onChange={e => setAvatarUrl(e.target.value)} placeholder="https://drive.google.com/file/d/..." /></label>
+            <label className="field"><span>封面链接（Google Drive，可选）</span><input value={coverUrl} onChange={e => setCoverUrl(e.target.value)} placeholder="https://drive.google.com/file/d/..." /></label>
+            <label className="field" style={{ gridColumn: '1 / -1' }}><span>简介（可选）</span><input value={bio} onChange={e => setBio(e.target.value)} placeholder="一句话介绍" /></label>
+          </div>
+        )}
+        <div className="row wrap" style={{ justifyContent: 'space-between', gap: 10 }}>
+          <small className="muted">
+            {nameList.length ? `共 ${nameList.length} 个专页 · ${selectedIds.length} 个母号 · 每号每天最多建 ${daily} 个 → 预计约 ${estDays} 天建完（建页过快容易被 Facebook 限制，宁慢勿快）` : '输入名称后这里会显示预计耗时'}
+          </small>
+          <Button variant="primary" icon="plus" disabled={busy || !nameList.length || !selectedIds.length} onClick={submit}>{busy ? '加入中…' : `加入建页队列（${nameList.length}）`}</Button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+// ② 批量铺帖：指定一个 Drive 文件夹 + 勾选多个专页（含还在建的）→ 自动把视频分发下去，不用进每个专页排帖。
+function FleetCard({ state, auto, call, notify, confirm, navigate }) {
+  const [folderUrl, setFolderUrl] = useState('');
+  const [mode, setMode] = useState('split');
+  const [perPage, setPerPage] = useState(3);
+  const [stagger, setStagger] = useState(3);
+  const [delay, setDelay] = useState(5);
+  const [caption, setCaption] = useState('');
+  const [publishMode, setPublishMode] = useState('reels');
+  const [aiLabel, setAiLabel] = useState(true);
+  const [picked, setPicked] = useState([]);
+  const [search, setSearch] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState('');
+
+  const targets = useMemo(() => {
+    const list = [];
+    const names = new Set();
+    for (const p of state.pages || []) {
+      const bound = (state.bindings || []).find(b => String(b.page) === p.id);
+      const acc = bound ? (state.accounts || []).find(a => a.id === bound.account) : null;
+      list.push({ key: 'p:' + p.id, name: p.name, pageId: p.id, pending: false, entity: p, accountName: acc ? (acc.name || acc.email || acc.id) : '', tag: p.batchTag || '' });
+      names.add(String(p.name || '').trim().toLowerCase());
+    }
+    for (const j of auto.pageCreateJobs || []) {
+      if (['canceled', 'succeeded'].includes(j.status)) continue;
+      const low = String(j.name || '').trim().toLowerCase();
+      if (!low || names.has(low)) continue;
+      names.add(low);
+      list.push({ key: 'n:' + low, name: j.name, pageId: '', pending: true, entity: { name: j.name }, accountName: j.accountLabel || '', tag: j.batchTag || '' });
+    }
+    return list;
+  }, [state.pages, state.bindings, state.accounts, auto.pageCreateJobs]);
+
+  const tags = useMemo(() => [...new Set(targets.map(t => t.tag).filter(Boolean))], [targets]);
+  const q = search.trim().toLowerCase();
+  const shown = targets.filter(t => !q || t.name.toLowerCase().includes(q) || t.accountName.toLowerCase().includes(q));
+  const toggle = key => { setPreview(null); setPicked(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]); };
+  const selectedTargets = targets.filter(t => picked.includes(t.key));
+  const payload = () => ({
+    folderUrl, mode, perPage: Number(perPage) || 0, staggerMinutes: Number(stagger) || 0, startDelayMinutes: Number(delay) || 0,
+    caption, publishMode, fbAiLabel: aiLabel,
+    targets: selectedTargets.map(t => t.pageId ? { pageId: t.pageId } : { pendingName: t.name }),
+  });
+
+  const doPreview = async () => {
+    setBusy('preview');
+    try { setPreview(await call('sheet-auto:fleet-preview', payload())); }
+    catch (e) { setPreview(null); notify(e.message || '预览失败', 'error'); }
+    finally { setBusy(''); }
+  };
+  const doLaunch = async () => {
+    const ok = await confirm(`确认把文件夹里的视频分发到 ${selectedTargets.length} 个专页（共约 ${preview?.total ?? '?'} 条）并自动定时发布吗？\n\n软件会自动找到每个专页对应有权限的账号；还没建好的专页会等建好后自动接着发。`, { confirmLabel: '确认铺帖' });
+    if (!ok) return;
+    setBusy('launch');
+    try {
+      const res = await call('sheet-auto:fleet-launch', payload());
+      notify(`已创建 ${res.created} 条铺帖任务（${res.pages} 个专页）${res.duplicates ? `，${res.duplicates} 条重复已拦截` : ''}`);
+      setPreview(null);
+    } catch (e) { notify(e.message || '批量铺帖失败', 'error'); }
+    finally { setBusy(''); }
+  };
+
+  return (
+    <Card title="② 批量铺帖：指定文件夹 → 多个专页一次排完" description="粘贴放视频的 Google Drive 文件夹，勾选要发的专页（包括还在排队建的），软件自动分配视频、自动找授权账号、自动错开时间发布；不需要进每个专页里一个个排。">
+      <div className="stack" style={{ gap: 12 }}>
+        <label className="field">
+          <span>视频文件夹链接（需共享给服务账号邮箱，查看者即可）</span>
+          <input value={folderUrl} onChange={e => { setFolderUrl(e.target.value); setPreview(null); }} placeholder="https://drive.google.com/drive/folders/xxxxxxxx" />
+        </label>
+
+        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+          <strong style={{ fontSize: 12 }}>选择专页（{picked.length}/{targets.length}）：</strong>
+          <input className="input" style={{ maxWidth: 220 }} value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索专页或母号" />
+          <Button variant="small ghost" onClick={() => { setPreview(null); setPicked(shown.map(t => t.key)); }}>全选当前列表</Button>
+          <Button variant="small ghost" onClick={() => { setPreview(null); setPicked(targets.filter(t => t.pending).map(t => t.key)); }}>只选还在建的</Button>
+          {tags.map(tg => (
+            <Button key={tg} variant="small ghost" onClick={() => { setPreview(null); setPicked(targets.filter(t => t.tag === tg).map(t => t.key)); }}>批次「{tg}」</Button>
+          ))}
+          <Button variant="small ghost" onClick={() => { setPreview(null); setPicked([]); }}>清空</Button>
+        </div>
+        <div className="sa-page-picker">
+          {shown.length === 0 && <span className="muted">还没有专页。先在上面「批量建专页」添加，或到「专页管理」导入。</span>}
+          {shown.map(t => (
+            <label key={t.key} className={`sa-page-row ${picked.includes(t.key) ? 'on' : ''}`}>
+              <input type="checkbox" checked={picked.includes(t.key)} onChange={() => toggle(t.key)} />
+              <Avatar entity={t.entity} size={26} />
+              <span className="sa-page-name">{t.name}</span>
+              {t.pending && <Badge tone="orange">建页中，建好自动接着发</Badge>}
+              {!t.pending && !t.accountName && <Badge tone="red">未绑定账号</Badge>}
+              <small className="muted">{t.accountName ? `授权账号：${t.accountName}` : ''}{t.tag ? ` · ${t.tag}` : ''}</small>
+            </label>
+          ))}
+        </div>
+
+        <div className="sa-policy-grid">
+          <label className="field">
+            <span>分配方式</span>
+            <select value={mode} onChange={e => { setMode(e.target.value); setPreview(null); }}>
+              <option value="split">轮流分配：每个视频只发一次（铺量）</option>
+              <option value="same">每个专页发同样的视频（对比各专页效果）</option>
+            </select>
+          </label>
+          <label className="field"><span>每个专页发几条（0=全发完）</span><input type="number" min={0} max={200} value={perPage} onChange={e => { setPerPage(e.target.value); setPreview(null); }} /></label>
+          <label className="field"><span>多久后开始（分钟）</span><input type="number" min={0} max={1440} value={delay} onChange={e => { setDelay(e.target.value); setPreview(null); }} /></label>
+          <label className="field"><span>专页之间错开（分钟）</span><input type="number" min={0} max={240} value={stagger} onChange={e => { setStagger(e.target.value); setPreview(null); }} /></label>
+        </div>
+        <div className="row wrap" style={{ gap: 18, alignItems: 'center' }}>
+          <label className="field" style={{ minWidth: 200 }}>
+            <span>发布形式</span>
+            <select value={publishMode} onChange={e => setPublishMode(e.target.value)}>
+              <option value="reels">专页 Reels（推荐）</option>
+              <option value="video">专页普通视频帖</option>
+            </select>
+          </label>
+          <label className="sa-check-row"><input type="checkbox" checked={aiLabel} onChange={e => setAiLabel(e.target.checked)} /><span>开启 AI 标签</span></label>
+          <label className="field" style={{ flex: 1, minWidth: 240 }}>
+            <span>统一引导语（可选，留空=只发视频）</span>
+            <input value={caption} onChange={e => setCaption(e.target.value)} placeholder="所有视频共用的一句话" />
+          </label>
+        </div>
+        <small className="muted">同一专页的多条视频会按「配置中心 → 同一专页默认发布间隔」自动排开；专页之间按上面的“错开分钟”依次起步，不会同一秒一起发。</small>
+
+        <div className="row wrap" style={{ gap: 8 }}>
+          <Button icon="eye" disabled={!!busy || !folderUrl.trim() || !picked.length} onClick={doPreview}>{busy === 'preview' ? '读取文件夹…' : '预览分配结果'}</Button>
+          <Button variant="primary" icon="play" disabled={!!busy || !preview || !preview.total} onClick={doLaunch}>{busy === 'launch' ? '创建中…' : `确认铺帖${preview ? `（${preview.total} 条）` : ''}`}</Button>
+          <Button variant="ghost" icon="chart" onClick={() => navigate('analytics')}>去数据分析看各专页效果</Button>
+        </div>
+
+        {preview && (
+          <div className="sa-preview">
+            <div className="row wrap" style={{ gap: 8 }}>
+              <Badge tone="blue">文件夹视频 {preview.totalFiles} 个</Badge>
+              {preview.usedSkipped > 0 && <Badge>已用过自动跳过 {preview.usedSkipped} 个</Badge>}
+              <Badge tone="green">本次分配 {preview.total} 条 → {preview.pages.length} 个专页</Badge>
+            </div>
+            {(preview.warnings || []).map((w, i) => <Note key={i} tone="warning">{w}</Note>)}
+            <div className="sa-table-wrap">
+              <table className="sa-table">
+                <thead><tr><th>专页</th><th>授权账号</th><th>条数</th><th>首条开始时间</th><th>视频示例</th></tr></thead>
+                <tbody>
+                  {preview.pages.map(p => (
+                    <tr key={p.key}>
+                      <td><strong>{p.name}</strong>{p.pending && <> <Badge tone="orange">建页中</Badge></>}</td>
+                      <td>{p.accountName || '—'}</td>
+                      <td>{p.count}</td>
+                      <td>{displayDateTime(p.startAt, state.settings?.timezone || 'Europe/Athens')}</td>
+                      <td><small className="muted">{p.sample.join('、')}{p.count > p.sample.length ? '…' : ''}</small></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
 }
 
 export function SheetAutomationView({ query = '', navigate }) {
@@ -230,6 +465,14 @@ export function SheetAutomationView({ query = '', navigate }) {
         }
       />
 
+      <Note tone="info">
+        <strong>推荐流程：</strong>① 在「账号管理」把母号登录一次（Facebook 若要求真人验证，请在弹出的账号窗口里手动完成，软件最多等你 20 分钟并自动接着跑；登录状态保存在该账号独立浏览器里，以后不用重复登录。软件不会、也不能替你绕过验证）
+        → ② 下面「批量建专页」粘贴名字 → ③「批量铺帖」选文件夹和专页 → 其余全自动。Google 表格是可选的备用入口。
+      </Note>
+
+      <QuickCreateCard state={state} auto={auto} call={call} notify={notify} />
+      <FleetCard state={state} auto={auto} call={call} notify={notify} confirm={confirm} navigate={navigate} />
+
       {/* KPI 状态概览 */}
       <div className="sa-kpi-grid">
         <div className="sa-kpi-card">
@@ -312,7 +555,7 @@ export function SheetAutomationView({ query = '', navigate }) {
               onChange={e => setForm(f => ({ ...f, pageCreateSheetUrl: e.target.value }))}
             />
             <small className="muted">
-              必填列：<code>所属账号</code>、<code>专页名称</code>；可选列：<code>专页类别</code>、<code>专页简介</code>、<code>头像链接</code>、<code>封面链接</code>（支持 Google Drive 链接）；建好自动回填：<code>专页ID</code>、<code>专页链接</code>、<code>归属账号</code>、<code>建页状态</code>，并自动把新专页入库绑定该母号权限。
+              必填列：<code>专页名称</code>（<code>所属账号</code>可留空，软件自动平均分给可用母号）；可选列：<code>专页类别</code>、<code>专页简介</code>、<code>头像链接</code>、<code>封面链接</code>（支持 Google Drive 链接）；建好自动回填：<code>专页ID</code>、<code>专页链接</code>、<code>归属账号</code>、<code>建页状态</code>，并自动把新专页入库绑定该母号权限。
             </small>
           </div>
 
@@ -416,10 +659,10 @@ export function SheetAutomationView({ query = '', navigate }) {
                   <tbody>
                     {filteredPageJobs.map(j => {
                       const sm = statusMeta(j.status);
-                      const wb = writebackMeta(j.writebackStatus);
+                      const wb = writebackMeta(j.writebackStatus, !!j.sheetUrl);
                       return (
                         <tr key={j.id}>
-                          <td>第 {j.sheetRow} 行</td>
+                          <td>{j.sheetUrl ? `第 ${j.sheetRow} 行` : (j.batchTag || '批量添加')}</td>
                           <td>
                             <div className="stack" style={{ gap: 2 }}>
                               <strong>{j.name || '（未填名称）'}</strong>
@@ -490,10 +733,10 @@ export function SheetAutomationView({ query = '', navigate }) {
                   <tbody>
                     {filteredPostItems.map(it => {
                       const sm = statusMeta(it.status);
-                      const wb = writebackMeta(it.writebackStatus);
+                      const wb = writebackMeta(it.writebackStatus, !!it.sheetUrl);
                       return (
                         <tr key={it.id}>
-                          <td>第 {it.sheetRow} 行</td>
+                          <td>{it.sheetUrl ? `第 ${it.sheetRow} 行` : '批量铺帖'}</td>
                           <td>
                             <div className="stack" style={{ gap: 2 }}>
                               <strong>{it.pageName || it.targetPageQuery}</strong>
@@ -507,7 +750,7 @@ export function SheetAutomationView({ query = '', navigate }) {
                                 {it.fbAiLabel && <Badge tone="green">AI 标签</Badge>}
                                 {it.coverUrl && <Badge>含封面</Badge>}
                               </div>
-                              <small className="muted">{(it.caption || it.zh || '无引导语视频帖').slice(0, 60)}</small>
+                              <small className="muted">{(it.fileName || it.caption || it.zh || '无引导语视频帖').slice(0, 60)}</small>
                               {it.error && <small className="sa-err-text">{it.error}</small>}
                             </div>
                           </td>
