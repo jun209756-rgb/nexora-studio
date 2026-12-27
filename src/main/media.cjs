@@ -250,6 +250,24 @@ class MediaService{
     const saved = this.saveBuffer(r.bytes, r.name || 'reel-cover.jpg', t.mime);
     return saved.id;
   }
+  async ensureRemoteImage(source, { existingMediaId = '', label = '图片' } = {}) {
+    let raw = String(source || '').trim();
+    if (existingMediaId && this.exists(existingMediaId)) {
+      return { mediaId: existingMediaId, filePath: this.pathFor(existingMediaId) };
+    }
+    if (!raw) return null;
+    if (/^\s*=?\s*IMAGE\s*\(/i.test(raw)) {
+      const m = raw.match(/IMAGE\s*\(\s*["']([^"']+)["']/i);
+      raw = m ? m[1].trim() : '';
+      if (!raw) return null;
+    }
+    const isDrive = /^[A-Za-z0-9_-]{10,200}$/.test(raw) || isGoogleDriveUrl(raw);
+    const r = isDrive ? await this.google.download(raw) : await fetchSafe(raw, {hosts: IMAGES, maxBytes: 20 * 1024 * 1024});
+    const t = sniff(r.bytes);
+    if (!t.mime.startsWith('image/')) throw Error(label + '素材必须是图片文件');
+    const saved = this.saveBuffer(r.bytes, r.name || 'remote-image.jpg', t.mime);
+    return { mediaId: saved.id, filePath: this.pathFor(saved.id), mime: t.mime };
+  }
   async ensurePost(id){if(this.inflight.has(id))return this.inflight.get(id);const promise=this._syncPost(id).finally(()=>this.inflight.delete(id));this.inflight.set(id,promise);return promise;}
   async _syncPost(id){
     const original=this.store.read().posts.find(p=>p.id===id);if(!original)throw Error('帖文不存在');let mid=original.compositeMedia||original.mediaId,remote='',token='',name='';

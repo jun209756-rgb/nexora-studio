@@ -11,6 +11,7 @@ const {createBrowserQueue, clampMaxBrowsers} = require('./browser-queue.cjs');
 const {parseFacebookCookies} = require('./cookie-import.cjs');
 const path = require('node:path');
 const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFromURL, groupKnownOwners, onPublishTarget, scanComposer} = require('./browser-identity.cjs');
+const {createFacebookPageInBrowser} = require('./browser-page-create.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
 const {normalizeNurtureState, isInTimeWindows} = require('./nurture.cjs');
 const {runPreflightStages, checkPreflightContent, clampPreflightPageLoadWaitMs, clampPreflightContentWaitMs, clampPreflightContentCheckCount, clampPostPublishCheckWaitMs, DEFAULT_POST_PUBLISH_CHECK_WAIT_MS, waitForPageLoad, shouldKeepScrolling, PREFLIGHT_CONTENT_CHECK_MAX_ARTICLES, PREFLIGHT_MAX_BASELINE_SCROLLS, validateCompositeAsset, sniffImageMime, clampManualWaitMs, createManualWaiter, decidePostCheck, isLegalPhaseTransition, assessColorBgPreflight, FACEBOOK_HOME_URL, clampPrePublishStageWaitMs, clampPostPublishDisplayWaitMs, assessHomeCheck, assessPageHomeCheck, assessGroupCheck, assessPublishedDisplay, buildPostPublishCheckItems, pollCreateEntry, runManualBrowse} = require('./browser-preflight.cjs');
@@ -9004,6 +9005,58 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         try { await publishNurtureOne(task); }
         finally { await maybeCloseNurtureBrowser(task).catch(() => {}); }
       }
+      else if (task.type === 'create-page') {
+        const loginRes = await loginOne(task, task.accountId);
+        if (!loginRes.verified) {
+          task.pageCreateResult = { ok: false, code: 'account-not-verified', needsManual: true, message: loginRes.message || '账号尚未验证登录，无法创建专页。' };
+          change(task, { status: 'needs_user', completed: 1, message: task.pageCreateResult.message, results: [task.pageCreateResult] });
+        } else {
+          const a = account(task.accountId);
+          const spec = task.pageSpec || {};
+          let avatarFilePath = '', avatarMediaId = '', coverFilePath = '';
+          if (spec.avatarUrl && typeof media?.ensureRemoteImage === 'function') {
+            try {
+              await step(task, null, '正在下载专页头像图片…');
+              const img = await media.ensureRemoteImage(spec.avatarUrl, { label: '头像' });
+              if (img?.filePath) { avatarFilePath = img.filePath; avatarMediaId = img.mediaId || ''; }
+            } catch (imgErr) {
+              logger?.warn?.('建专页头像下载失败，继续创建专页', JSON.stringify({ createJobId: task.createJobId || '', error: safeError(imgErr) }));
+            }
+          }
+          if (spec.coverUrl && typeof media?.ensureRemoteImage === 'function') {
+            try {
+              await step(task, null, '正在下载专页封面图片…');
+              const img = await media.ensureRemoteImage(spec.coverUrl, { label: '封面图' });
+              if (img?.filePath) coverFilePath = img.filePath;
+            } catch (imgErr) {
+              logger?.warn?.('建专页封面下载失败，继续创建专页', JSON.stringify({ createJobId: task.createJobId || '', error: safeError(imgErr) }));
+            }
+          }
+          const {context, page} = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'create-page' });
+          let res;
+          try {
+            res = await createFacebookPageInBrowser({
+              page, context, account: a, task,
+              spec: { ...spec, avatarFilePath, coverFilePath },
+              ensurePersonalIdentity,
+              identityCookieId,
+              personalIdentityId,
+              step,
+              logger,
+            });
+          } finally {
+            if (!res?.needsManual) {
+              await maybeAutoClosePostBrowser(task).catch(() => {});
+            }
+          }
+          task.pageCreateResult = { ...(res || { ok: false, code: 'unknown', message: '建页未返回结果' }), avatarMediaId };
+          if (task.pageCreateResult.ok) {
+            change(task, { status: 'succeeded', completed: 1, message: `已创建专页：${task.pageCreateResult.fbName || spec.name}（ID：${task.pageCreateResult.pageId}）`, results: [task.pageCreateResult] });
+          } else {
+            change(task, { status: task.pageCreateResult.needsManual ? 'needs_user' : 'failed', completed: 1, message: task.pageCreateResult.message || '创建专页失败', results: [task.pageCreateResult] });
+          }
+        }
+      }
       else if (task.type === 'publish') {
         await preparePost(task, task.jobId, task.submit);
         // V8.1.11 (P0-3/P0-4): 关闭浏览器也是一个记账阶段, 与
@@ -9137,7 +9190,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const released = queue.release(entry.taskId);
           logger?.info('浏览器任务释放并发名额', JSON.stringify({taskId: entry.taskId, released, running: queue.status().running, waiting: queue.status().waiting, sourceFile: 'src/main/browser.cjs', sourceFunction: 'pump'}));
           pump();
-          if (['publish', 'nurture-browse', 'nurture-post'].includes(task.type) && typeof onTaskDone === 'function') {
+          if (['publish', 'nurture-browse', 'nurture-post', 'create-page', 'recheck-link'].includes(task.type) && typeof onTaskDone === 'function') {
             try { onTaskDone(task); } catch {}
           }
         });
@@ -9159,6 +9212,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     for (const id of accountIds) account(id);
     const duplicate = [...tasks.values()].find(t => RUNNING.has(t.status) && t.type === type && (
       (['publish','recover-link','recheck-link'].includes(type) && t.jobId === details.jobId) ||
+      (type === 'create-page' && details.createJobId && t.createJobId === details.createJobId) ||
       (type === 'nurture-post' && t.nurtureJobId === details.nurtureJobId) ||
       (['login','capture-avatar','list-identities','nurture-browse'].includes(type) && t.accountId === accountId)));
     if (duplicate) return {taskId: duplicate.id, alreadyQueued: true};
@@ -9191,6 +9245,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     refreshIdentities(id){account(id);return submit('list-identities',id);},
     switchAvailableIdentity(id,identityKey){const a=account(id);if(!a.availableIdentities?.some(x=>x.key===identityKey))throw new UserActionError('请先刷新该账号的 Facebook 身份列表。');return submit('switch-identity',id,{identityKey});},
     captureAccountAvatar(id) { return submit('capture-avatar', id); },
+    createFacebookPage(id, spec = {}) {
+      const a = account(id);
+      if (a.cooldown === true || a.status === 'account_restricted' || a.status === 'disabled' || a.status === 'banned') {
+        throw new UserActionError(`账号“${a.name || a.id}”处于受限冷却期，不会自动建专页；请先人工确认后再恢复账号。`);
+      }
+      const createJobId = String(spec?.createJobId || '').trim() || ('pgcreate_' + crypto.randomUUID());
+      return submit('create-page', id, { createJobId, pageSpec: { name: String(spec?.name || '').trim(), category: String(spec?.category || '').trim(), bio: String(spec?.bio || '').trim(), avatarUrl: String(spec?.avatarUrl || '').trim(), coverUrl: String(spec?.coverUrl || '').trim() } });
+    },
     // V8.1.30 / V8.1.32: 个人号养号中心专用浏览器任务入口（自动跳过受限冷却期账号）
     nurtureAccount(id, options = {}) {
       const a = account(id);

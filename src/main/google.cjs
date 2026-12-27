@@ -521,6 +521,99 @@ class GoogleService{
     if(/403|permission|PERMISSION|insufficient/i.test(msg))return {ok:false,message:'没有写入表格的权限：请把表格共享给服务账号邮箱（编辑者），或使用带写权限的 OAuth 授权'};
     return {ok:false,message:'写回导入日志失败：'+msg.slice(0,220)};
   }
+  // V8.1.66: 通用多列精准回写 Google 表格（供“表格自动化”回填专页ID/链接/归属账号/建页状态及帖文链接/发布状态）。
+  // 只更新指定行号和指定列，缺失的回填列会自动在表头末尾补建，绝不覆盖其他列或无关行。
+  async writeSheetColumns(value,{columns=[],rows=[]}={}){
+    let u;try{u=new URL(String(value));}catch{return {ok:false,message:'表格链接无效，未写回表格'};}
+    if(u.protocol!=='https:'||u.hostname!=='docs.google.com'||u.username||u.password||(u.port&&u.port!=='443'))return {ok:false,message:'不是 Google 表格链接，未写回表格'};
+    if(u.pathname.includes('/spreadsheets/d/e/'))return {ok:false,message:'“发布为 CSV”的链接无法回写，请使用表格的编辑链接'};
+    const id=u.pathname.match(/\/spreadsheets\/d\/([\w-]+)/)?.[1];if(!id)return {ok:false,message:'无法识别 Google 表格 ID'};
+    const validRows=(Array.isArray(rows)?rows:[]).filter(r=>Number.isInteger(Number(r?.row))&&Number(r.row)>=2&&r?.values&&typeof r.values==='object');
+    if(!validRows.length)return {ok:false,message:'没有需要回写的有效行'};
+    const colSpecs=(Array.isArray(columns)?columns:[]).filter(c=>c&&c.key&&c.header);
+    if(!colSpecs.length)return {ok:false,message:'未指定要回写的列定义'};
+    const candidates=this._authCandidates();
+    if(!candidates.length)return {ok:false,message:'未配置 Google 凭据（服务账号或 OAuth），无法自动回填表格'};
+    const requestedGid=u.searchParams.get('gid')||new URLSearchParams(u.hash.slice(1)).get('gid'),gid=requestedGid||'0';
+    const normKey=v=>String(v??'').replace(/^\uFEFF/,'').replace(/[（(].*?[）)]/g,'').replace(/[\s_-]+/g,'').toLowerCase();
+    const failures=[];
+    for(const cand of candidates){
+      try{
+        const token=await cand.getToken();
+        const auth={Authorization:'Bearer '+token};
+        const meta=await this._jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'?fields=sheets(properties(sheetId,title))',{hosts:GOOGLE,headers:auth});
+        const tab=meta.sheets?.find(s=>String(s.properties.sheetId)===gid)||(!requestedGid?meta.sheets?.[0]:null);
+        if(!tab)return {ok:false,message:'找不到对应的工作表，未写回表格'};
+        const title="'"+tab.properties.title.replace(/'/g,"''")+"'";
+        const head=await this._jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values/'+encodeURIComponent(title+'!1:1'),{hosts:GOOGLE,headers:auth});
+        const sheetHeaders=(head.values?.[0]||[]).map(v=>String(v??'').replace(/^\uFEFF/,'').trim());
+        const sheetNorms=sheetHeaders.map(normKey);
+        const {columnLetter}=require('./imports.cjs');
+        let nextCol=sheetHeaders.length;
+        const usedCols=new Set();
+        const keyToLetter=new Map();
+        const data=[];
+        const keysUsedInRows=new Set();
+        for(const r of validRows){
+          for(const k of Object.keys(r.values||{}))if(r.values[k]!==undefined)keysUsedInRows.add(k);
+        }
+        for(const spec of colSpecs){
+          if(!spec.alwaysEnsure&&!keysUsedInRows.has(spec.key))continue;
+          const aliasSet=new Set([spec.header,...(Array.isArray(spec.aliases)?spec.aliases:[])].map(normKey).filter(Boolean));
+          let col=sheetNorms.findIndex((h,idx)=>h&&aliasSet.has(h)&&!usedCols.has(idx));
+          if(col<0){
+            col=nextCol++;
+            const letter=columnLetter(col);
+            data.push({range:`${title}!${letter}1`,values:[[String(spec.header)]]});
+            keyToLetter.set(spec.key,letter);
+          }else{
+            keyToLetter.set(spec.key,columnLetter(col));
+          }
+          usedCols.add(col);
+        }
+        const mergedByRow=new Map();
+        for(const entry of validRows){
+          const rowNum=Number(entry.row);
+          const prev=mergedByRow.get(rowNum)||{};
+          for(const [k,v] of Object.entries(entry.values||{})){
+            if(v!==undefined&&keyToLetter.has(k))prev[k]=String(v??'').replace(/\x00/g,'').slice(0,1000);
+          }
+          mergedByRow.set(rowNum,prev);
+        }
+        let updatedCells=0;
+        for(const [rowNum,vals] of [...mergedByRow.entries()].sort((a,b)=>a[0]-b[0])){
+          for(const [k,val] of Object.entries(vals)){
+            const letter=keyToLetter.get(k);
+            if(!letter)continue;
+            data.push({range:`${title}!${letter}${rowNum}`,values:[[val]]});
+            updatedCells++;
+          }
+        }
+        if(!data.length)return {ok:false,message:'没有需要写回的单元格'};
+        await this._jsonRequest('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'/values:batchUpdate',{hosts:GOOGLE,method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({valueInputOption:'RAW',data})});
+        return {ok:true,updatedRows:mergedByRow.size,updatedCells,columns:Object.fromEntries(keyToLetter.entries()),authSource:cand.source,message:`已自动回填表格 ${mergedByRow.size} 行（共 ${updatedCells} 个单元格）`};
+      }catch(error){
+        failures.push({cand,error});
+      }
+    }
+    const primaryFail=failures.find(f=>f.cand.source==='service_account')||failures[failures.length-1];
+    const isOAuth=primaryFail.cand.source==='oauth';
+    const disabled=parseGoogleApiDisabledError(primaryFail.error,isOAuth?'':primaryFail.cand.projectId);
+    if(disabled){
+      return {
+        ok:false,
+        apiDisabled:true,
+        enableUrl:disabled.enableUrl,
+        projectId:disabled.projectId||disabled.projectNumber,
+        message:isOAuth
+          ?`Google OAuth 授权所属项目「${disabled.projectNumber?'编号 '+disabled.projectNumber:'当前 OAuth 项目'}」尚未启用 Google Sheets API，暂无法自动回填表格。`
+          :`服务账号所属项目「${disabled.projectLabel}」尚未启用 Google Sheets API，暂无法自动回填表格。`,
+      };
+    }
+    const msg=redactText(String(primaryFail.error?.message||primaryFail.error));
+    if(/403|permission|PERMISSION|insufficient/i.test(msg))return {ok:false,message:'没有写入表格的权限：请把表格共享给服务账号邮箱（编辑者），或使用带写权限的 OAuth 授权'};
+    return {ok:false,message:'自动回填表格失败：'+msg.slice(0,220)};
+  }
   async _fetchPublicSheetCSV(id,gid){
     const exportUrl='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/export?format=csv&gid='+encodeURIComponent(gid);
     const gvizUrl='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/gviz/tq?tqx=out:csv&gid='+encodeURIComponent(gid);

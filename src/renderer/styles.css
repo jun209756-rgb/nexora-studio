@@ -1031,3 +1031,31 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .target-reenable-btn{flex-shrink:0;border-color:#93c5fd;color:#1d4ed8;background:#eff6ff}
 .target-reenable-btn:hover{background:#dbeafe;border-color:#60a5fa}
 .target-batch-reenable-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 11px;margin-bottom:8px;border-radius:10px;background:#f5f8fd;border:1px solid #dfe9f6}
+
+/* V8.1.66: 表格自动化中心（排队建专页 · 自动绑定权限 · 读视频自动发帖） */
+.sa-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.sa-kpi-card{display:flex;flex-direction:column;gap:6px;padding:15px 16px;border-radius:14px;background:#fff;border:1px solid #e6edf7;box-shadow:0 2px 8px rgba(32,54,84,.04)}
+.sa-kpi-card>small{font-size:11px;font-weight:600;color:#64748b}
+.sa-kpi-card>strong{font-size:24px;font-weight:700;color:#1e293b;line-height:1.2}
+.sa-kpi-card>strong>small{font-size:12px;font-weight:500}
+.sa-kpi-card>span{font-size:11px;line-height:1.45}
+.sa-sheet-block{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:12px;background:#f8fbff;border:1px solid #e3ecf8}
+.sa-sheet-block input.input{width:100%;padding:9px 12px;border:1px solid #d5e1f0;border-radius:9px;background:#fff;font-size:12.5px;color:#1e293b}
+.sa-sheet-block input.input:focus{outline:none;border-color:#4b89f0;box-shadow:0 0 0 3px rgba(75,137,240,.14)}
+.sa-sheet-block code{padding:1px 5px;border-radius:4px;background:#eaf1fb;color:#2b5ca8;font-size:11px}
+.sa-policy-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.sa-check-row{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:#334155;cursor:pointer;user-select:none}
+.sa-check-row input[type="checkbox"]{width:15px;height:15px;cursor:pointer}
+.sa-paused-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 14px;border-radius:10px;background:#fff9f0;border:1px solid #fed7aa}
+.sa-table-wrap{width:100%;overflow-x:auto}
+.sa-table{width:100%;border-collapse:collapse;font-size:12px}
+.sa-table th{text-align:left;padding:10px 12px;font-size:11px;font-weight:600;color:#64748b;background:#f8fafd;border-bottom:1px solid #e6edf7;white-space:nowrap}
+.sa-table td{padding:11px 12px;border-bottom:1px solid #eef2f8;vertical-align:top;color:#334155}
+.sa-table tbody tr:hover{background:#fafcff}
+.sa-link-btn{padding:0;border:0;background:transparent;color:#2563eb;font-size:11.5px;cursor:pointer;text-align:left;text-decoration:underline}
+.sa-link-btn:hover{color:#1d4ed8}
+.sa-err-text{color:#dc2626;font-size:11px;line-height:1.45;word-break:break-word;max-width:340px}
+.sa-log-row{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;background:#f8fafd;border:1px solid #eaeff7;font-size:12px}
+.sa-log-text{flex:1;min-width:0;color:#334155;word-break:break-word}
+@media(max-width:1150px){.sa-kpi-grid,.sa-policy-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){.sa-kpi-grid,.sa-policy-grid{grid-template-columns:1fr}}

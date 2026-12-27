@@ -1,0 +1,652 @@
+'use strict';
+
+// V8.1.66: Facebook 专页自动创建执行器（模块化，独立于 browser.cjs 主文件）。
+// 职责：
+//   1. 确保当前账号处于个人主页身份（Facebook 仅允许个人身份创建新公共主页）。
+//   2. 打开 https://www.facebook.com/pages/creation/，检测是否触发风控/验证码/建页上限（绝不尝试绕过验证码）。
+//   3. 自动填写专页名称、选择类别下拉建议、填写简介，点击创建。
+//   4. 自动推进建页向导：按表格提供的本地图片上传头像与封面图，自动跳过联系信息/WhatsApp/邀请好友等步骤并点击完成。
+//   5. 提取新建专页的真实数字 Page ID、专页链接与 actingId 返回给上层，自动入库绑定权限并回填 Google 表格。
+
+const { profileKey } = require('./browser-identity.cjs');
+
+const PAGE_CREATION_URL = 'https://www.facebook.com/pages/creation/';
+const YOUR_PAGES_URL = 'https://www.facebook.com/pages/?category=your_pages';
+
+const RATE_LIMIT_RE = /you have created too many pages|created too many pages recently|too many pages|最近创建的公共主页过多|创建的公共主页过多|建立太多粉絲專頁|建立的粉絲專頁過多|你暂时无法使用此功能|你暫時無法使用此功能|temporarily blocked|action blocked|cannot create a page right now|目前无法创建公共主页/i;
+const VERIFICATION_RE = /checkpoint|two_step_verification|captcha|security check|安全验证|安全檢查|验证身份|驗證身份|确认你的身份|確認你的身分|人机验证|人機驗證|confirm your identity|we suspended your account/i;
+const NAME_ERROR_RE = /名称无效|名稱無效|invalid.*name|name.*isn['’]t allowed|cannot use this name|不能使用此名称|建议使用|建議使用|please enter a valid name|输入有效的公共主页名称/i;
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
+}
+
+function classifyPageCreateFailureText(text = '', url = '') {
+  const s = String(text || '');
+  const u = String(url || '');
+  if (/\/(?:login|checkpoint|two_step_verification|recover)(?:\/|\?|$)/i.test(u) || VERIFICATION_RE.test(s)) {
+    return {
+      code: 'verification-required',
+      needsManual: true,
+      rateLimited: false,
+      message: 'Facebook 要求身份验证或登录确认，已暂停该账号后续建页，请人工处理后重试。',
+    };
+  }
+  if (RATE_LIMIT_RE.test(s)) {
+    return {
+      code: 'too-many-pages',
+      needsManual: false,
+      rateLimited: true,
+      message: 'Facebook 提示该账号近期创建公共主页过多或受限，已自动暂停该账号后续建页任务。',
+    };
+  }
+  if (NAME_ERROR_RE.test(s)) {
+    return {
+      code: 'invalid-page-name',
+      needsManual: false,
+      rateLimited: false,
+      message: 'Facebook 拒绝了该专页名称（请修改表格中的专页名称后重试）。',
+    };
+  }
+  return null;
+}
+
+function extractNumericPageIdFromHtmlOrUrl({ url = '', canonical = '', ogUrl = '', html = '', cookieId = '', personalId = '' } = {}) {
+  const blocked = new Set([String(personalId || '').trim()].filter(Boolean));
+  const isValidId = id => {
+    const s = String(id || '').trim();
+    return /^\d{5,30}$/.test(s) && !blocked.has(s);
+  };
+  if (isValidId(cookieId)) return String(cookieId).trim();
+  for (const candidateUrl of [url, canonical, ogUrl]) {
+    if (!candidateUrl) continue;
+    const pk = profileKey(candidateUrl);
+    if (pk?.id && isValidId(pk.id)) return pk.id;
+    const m = String(candidateUrl).match(/\/pages\/creation\/?.*[?&](?:page_id|id)=(\d{5,30})/i)
+      || String(candidateUrl).match(/\/(?:profile\.php\?id=|pages\/[^/]+\/)(\d{5,30})/i);
+    if (m && isValidId(m[1])) return m[1];
+  }
+  if (html && typeof html === 'string') {
+    const patterns = [
+      /"delegate_page_id"\s*:\s*"(\d{5,30})"/,
+      /"pageID"\s*:\s*"(\d{5,30})"/,
+      /"page_id"\s*:\s*"(\d{5,30})"/,
+      /"associated_page_id"\s*:\s*"(\d{5,30})"/,
+      /"owning_profile_id"\s*:\s*"(\d{5,30})"/,
+      /"profile_id"\s*:\s*"(\d{5,30})"/,
+      /"actorID"\s*:\s*"(\d{5,30})"/,
+    ];
+    for (const re of patterns) {
+      const m = html.match(re);
+      if (m && isValidId(m[1])) return m[1];
+    }
+  }
+  return '';
+}
+
+function canonicalPageUrl({ pageId = '', url = '', canonical = '' } = {}) {
+  for (const cand of [canonical, url]) {
+    if (!cand) continue;
+    try {
+      const u = new URL(String(cand));
+      if (!/(?:^|\.)facebook\.com$/i.test(u.hostname)) continue;
+      if (/\/pages\/creation/i.test(u.pathname)) continue;
+      if (/\/pages\/?\b/i.test(u.pathname) && u.searchParams.get('category') === 'your_pages') continue;
+      const pk = profileKey(u.href);
+      if (pk?.id) return `https://www.facebook.com/profile.php?id=${pk.id}`;
+      if (pk?.slug) return `https://www.facebook.com/${pk.slug}`;
+    } catch {}
+  }
+  if (/^\d{5,30}$/.test(String(pageId || '').trim())) {
+    return `https://www.facebook.com/profile.php?id=${String(pageId).trim()}`;
+  }
+  return '';
+}
+
+async function readPageSurface(page) {
+  return page.evaluate(() => {
+    const bodyText = String(document.body?.innerText || '').slice(0, 6000);
+    const lang = String(document.documentElement?.lang || '').toLowerCase();
+    const canonical = document.querySelector('link[rel="canonical"]')?.href || '';
+    const ogUrl = document.querySelector('meta[property="og:url"]')?.content || '';
+    const ogTitle = document.querySelector('meta[property="og:title"]')?.content || '';
+    const h1 = [...document.querySelectorAll('h1')].map(el => String(el.innerText || '').trim()).filter(Boolean)[0] || '';
+    const alerts = [...document.querySelectorAll('[role="alert"],[role="dialog"]')].map(el => String(el.innerText || '').trim()).filter(Boolean).slice(0, 4).join('\n');
+    const htmlHead = (document.documentElement?.innerHTML || '').slice(0, 120000);
+    return { url: location.href, lang, bodyText, alerts, canonical, ogUrl, ogTitle, h1, htmlHead };
+  }).catch(() => ({ url: page.url?.() || '', lang: '', bodyText: '', alerts: '', canonical: '', ogUrl: '', ogTitle: '', h1: '', htmlHead: '' }));
+}
+
+async function fillFirstVisibleInput(page, selectorList, value, { clearFirst = true } = {}) {
+  for (const sel of selectorList) {
+    try {
+      const loc = page.locator(sel);
+      const count = await loc.count();
+      for (let i = 0; i < Math.min(count, 6); i++) {
+        const el = loc.nth(i);
+        const vis = await el.isVisible().catch(() => false);
+        if (!vis) continue;
+        await el.scrollIntoViewIfNeeded().catch(() => {});
+        await el.click({ timeout: 4000 }).catch(() => {});
+        if (clearFirst) await el.fill('').catch(() => {});
+        await el.fill(String(value)).catch(async () => {
+          await el.type(String(value), { delay: 25 }).catch(() => {});
+        });
+        await sleep(250);
+        const actual = await el.inputValue().catch(() => '');
+        if (actual && actual.trim().length > 0) return { ok: true, selector: sel, value: actual.trim() };
+      }
+    } catch {}
+  }
+  return { ok: false, selector: '', value: '' };
+}
+
+async function fillCategoryAndPickOption(page, rawCategories, isChineseUi) {
+  const defaultCat = isChineseUi ? '数字创作者' : 'Digital creator';
+  const fallbackCats = isChineseUi ? ['数字创作者', '社区', '创作者', 'Digital creator'] : ['Digital creator', 'Community', 'Media', 'Public figure'];
+  const requested = String(rawCategories || '')
+    .split(/[,，、;\n]+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  const candidates = requested.length ? [...requested, ...fallbackCats.filter(c => !requested.includes(c))] : [defaultCat, ...fallbackCats.filter(c => c !== defaultCat)];
+
+  const categorySelectors = [
+    'input[aria-label*="类别"]',
+    'input[aria-label*="類別"]',
+    'input[aria-label*="Category" i]',
+    'input[placeholder*="类别"]',
+    'input[placeholder*="類別"]',
+    'input[placeholder*="Category" i]',
+    'input[role="combobox"]',
+  ];
+
+  // 找到类别输入框
+  let catInput = null;
+  for (const sel of categorySelectors) {
+    try {
+      const loc = page.locator(sel);
+      const count = await loc.count();
+      for (let i = 0; i < Math.min(count, 5); i++) {
+        const el = loc.nth(i);
+        if (await el.isVisible().catch(() => false)) {
+          catInput = el;
+          break;
+        }
+      }
+      if (catInput) break;
+    } catch {}
+  }
+  if (!catInput) {
+    // 兜底：建页表单内第 2 个可见 text input
+    try {
+      const inputs = page.locator('form input[type="text"], form input:not([type]), [role="main"] input[type="text"]');
+      const n = await inputs.count();
+      let seen = 0;
+      for (let i = 0; i < Math.min(n, 8); i++) {
+        const el = inputs.nth(i);
+        if (!(await el.isVisible().catch(() => false))) continue;
+        seen++;
+        if (seen === 2) { catInput = el; break; }
+      }
+    } catch {}
+  }
+  if (!catInput) return { ok: false, selected: '', reason: '未找到专页类别输入框' };
+
+  for (const catText of candidates.slice(0, 4)) {
+    try {
+      await catInput.scrollIntoViewIfNeeded().catch(() => {});
+      await catInput.click({ timeout: 4000 }).catch(() => {});
+      await catInput.fill('').catch(() => {});
+      await catInput.type(catText, { delay: 40 }).catch(async () => { await catInput.fill(catText); });
+      await sleep(1400);
+
+      // 等待下拉选项出现并点击最佳匹配项
+      const picked = await page.evaluate(query => {
+        const low = String(query || '').trim().toLowerCase();
+        const isVis = el => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 10 || r.height < 10) return false;
+          const st = getComputedStyle(el);
+          return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+        };
+        const opts = [...document.querySelectorAll('[role="listbox"] [role="option"], [role="option"], [role="menu"] [role="menuitem"], ul[role="listbox"] li')]
+          .filter(isVis)
+          .map(el => ({ el, text: String(el.innerText || el.textContent || '').trim() }))
+          .filter(o => o.text && o.text.length < 120);
+        if (!opts.length) return { found: false };
+        const best = opts.find(o => o.text.toLowerCase() === low)
+          || opts.find(o => o.text.toLowerCase().includes(low))
+          || opts[0];
+        best.el.click();
+        return { found: true, text: best.text };
+      }, catText).catch(() => ({ found: false }));
+
+      if (picked?.found) {
+        await sleep(500);
+        return { ok: true, selected: picked.text || catText };
+      }
+    } catch {}
+  }
+  return { ok: false, selected: '', reason: '类别下拉建议未加载或未匹配到可用类别' };
+}
+
+async function clickButtonByLabels(page, patterns, { requireEnabled = true } = {}) {
+  return page.evaluate(({ patternSources, requireEnabled }) => {
+    const regexes = patternSources.map(src => new RegExp(src, 'i'));
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const isDisabled = el => el.disabled === true || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('tabindex') === '-1';
+    const buttons = [...document.querySelectorAll('button, [role="button"], input[type="submit"]')]
+      .filter(isVis)
+      .map(el => ({
+        el,
+        text: String(el.innerText || el.getAttribute('aria-label') || el.value || '').replace(/\s+/g, ' ').trim(),
+        disabled: isDisabled(el),
+      }))
+      .filter(b => b.text && b.text.length < 80);
+    for (const re of regexes) {
+      const match = buttons.find(b => re.test(b.text) && (!requireEnabled || !b.disabled));
+      if (match) {
+        match.el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        match.el.click();
+        return { clicked: true, text: match.text };
+      }
+    }
+    const disabledMatch = buttons.find(b => regexes.some(re => re.test(b.text)) && b.disabled);
+    return { clicked: false, disabledText: disabledMatch ? disabledMatch.text : '' };
+  }, { patternSources: patterns.map(r => r.source), requireEnabled }).catch(() => ({ clicked: false, disabledText: '' }));
+}
+
+async function uploadWizardImage(page, { filePath, buttonPatterns, inputIndex = 0, label = '图片' }) {
+  if (!filePath) return { uploaded: false, skipped: true };
+  // 优先尝试点击按钮触发 filechooser
+  try {
+    const btnFound = await page.evaluate(patternSources => {
+      const regexes = patternSources.map(src => new RegExp(src, 'i'));
+      const isVis = el => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width < 12 || r.height < 12) return false;
+        const st = getComputedStyle(el);
+        return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+      };
+      const buttons = [...document.querySelectorAll('button, [role="button"], label')].filter(isVis);
+      for (const el of buttons) {
+        const txt = String(el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        if (txt && txt.length < 80 && regexes.some(re => re.test(txt))) {
+          const r = el.getBoundingClientRect();
+          return { found: true, text: txt, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+        }
+      }
+      return { found: false };
+    }, buttonPatterns.map(r => r.source)).catch(() => ({ found: false }));
+
+    if (btnFound?.found) {
+      const chooserPromise = page.waitForEvent('filechooser', { timeout: 6000 }).catch(() => null);
+      await page.mouse.click(btnFound.cx, btnFound.cy).catch(async () => {
+        await clickButtonByLabels(page, buttonPatterns, { requireEnabled: false });
+      });
+      const chooser = await chooserPromise;
+      if (chooser) {
+        await chooser.setFiles(filePath);
+        await sleep(3200);
+        return { uploaded: true, via: 'filechooser', text: btnFound.text };
+      }
+    }
+  } catch {}
+
+  // 兜底：直接定位页面上对应的 image file input
+  try {
+    const inputs = page.locator('input[type="file"][accept*="image"], input[type="file"]');
+    const count = await inputs.count();
+    if (count > 0) {
+      const targetIdx = Math.min(inputIndex, count - 1);
+      await inputs.nth(targetIdx).setInputFiles(filePath);
+      await sleep(3200);
+      return { uploaded: true, via: 'file-input', index: targetIdx };
+    }
+  } catch (e) {
+    return { uploaded: false, error: `${label}上传失败：${String(e?.message || e).slice(0, 120)}` };
+  }
+  return { uploaded: false, error: `未找到${label}上传入口` };
+}
+
+async function findNewlyCreatedPageInYourPages(page, pageName, personalId) {
+  try {
+    await page.goto(YOUR_PAGES_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await sleep(2500);
+    const wantedLow = String(pageName || '').trim().toLowerCase();
+    const hit = await page.evaluate(({ wanted, personal }) => {
+      const links = [...document.querySelectorAll('a[href]')];
+      for (const a of links) {
+        const href = String(a.href || '');
+        const txt = String(a.innerText || a.getAttribute('aria-label') || '').trim();
+        if (!txt || txt.toLowerCase() !== wanted) continue;
+        if (!/facebook\.com\//i.test(href)) continue;
+        if (personal && href.includes(personal)) continue;
+        return { href, text: txt };
+      }
+      for (const a of links) {
+        const href = String(a.href || '');
+        const txt = String(a.innerText || a.getAttribute('aria-label') || '').trim();
+        if (!txt || !txt.toLowerCase().includes(wanted)) continue;
+        if (!/facebook\.com\/(?:profile\.php\?id=\d+|[A-Za-z0-9.\-_]{3,})/i.test(href)) continue;
+        if (/\/pages\/|\/groups\/|\/friends|\/watch|\/marketplace|\/notifications|\/settings/i.test(href)) continue;
+        if (personal && href.includes(personal)) continue;
+        return { href, text: txt };
+      }
+      return null;
+    }, { wanted: wantedLow, personal: String(personalId || '') }).catch(() => null);
+    if (!hit?.href) return null;
+    const pk = profileKey(hit.href);
+    return { url: hit.href, pageId: pk?.id || '', slug: pk?.slug || '', fbName: hit.text || pageName };
+  } catch {
+    return null;
+  }
+}
+
+async function createFacebookPageInBrowser({
+  page,
+  context,
+  account,
+  task,
+  spec = {},
+  ensurePersonalIdentity,
+  identityCookieId,
+  personalIdentityId,
+  step = async () => {},
+  logger = null,
+}) {
+  const pageName = String(spec.name || '').trim();
+  const category = String(spec.category || '').trim();
+  const bio = String(spec.bio || '').trim();
+  const avatarFilePath = String(spec.avatarFilePath || '').trim();
+  const coverFilePath = String(spec.coverFilePath || '').trim();
+
+  if (!pageName) throw new Error('专页名称不能为空。');
+
+  const personalId = String((await personalIdentityId(context).catch(() => '')) || account?.fbid || '').trim();
+  const currentIdentity = String((await identityCookieId(context).catch(() => '')) || '').trim();
+
+  // 1. 建专页必须在个人账号身份下操作，若当前正停在某个专页身份上先切回个人身份
+  if (currentIdentity && personalId && currentIdentity !== personalId && typeof ensurePersonalIdentity === 'function') {
+    await step(task, page, '正在切回个人账号身份以创建新专页…');
+    const sw = await ensurePersonalIdentity(page, context, account, task);
+    if (!sw?.verified) {
+      throw new Error('未能切回个人账号身份，无法创建新专页（请先在浏览器中切回个人主页）。');
+    }
+    await sleep(1200);
+  }
+
+  // 2. 打开 Facebook 创建专页页面
+  await step(task, page, `正在打开 Facebook 建专页页面（目标专页：${pageName}）…`);
+  await page.goto(PAGE_CREATION_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await sleep(2200);
+
+  let surface = await readPageSurface(page);
+  const preBlock = classifyPageCreateFailureText(surface.alerts + '\n' + surface.bodyText, surface.url);
+  if (preBlock) {
+    return { ok: false, ...preBlock };
+  }
+
+  const isChineseUi = /zh|cn|tw|hk/i.test(surface.lang) || /创建公共主页|公共主页名称|建立粉絲專頁|粉絲專頁名稱/.test(surface.bodyText);
+
+  // 3. 填写专页名称
+  await step(task, page, `正在填写专页名称：${pageName}`);
+  const nameFill = await fillFirstVisibleInput(page, [
+    'input[aria-label*="公共主页名称"]',
+    'input[aria-label*="粉絲專頁名稱"]',
+    'input[aria-label*="专页名称"]',
+    'input[aria-label*="Page name" i]',
+    'input[placeholder*="公共主页名称"]',
+    'input[placeholder*="Page name" i]',
+    'form input[type="text"]',
+    '[role="main"] input[type="text"]',
+  ], pageName);
+  if (!nameFill.ok) {
+    return { ok: false, code: 'form-not-found', message: '未在 Facebook 建专页页面找到“专页名称”输入框，可能是页面布局变化或账号受限。' };
+  }
+
+  // 4. 填写并点选专页类别
+  await step(task, page, `正在选择专页类别：${category || (isChineseUi ? '数字创作者' : 'Digital creator')}`);
+  const catFill = await fillCategoryAndPickOption(page, category, isChineseUi);
+  if (!catFill.ok) {
+    return { ok: false, code: 'category-not-selected', message: '未能选中有效的 Facebook 专页类别：' + (catFill.reason || '请检查类别名称') };
+  }
+
+  // 5. 填写简介（可选）
+  if (bio) {
+    await step(task, page, '正在填写专页简介…');
+    await fillFirstVisibleInput(page, [
+      'textarea[aria-label*="简介"]',
+      'textarea[aria-label*="個人簡介"]',
+      'textarea[aria-label*="Bio" i]',
+      'textarea[placeholder*="简介"]',
+      'textarea[placeholder*="Bio" i]',
+      'form textarea',
+      '[role="main"] textarea',
+    ], bio).catch(() => {});
+  }
+
+  await sleep(700);
+  surface = await readPageSurface(page);
+  const preSubmitErr = classifyPageCreateFailureText(surface.alerts + '\n' + surface.bodyText, surface.url);
+  if (preSubmitErr) return { ok: false, ...preSubmitErr };
+
+  // 6. 点击「创建公共主页 / Create Page」
+  await step(task, page, '正在提交创建 Facebook 专页…');
+  const createBtn = await clickButtonByLabels(page, [
+    /^创建公共主页$/,
+    /^建立粉絲專頁$/,
+    /^create page$/i,
+    /创建公共主页|建立粉絲專頁|create page/i,
+  ], { requireEnabled: true });
+  if (!createBtn.clicked) {
+    const reason = createBtn.disabledText
+      ? `「${createBtn.disabledText}」按钮当前不可点击，可能是专页名称未通过校验或类别未选中。`
+      : '未找到“创建公共主页”按钮，请检查页面状态。';
+    return { ok: false, code: 'create-button-unavailable', message: reason };
+  }
+
+  // 7. 等待创建结果（最多 25 秒）：检测报错或进入向导第 2 步 / 新专页身份生效
+  let createdConfirmed = false;
+  let capturedPageId = '';
+  let capturedUrl = '';
+  const createDeadline = Date.now() + 25000;
+  while (Date.now() < createDeadline) {
+    await sleep(1200);
+    const nowCookie = String((await identityCookieId(context).catch(() => '')) || '').trim();
+    surface = await readPageSurface(page);
+    const errBlock = classifyPageCreateFailureText(surface.alerts + '\n' + surface.bodyText, surface.url);
+    if (errBlock) return { ok: false, ...errBlock };
+
+    const foundId = extractNumericPageIdFromHtmlOrUrl({
+      url: surface.url,
+      canonical: surface.canonical,
+      ogUrl: surface.ogUrl,
+      html: surface.htmlHead,
+      cookieId: nowCookie,
+      personalId,
+    });
+    if (foundId) {
+      capturedPageId = foundId;
+      capturedUrl = canonicalPageUrl({ pageId: foundId, url: surface.url, canonical: surface.canonical });
+    }
+
+    const onWizardStep2Plus = /完成公共主页设置|自定义公共主页|自定义你的公共主页|添加头像|添加封面照片|关联 WhatsApp|finish setting up|customize your page|add profile picture|add cover photo|connect whatsapp|build your page audience|stay informed about your page|下一步|繼續|完成/i.test(surface.bodyText)
+      && !/创建公共主页.*必填|create a page.*required/i.test(surface.bodyText);
+    const leftCreationRoute = !/\/pages\/creation/i.test(surface.url) && /facebook\.com\//i.test(surface.url);
+    if (onWizardStep2Plus || leftCreationRoute || (capturedPageId && nowCookie && nowCookie !== personalId)) {
+      createdConfirmed = true;
+      break;
+    }
+  }
+
+  if (!createdConfirmed) {
+    const finalCheck = classifyPageCreateFailureText(surface.alerts + '\n' + surface.bodyText, surface.url);
+    if (finalCheck) return { ok: false, ...finalCheck };
+    return { ok: false, code: 'create-timeout', message: '点击创建专页后 25 秒内未收到 Facebook 建页成功确认，请人工检查该账号窗口。' };
+  }
+
+  await step(task, page, '专页主体已创建，正在自动完成头像/封面上传与向导设置…');
+
+  // 8. 逐步走完建页向导：遇到头像/封面页就上传表格里的图片，其余联系信息/WhatsApp/邀请好友自动跳过或下一步，最后点「完成」
+  let avatarUploaded = false;
+  let coverUploaded = false;
+  let wizardStepsCompleted = 0;
+  for (let w = 0; w < 8; w++) {
+    await sleep(1400);
+    surface = await readPageSurface(page);
+    const nowCookie = String((await identityCookieId(context).catch(() => '')) || '').trim();
+    const idNow = extractNumericPageIdFromHtmlOrUrl({
+      url: surface.url,
+      canonical: surface.canonical,
+      ogUrl: surface.ogUrl,
+      html: surface.htmlHead,
+      cookieId: nowCookie,
+      personalId,
+    });
+    if (idNow && !capturedPageId) {
+      capturedPageId = idNow;
+      capturedUrl = canonicalPageUrl({ pageId: idNow, url: surface.url, canonical: surface.canonical });
+    }
+
+    // 检查是否已离开建页向导并进入新建好的专页主页
+    if (!/\/pages\/creation/i.test(surface.url) && (capturedPageId || profileKey(surface.url))) {
+      break;
+    }
+
+    const hasAvatarStep = /添加头像|新增大頭貼照|add profile picture|添加封面照片|新增封面相片|add cover photo/i.test(surface.bodyText);
+    if (hasAvatarStep) {
+      if (avatarFilePath && !avatarUploaded) {
+        await step(task, page, '正在上传专页头像…');
+        const upA = await uploadWizardImage(page, {
+          filePath: avatarFilePath,
+          buttonPatterns: [/添加头像|新增大頭貼照|add profile picture|编辑头像|edit profile picture/i],
+          inputIndex: 0,
+          label: '头像',
+        });
+        if (upA.uploaded) avatarUploaded = true;
+        else logger?.warn?.('建页头像上传跳过', JSON.stringify({ pageName, error: upA.error || '' }));
+      }
+      if (coverFilePath && !coverUploaded) {
+        await step(task, page, '正在上传专页封面图…');
+        const upC = await uploadWizardImage(page, {
+          filePath: coverFilePath,
+          buttonPatterns: [/添加封面照片|新增封面相片|add cover photo|添加封面|upload cover/i],
+          inputIndex: 1,
+          label: '封面图',
+        });
+        if (upC.uploaded) coverUploaded = true;
+        else logger?.warn?.('建页封面上传跳过', JSON.stringify({ pageName, error: upC.error || '' }));
+      }
+    }
+
+    // 优先点「完成 / Done」
+    const doneClick = await clickButtonByLabels(page, [/^完成$/, /^done$/i, /^finish$/i], { requireEnabled: true });
+    if (doneClick.clicked) {
+      wizardStepsCompleted++;
+      await sleep(2500);
+      break;
+    }
+
+    // WhatsApp 或邀请好友页优先点「跳过 / Skip」
+    const isSkipPreferred = /whatsapp|邀请好友|邀請朋友|invite friends|连接 whatsapp|連結 whatsapp/i.test(surface.bodyText);
+    if (isSkipPreferred) {
+      const skipClick = await clickButtonByLabels(page, [/^跳过$/, /^略過$/, /^skip$/i, /^以后再说$/, /^not now$/i], { requireEnabled: true });
+      if (skipClick.clicked) {
+        wizardStepsCompleted++;
+        continue;
+      }
+    }
+
+    // 常规推进：「下一步 / 继续 / Next / Continue」
+    const nextClick = await clickButtonByLabels(page, [/^下一步$/, /^继续$/, /^繼續$/, /^next$/i, /^continue$/i, /^跳过$/, /^skip$/i], { requireEnabled: true });
+    if (nextClick.clicked) {
+      wizardStepsCompleted++;
+      continue;
+    }
+    break;
+  }
+
+  // 9. 最终提取新专页的真实数字 ID 与规范链接
+  await sleep(1500);
+  surface = await readPageSurface(page);
+  const finalCookie = String((await identityCookieId(context).catch(() => '')) || '').trim();
+  const finalId = extractNumericPageIdFromHtmlOrUrl({
+    url: surface.url,
+    canonical: surface.canonical,
+    ogUrl: surface.ogUrl,
+    html: surface.htmlHead,
+    cookieId: finalCookie,
+    personalId,
+  }) || capturedPageId;
+  if (finalId) capturedPageId = finalId;
+  capturedUrl = canonicalPageUrl({ pageId: capturedPageId, url: surface.url, canonical: surface.canonical }) || capturedUrl;
+
+  if (!capturedPageId) {
+    await step(task, page, '正在从「你的公共主页」列表核对新专页 ID 与链接…');
+    const found = await findNewlyCreatedPageInYourPages(page, pageName, personalId);
+    if (found) {
+      if (found.pageId) capturedPageId = found.pageId;
+      if (found.url) capturedUrl = canonicalPageUrl({ pageId: capturedPageId, url: found.url }) || found.url;
+      // 如果拿到的是 vanity slug URL，点进专页主页以解析出真实数字 Page ID
+      if (!capturedPageId && found.url) {
+        try {
+          await page.goto(found.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+          await sleep(1800);
+          const detailSurface = await readPageSurface(page);
+          const resolvedId = extractNumericPageIdFromHtmlOrUrl({
+            url: detailSurface.url,
+            canonical: detailSurface.canonical,
+            ogUrl: detailSurface.ogUrl,
+            html: detailSurface.htmlHead,
+            cookieId: String((await identityCookieId(context).catch(() => '')) || '').trim(),
+            personalId,
+          });
+          if (resolvedId) capturedPageId = resolvedId;
+          capturedUrl = canonicalPageUrl({ pageId: capturedPageId, url: detailSurface.url, canonical: detailSurface.canonical }) || capturedUrl;
+        } catch {}
+      }
+    }
+  }
+
+  if (!capturedPageId) {
+    return {
+      ok: false,
+      code: 'page-id-not-captured',
+      needsManual: true,
+      message: '专页可能已创建，但未能自动提取到数字专页 ID，请到该账号的 Facebook 公共主页列表核对后手动补充。',
+    };
+  }
+
+  const actingId = /^\d{5,30}$/.test(finalCookie) && finalCookie !== personalId ? finalCookie : capturedPageId;
+  const pageUrl = capturedUrl || `https://www.facebook.com/profile.php?id=${capturedPageId}`;
+
+  return {
+    ok: true,
+    pageId: capturedPageId,
+    actingId,
+    pageUrl,
+    fbName: pageName,
+    categorySelected: catFill.selected || category,
+    avatarUploaded,
+    coverUploaded,
+    wizardStepsCompleted,
+  };
+}
+
+module.exports = {
+  PAGE_CREATION_URL,
+  YOUR_PAGES_URL,
+  classifyPageCreateFailureText,
+  extractNumericPageIdFromHtmlOrUrl,
+  canonicalPageUrl,
+  createFacebookPageInBrowser,
+};
