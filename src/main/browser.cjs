@@ -10,7 +10,7 @@ const os = require('node:os');
 const {createBrowserQueue, clampMaxBrowsers} = require('./browser-queue.cjs');
 const {parseFacebookCookies} = require('./cookie-import.cjs');
 const path = require('node:path');
-const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFromURL, groupKnownOwners, onPublishTarget, scanComposer} = require('./browser-identity.cjs');
+const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFromURL, groupKnownOwners, onPublishTarget, onPublishTargetOrComposer, scanComposer} = require('./browser-identity.cjs');
 const {createFacebookPageInBrowser} = require('./browser-page-create.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
 const {normalizeNurtureState, isInTimeWindows} = require('./nurture.cjs');
@@ -6453,7 +6453,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     await step(task,page,'当前发帖身份已正确，直接填写正文（'+identity.method+'）');
     ensureOfficial(page); checkCanceled(task);
-    if(!onPublishTarget(page.url(),jobMatch,pageEntity))throw new UserActionError('页面已离开此排帖的目标位置，已停止填写。');
+    if(!onPublishTargetOrComposer(page.url(),jobMatch,pageEntity))throw new UserActionError('页面已离开此排帖的目标位置，已停止填写。');
     draftPages.set(id,{accountId:a.id,page});
     // V8.1.11 (P0-1): 编辑器是否真实打开且可操作 —— 先验编辑器
     // 可见且可编辑, 再填正文; 填完逐字核对; 每步都有超时, 绝不
@@ -6610,7 +6610,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     checkCanceled(task); ensureOfficial(page);
     const beforeSubmit = jobResources(id).job;
     if (!['armed', 'running'].includes(beforeSubmit.status) || beforeSubmit.mode !== 'automatic' || !beforeSubmit.armedAt || beforeSubmit.submissionAttemptedAt) throw new TaskCanceled();
-    if(!onPublishTarget(page.url(),jobMatch,pageEntity))throw new UserActionError('提交前页面位置发生变化，已停止发布。');
+    if(!onPublishTargetOrComposer(page.url(),jobMatch,pageEntity))throw new UserActionError('提交前页面位置发生变化，已停止发布。');
     const latestCaption = (beforeSubmit.caption || '') + (beforeSubmit.promo ? '\n' + beforeSubmit.promo : '');
     if (latestCaption !== caption || beforeSubmit.account !== job.account || beforeSubmit.page !== job.page || beforeSubmit.target !== job.target || (beforeSubmit.assetComposite || beforeSubmit.assetMedia || '') !== (job.assetComposite || job.assetMedia || '')) throw new UserActionError('排帖快照在准备期间已改变，请重新核对。');
     await step(task, page, '身份和正文核对通过，准备提交发布');

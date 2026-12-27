@@ -88,6 +88,19 @@ function onPublishTarget(value, job, page, group = null) {
   } catch { return false; }
 }
 
+// V8.1.71: Facebook 有时会把“创建帖子”弹窗放到独立路由 /post/create（地址栏不再带专页/小组信息）。
+// 这只是编辑器所在的路由；身份已由 verifyComposer 单独核对，所以不能因为 URL 变了就误判“离开目标位置”。
+function isComposerRoute(value) {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443') || !(u.hostname === 'facebook.com' || u.hostname.endsWith('.facebook.com'))) return false;
+    return /^\/(?:post\/create|composer)(?:\/|$)/i.test(u.pathname);
+  } catch { return false; }
+}
+function onPublishTargetOrComposer(value, job, page, group = null) {
+  return onPublishTarget(value, job, page, group) || isComposerRoute(value);
+}
+
 // Runs in the visible composer only; feed authors and unrelated page links
 // must never qualify as the author of the new post.
 function scanComposer(el) {
@@ -99,4 +112,4 @@ function scanComposer(el) {
     .filter(n=>!n.children.length || n.matches('a,button,strong,h2,h3')).map(n=>n.innerText || n.getAttribute('aria-label') || '').map(n=>n.trim()).filter(n=>n && n.length<180);
   return {menuOpen:[...el.querySelectorAll('[role="menu"],[role="listbox"]')].some(visible),authorLinks:links.map(n=>n.href),authorNames:[...new Set(names)]};
 }
-module.exports={profileKey,pageKnownIds,profileMatches,pageAuthorMatches,groupSlugFromURL,groupKnownOwners,onPublishTarget,scanComposer};
+module.exports={profileKey,pageKnownIds,profileMatches,pageAuthorMatches,groupSlugFromURL,groupKnownOwners,onPublishTarget,isComposerRoute,onPublishTargetOrComposer,scanComposer};

@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   useMuse, SectionHead, Card, Button, Badge, Note, Empty, Icon, Avatar, Media, Modal, postDisplayThumb, hasMaterial, DateTimePicker,
+  selectablePublishMode, resolvePublishModeForView, publishModeLabel,
 } from './ui.jsx';
 import { displayDateTime } from './time.mjs';
 import { summarizeBatch, buildReceiptRows, BUCKET_LABELS } from './batch-summary.mjs';
 
 const BUCKET_TONE = { posted: 'green', running: 'blue', waiting: '', review: 'orange', failed: 'red', paused: 'orange', canceled: '' };
 const norm = s => String(s || '').toLowerCase().replace(/^rs[-_ ]*/, '').replace(/[\s\-_·•|]+/g, '');
+const TYPE_ORDER = ['reels', 'video', 'text_image', 'text', 'bg_text', 'local_composite'];
+const typeOfPost = post => selectablePublishMode(resolvePublishModeForView(post));
 
 // 页面名 ↔ 帖文分组 自动匹配：名称相同优先；否则唯一的“互相包含”才算。
 function suggestGroup(page, groups) {
@@ -59,6 +62,8 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
   const [startAtISO, setStartAtISO] = useState('');
   const [seed, setSeed] = useState(() => Math.random().toString(36).slice(2, 10));
   const [randomPick, setRandomPick] = useState(true);
+  const [typeSel, setTypeSel] = useState([]);          // 空 = 不限帖文类型
+  const toggleType = t => { setPreview(null); setTypeSel(prev => prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]); };
   const [spreadMode, setSpreadMode] = useState('auto');
   const [windowHours, setWindowHours] = useState(8);
   const [perPostMinutes, setPerPostMinutes] = useState(3);
@@ -83,7 +88,20 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
       const g = String(p.group || '').trim();
       if (!g || used.has(p.id)) continue;
       if (!hasMaterial(p) && !String(p.foreign || '').trim()) continue;
+      if (typeSel.length && !typeSel.includes(typeOfPost(p))) continue;
       m.set(g, (m.get(g) || 0) + 1);
+    }
+    return m;
+  }, [state.posts, used, typeSel]);
+  // 各类型还剩多少条“没发过、没排过”的帖子（用于类型按钮上的数字）
+  const typeCounts = useMemo(() => {
+    const m = {};
+    for (const p of state.posts) {
+      const g = String(p.group || '').trim();
+      if (!g || used.has(p.id)) continue;
+      if (!hasMaterial(p) && !String(p.foreign || '').trim()) continue;
+      const t = typeOfPost(p);
+      m[t] = (m[t] || 0) + 1;
     }
     return m;
   }, [state.posts, used]);
@@ -143,7 +161,7 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
     items: selectedRows.map(r => { const c = get(r); return { pageId: r.page.id, group: c.group, perPosition: Math.max(1, Number(c.per) || 1), positions: [...(c.main ? ['@page'] : []), ...c.groups.filter(id => r.poolGroups.some(g => g.id === id))] }; }),
     startDelayMinutes: Number(delay) || 0, spreadMode, windowHours: Number(windowHours) || 8,
     perPostMinutes: Number(perPostMinutes) || 3, label: label.trim(),
-    seed, random: randomPick,
+    seed, random: randomPick, postTypes: typeSel,
     ...(timeMode === 'fixed' && startAtISO ? { startAtISO } : {}),
   });
   const reroll = () => { setSeed(Math.random().toString(36).slice(2, 10)); setPreview(null); };
@@ -290,8 +308,21 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
           <small className="muted">「对应帖文分组」默认按名称自动匹配（例如专页「正统之光」↔ 分组「RS-正统之光」），可手动改。「未发帖子」只统计该分组里还没发过、没排过的。同一专页的帖子会按「配置中心 → 同一专页发布间隔」自动排开。</small>
         </section>
 
+        <section className="bp-step bp-typebox">
+          <h3><i>2</i>发什么类型的帖子？<small>（不选 = 不限类型；选了就只从这些类型里抽）</small></h3>
+          <div className="bp-types">
+            <button type="button" className={`bp-type ${typeSel.length === 0 ? 'on' : ''}`} onClick={() => { setTypeSel([]); setPreview(null); }}>全部类型<small>{Object.values(typeCounts).reduce((a, b) => a + b, 0)}</small></button>
+            {TYPE_ORDER.map(t => (
+              <button key={t} type="button" className={`bp-type ${typeSel.includes(t) ? 'on' : ''}`} disabled={!typeCounts[t] && !typeSel.includes(t)} onClick={() => toggleType(t)}>
+                {publishModeLabel(t)}<small>{typeCounts[t] || 0}</small>
+              </button>
+            ))}
+          </div>
+          <small className="muted">数字 = 还没发过、也没排过的帖子条数。上面表格里的「未发帖子」会跟着所选类型一起变化。</small>
+        </section>
+
         <section className="bp-step bp-timebox">
-          <h3><i>2</i>什么时候开始发？<small>（每个专页默认从自己「未发 + 未排」的帖子里随机抽）</small></h3>
+          <h3><i>3</i>什么时候开始发？<small>（每个专页默认从自己「未发 + 未排」的帖子里随机抽）</small></h3>
           <div className="bp-timemodes">
             <label className={`bp-timemode ${timeMode === 'delay' ? 'on' : ''}`}>
               <input type="radio" name="bp-timemode" checked={timeMode === 'delay'} onChange={() => { setTimeMode('delay'); setPreview(null); }} />
@@ -330,7 +361,7 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
 
         {preview && (
           <section className="bp-step bp-preview">
-            <h3><i>3</i>预览：谁发什么、发到哪里</h3>
+            <h3><i>4</i>预览：谁发什么、发到哪里</h3>
             <div className="row wrap" style={{ gap: 8 }}>
               <Badge tone="blue">{preview.stats.pages} 个专页</Badge>
               <Badge tone="blue">{preview.stats.posts} 条帖子</Badge>

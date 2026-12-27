@@ -11,8 +11,16 @@ const {
   rankHealthyAccountsForPage,
   effectiveMaxBrowsersForState,
   resolveDefaultPageInterval,
+  resolvePublishMode,
 } = require('./domain.cjs');
 const {postTitleOf} = require('./batch-summary.cjs');
+
+// V8.1.71: 帖文类型（与帖文库的 6 种类型一致）
+const POST_TYPE_KEYS = ['text', 'text_image', 'bg_text', 'video', 'local_composite', 'reels'];
+function postTypeKey(post) {
+  const m = resolvePublishMode(post || {});
+  return m === 'image' ? 'text_image' : m === 'bg_text_image' ? 'local_composite' : m;
+}
 
 const RULES = ['by-group', 'round-robin', 'same', 'own'];
 const RULE_LABELS = {
@@ -176,6 +184,9 @@ function planOwnPostsBatch(state, opts = {}) {
   const mediaIds = (state.media || []).map(m => m.id);
   const used = freshPostIds(state);
   const groupsById = new Map((state.groups || []).map(g => [g.id, g]));
+  // V8.1.71: 只抽指定类型的帖子（空 = 不限）。类型与帖文库一致：text / text_image / bg_text / video / local_composite / reels
+  const typeSet = new Set((Array.isArray(opts.postTypes) ? opts.postTypes : []).map(String).filter(t => POST_TYPE_KEYS.includes(t)));
+  const typeFilterOn = typeSet.size > 0 && typeSet.size < POST_TYPE_KEYS.length;
 
   // 每个帖文分组里“全新且能排”的帖子池（按导入时间从早到晚，先发旧的）
   const pools = new Map();
@@ -183,6 +194,7 @@ function planOwnPostsBatch(state, opts = {}) {
   for (const post of sortedPosts) {
     const g = String(post.group || '').trim();
     if (used.has(post.id)) { skip.used++; continue; }
+    if (typeFilterOn && !typeSet.has(postTypeKey(post))) continue;
     const block = checkPostForScheduling(post, mediaIds);
     if (block) { skip.invalid++; if (skip.invalidReasons.length < 3) skip.invalidReasons.push(`「${postTitleOf(post).slice(0, 18)}」：${block}`); continue; }
     if (!pools.has(g)) pools.set(g, []);
@@ -218,7 +230,7 @@ function planOwnPostsBatch(state, opts = {}) {
     const need = positions.length * per;
     const pool = pools.get(g) || [];
     const take = pool.splice(0, need);
-    if (!take.length) { skippedPages.push({id: page.id, name: page.name, reason: `分组「${g}」里没有还没发过、没排过的帖子`}); continue; }
+    if (!take.length) { skippedPages.push({id: page.id, name: page.name, reason: typeFilterOn ? `分组「${g}」里没有符合所选帖文类型、且没发过没排过的帖子` : `分组「${g}」里没有还没发过、没排过的帖子`}); continue; }
     if (take.length < need) warnings.push(`专页「${page.name}」要发 ${positions.length} 个位置（每处 ${per} 条）需要 ${need} 条，分组「${g}」只剩 ${take.length} 条未发帖子，后面的位置会空着。`);
     assigned.set(page.id, take.map((post, i) => ({post, target: positions[i % positions.length]})));
     finalPages.push(page);
@@ -297,4 +309,4 @@ function planBatchPosts(state, opts = {}) {
   return finalizePlan(state, {finalPages, assignedByPage, chains, opts, rule, warnings, skippedPages, skip});
 }
 
-module.exports = {planBatchPosts, planOwnPostsBatch, freshPostIds, RULES, RULE_LABELS, MAX_ENTRIES, HEAVY_ACCOUNT_DAILY};
+module.exports = {planBatchPosts, planOwnPostsBatch, freshPostIds, postTypeKey, POST_TYPE_KEYS, RULES, RULE_LABELS, MAX_ENTRIES, HEAVY_ACCOUNT_DAILY};
