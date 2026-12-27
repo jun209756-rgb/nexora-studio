@@ -23,7 +23,7 @@ function synthState({ pages = 6, accounts = 2, posts = 12, groupPerPage = false 
   return { posts: ps, pages: pgs, accounts: accs, bindings, jobs: [], records: [], media: [], settings: { timezone: 'Europe/Athens', defaultPageIntervalMinutes: 15, maxBrowsers: 3 } };
 }
 
-test('V8.1.68 round-robin: every post goes to exactly one page, pages never share a post, only their bound accounts are used', () => {
+test('V8.1.69 round-robin: every post goes to exactly one page, pages never share a post, only their bound accounts are used', () => {
   const st = synthState({ pages: 6, posts: 12 });
   const plan = planBatchPosts(st, { rule: 'round-robin', perPage: 2, pageIds: st.pages.map(p => p.id), postIds: st.posts.map(p => p.id), startAtMs: Date.parse('2026-12-28T08:00:00Z') });
   assert.equal(plan.stats.total, 12);
@@ -45,7 +45,7 @@ test('V8.1.68 round-robin: every post goes to exactly one page, pages never shar
   }
 });
 
-test('V8.1.68 by-group: each page only gets posts from the group it is mapped to (no cross-posting); unmatched pages are skipped with a reason', () => {
+test('V8.1.69 by-group: each page only gets posts from the group it is mapped to (no cross-posting); unmatched pages are skipped with a reason', () => {
   const st = synthState({ pages: 4, posts: 12, groupPerPage: true });
   const mapping = { [st.pages[0].id]: 'Group 0', [st.pages[1].id]: 'Group 1', [st.pages[2].id]: 'Group 2' }; // 第 4 个专页没映射
   const plan = planBatchPosts(st, { rule: 'by-group', perPage: 2, pageIds: st.pages.map(p => p.id), postIds: st.posts.map(p => p.id), mapping, startAtMs: Date.now() });
@@ -60,7 +60,7 @@ test('V8.1.68 by-group: each page only gets posts from the group it is mapped to
   assert.equal(new Set(plan2.entries.map(e => e.post)).size, plan2.entries.length);
 });
 
-test('V8.1.68 same-content mode repeats the posts on every page (allowRepeat) but skips pairs already published; used posts are skipped in other modes', () => {
+test('V8.1.69 same-content mode repeats the posts on every page (allowRepeat) but skips pairs already published; used posts are skipped in other modes', () => {
   const st = synthState({ pages: 3, posts: 4 });
   st.records.push({ post: 'post0', page: st.pages[0].id, target: '@page', link: 'https://www.facebook.com/x/posts/1' });
   const same = planBatchPosts(st, { rule: 'same', perPage: 2, pageIds: st.pages.map(p => p.id), postIds: st.posts.map(p => p.id), startAtMs: Date.now() });
@@ -72,7 +72,7 @@ test('V8.1.68 same-content mode repeats the posts on every page (allowRepeat) bu
   assert.equal(rr.stats.skippedUsed, 1);
 });
 
-test('V8.1.68 pages without a usable account are skipped with a clear reason; account load is balanced; heavy load warns', () => {
+test('V8.1.69 pages without a usable account are skipped with a clear reason; account load is balanced; heavy load warns', () => {
   const st = synthState({ pages: 3, posts: 3 });
   st.bindings = st.bindings.filter(b => b.page !== st.pages[2].id); // 页2 没绑定
   st.accounts[1].cooldown = true; // 账号1 受限 -> 页1 也没得用
@@ -87,7 +87,7 @@ test('V8.1.68 pages without a usable account are skipped with a clear reason; ac
   assert.ok(bigPlan.warnings.some(w => w.includes('偏多')));
 });
 
-test('V8.1.68 hundreds of pages: plan is fast, times are spread over a window, accounts interleaved, ETA reflects concurrency', () => {
+test('V8.1.69 hundreds of pages: plan is fast, times are spread over a window, accounts interleaved, ETA reflects concurrency', () => {
   const st = synthState({ pages: 300, accounts: 10, posts: 300 });
   const t0 = Date.now();
   const plan = planBatchPosts(st, { rule: 'round-robin', perPage: 1, pageIds: st.pages.map(p => p.id), postIds: st.posts.map(p => p.id), startAtMs: Date.parse('2026-12-28T06:00:00Z'), spreadMode: 'window', windowHours: 10 });
@@ -106,7 +106,7 @@ test('V8.1.68 hundreds of pages: plan is fast, times are spread over a window, a
   assert.equal(auto.stats.spacingSeconds, 60);
 });
 
-test('V8.1.68 createJobs keeps the planned per-job times, tags every job with its batch, saves batch meta; receipts show per-page status and links', async () => {
+test('V8.1.69 createJobs keeps the planned per-job times, tags every job with its batch, saves batch meta; receipts show per-page status and links', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8168-'));
   const store = await openStore({ dataDir: tmp });
   const domain = createDomain(store);
@@ -166,7 +166,7 @@ test('V8.1.68 createJobs keeps the planned per-job times, tags every job with it
   }
 });
 
-test('V8.1.68 old workspaces without a batches list load cleanly (lossless migration)', () => {
+test('V8.1.69 old workspaces without a batches list load cleanly (lossless migration)', () => {
   const old = defaultState();
   delete old.batches;
   const migrated = validateState(old);
@@ -174,7 +174,7 @@ test('V8.1.68 old workspaces without a batches list load cleanly (lossless migra
   assert.ok(defaultState().batches && Array.isArray(defaultState().batches));
 });
 
-test('V8.1.68 wiring: library batch button/banner/modal, receipt + page-factory boards, IPC, completion notification, sheet page no longer hosts fleet/quick-create', () => {
+test('V8.1.69 wiring: library batch button/banner/modal, receipt + page-factory boards, IPC, completion notification, sheet page no longer hosts fleet/quick-create', () => {
   const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
   const pub = read('src/renderer/Publishing.jsx');
   assert.ok(pub.includes('BatchPostModal') && pub.includes('BatchBanner') && pub.includes('批量发帖（多专页）'));

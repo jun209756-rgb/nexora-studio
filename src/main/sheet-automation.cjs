@@ -215,6 +215,8 @@ function normalizePageCreateJob(raw = {}) {
     coverUrl: sanitizeHttpOrDrive(r.coverUrl),
     note: text(r.note).slice(0, 200),
     batchTag: text(r.batchTag).slice(0, 60),
+    attempts: clampInt(r.attempts, 0, 9, 0),
+    retryAfter: validIso(r.retryAfter),
     source: ['sheet', 'quick'].includes(r.source) ? r.source : 'sheet',
     status,
     taskId: text(r.taskId).slice(0, 160),
@@ -1137,6 +1139,7 @@ function createSheetAutomation({
 
     for (const job of queuedJobs) {
       if (!job.accountId || runningByAccount.has(job.accountId)) continue;
+      if (job.retryAfter && Date.parse(job.retryAfter) > nowMs) continue;
       if (auto.pausedAccounts[job.accountId]) continue;
 
       const acc = full.accounts.find(a => a.id === job.accountId);
@@ -1270,20 +1273,34 @@ function createSheetAutomation({
       const isRateLimited = res?.rateLimited === true;
       const isNeedsManual = res?.needsManual === true || task.status === 'needs_user';
       const nextStatus = (isRateLimited || isNeedsManual) ? 'paused' : 'failed';
+      // V8.1.69: 页面没选上类别 / 按钮点不动 / 表单没找到 —— 这类问题 Facebook 还没真正建出专页，
+      // 自动换个方式再试（最多 2 次，隔 3 分钟），不用人工一个个点重试。
+      const retryable = !isRateLimited && !isNeedsManual
+        && ['category-not-selected', 'create-button-unavailable', 'form-not-found'].includes(text(res?.code))
+        && (Number(job.attempts) || 0) < 2;
+      const retryAfterIso = new Date(clock() + 3 * 60000).toISOString();
 
       store.update('记录建专页异常状态', s => {
         s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
         const j = s.sheetAutomation.pageCreateJobs.find(x => x.id === job.id);
         if (j) {
-          j.status = nextStatus;
-          j.rateLimited = isRateLimited;
-          j.needsManual = isNeedsManual;
-          j.error = errMsg;
-          j.finishedAt = nowIso;
-          j.updatedAt = nowIso;
-          j.writebackStatus = 'pending';
+          if (retryable) {
+            j.status = 'queued';
+            j.attempts = (Number(j.attempts) || 0) + 1;
+            j.retryAfter = retryAfterIso;
+            j.error = `${errMsg}（已自动安排第 ${j.attempts} 次重试，约 3 分钟后）`.slice(0, 400);
+            j.updatedAt = nowIso;
+          } else {
+            j.status = nextStatus;
+            j.rateLimited = isRateLimited;
+            j.needsManual = isNeedsManual;
+            j.error = errMsg;
+            j.finishedAt = nowIso;
+            j.updatedAt = nowIso;
+            j.writebackStatus = 'pending';
+          }
         }
-        if ((isRateLimited || isNeedsManual) && job.accountId) {
+        if (!retryable && (isRateLimited || isNeedsManual) && job.accountId) {
           s.sheetAutomation.pausedAccounts[job.accountId] = {
             reason: errMsg,
             code: text(res?.code || (isRateLimited ? 'too-many-pages' : 'verification-required')),
@@ -1291,7 +1308,7 @@ function createSheetAutomation({
           };
         }
       });
-      logHistory(isRateLimited || isNeedsManual ? 'warn' : 'error', 'page-create', `专页「${job.name}」${nextStatus === 'paused' ? '已暂停' : '失败'}：${errMsg}`);
+      logHistory(retryable ? 'warn' : (isRateLimited || isNeedsManual ? 'warn' : 'error'), 'page-create', retryable ? `专页「${job.name}」这次没建成（${errMsg}），已自动安排重试` : `专页「${job.name}」${nextStatus === 'paused' ? '已暂停' : '失败'}：${errMsg}`);
       emit();
       await flushPendingWritebacks().catch(() => {});
       return;
@@ -1621,6 +1638,8 @@ function createSheetAutomation({
         if (!j) throw new Error('建专页任务不存在。');
         if (j.status === 'running' || j.status === 'succeeded') throw new Error('该任务正在运行或已成功，无需重试。');
         if (j.accountId) delete s.sheetAutomation.pausedAccounts[j.accountId];
+        j.attempts = 0;
+        j.retryAfter = '';
         j.status = 'queued';
         j.error = '';
         j.rateLimited = false;

@@ -141,94 +141,160 @@ async function fillFirstVisibleInput(page, selectorList, value, { clearFirst = t
   return { ok: false, selector: '', value: '' };
 }
 
-async function fillCategoryAndPickOption(page, rawCategories, isChineseUi) {
-  const defaultCat = isChineseUi ? '数字创作者' : 'Digital creator';
-  const fallbackCats = isChineseUi ? ['数字创作者', '社区', '创作者', 'Digital creator'] : ['Digital creator', 'Community', 'Media', 'Public figure'];
-  const requested = String(rawCategories || '')
-    .split(/[,，、;\n]+/)
-    .map(s => s.trim())
-    .filter(Boolean);
-  const candidates = requested.length ? [...requested, ...fallbackCats.filter(c => !requested.includes(c))] : [defaultCat, ...fallbackCats.filter(c => c !== defaultCat)];
+const NORM = s => String(s || '').toLowerCase().replace(/[\s·•\-_|/\\]+/g, '');
 
-  const categorySelectors = [
-    'input[aria-label*="类别"]',
-    'input[aria-label*="類別"]',
-    'input[aria-label*="Category" i]',
-    'input[placeholder*="类别"]',
-    'input[placeholder*="類別"]',
-    'input[placeholder*="Category" i]',
+// 候选类别选项打分：完全一致 > 包含 > 被包含 > 共有字符比例（Facebook 的建议词常常和我们输入的不完全一样，
+// 例如输入“数字创作者”时下拉里是“数字内容创作者”）。
+function rankCategoryOptions(options, query) {
+  const q = NORM(query);
+  return (Array.isArray(options) ? options : []).map(o => {
+    const t = NORM(o.text);
+    let score = 0;
+    if (t && q) {
+      if (t === q) score = 100;
+      else if (t.includes(q)) score = 90;
+      else if (q.includes(t)) score = 80;
+      else { const hit = [...q].filter(ch => t.includes(ch)).length; score = Math.round((hit / q.length) * 70); }
+    }
+    return { ...o, score };
+  }).sort((a, b) => b.score - a.score);
+}
+
+async function findCategoryInput(page) {
+  const selectors = [
+    'input[aria-label*="类别"]', 'input[aria-label*="類別"]', 'input[aria-label*="Category" i]',
+    'input[placeholder*="类别"]', 'input[placeholder*="類別"]', 'input[placeholder*="Category" i]',
     'input[role="combobox"]',
   ];
-
-  // 找到类别输入框
-  let catInput = null;
-  for (const sel of categorySelectors) {
+  for (const sel of selectors) {
     try {
       const loc = page.locator(sel);
       const count = await loc.count();
       for (let i = 0; i < Math.min(count, 5); i++) {
         const el = loc.nth(i);
-        if (await el.isVisible().catch(() => false)) {
-          catInput = el;
-          break;
+        if (await el.isVisible().catch(() => false)) return el;
+      }
+    } catch {}
+  }
+  // 兜底：建页表单内第 2 个可见 text input（第 1 个是专页名称）
+  try {
+    const inputs = page.locator('form input[type="text"], form input:not([type]), [role="main"] input[type="text"]');
+    const n = await inputs.count();
+    let seen = 0;
+    for (let i = 0; i < Math.min(n, 8); i++) {
+      const el = inputs.nth(i);
+      if (!(await el.isVisible().catch(() => false))) continue;
+      if (++seen === 2) return el;
+    }
+  } catch {}
+  return null;
+}
+
+// 读取类别下拉里当前可见的建议项（带中心坐标，供真实鼠标点击）。
+async function readCategoryOptions(page) {
+  const res = await page.evaluate(() => {
+    /*READ_CATEGORY_OPTIONS*/
+    const vis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 8 || r.height < 8) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const active = document.activeElement && document.activeElement.tagName === 'INPUT' ? document.activeElement : null;
+    const input = active || [...document.querySelectorAll('input')].find(i => vis(i) && /类别|類別|category/i.test((i.getAttribute('aria-label') || '') + ' ' + (i.getAttribute('placeholder') || '')));
+    const ir = input ? input.getBoundingClientRect() : null;
+    const out = [];
+    const seen = new Set();
+    const push = el => {
+      if (!vis(el)) return;
+      const text = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 60 || seen.has(text)) return;
+      const r = el.getBoundingClientRect();
+      if (ir && (r.top < ir.bottom - 6 || r.top > ir.bottom + 460 || r.right < ir.left - 60 || r.left > ir.right + 60)) return;
+      seen.add(text);
+      out.push({ text, cx: Math.round(r.left + Math.min(r.width / 2, 120)), cy: Math.round(r.top + r.height / 2) });
+    };
+    document.querySelectorAll('[role="option"], [role="listbox"] [role="button"], [role="listbox"] li, ul[role="listbox"] > *, [role="menu"] [role="menuitem"]').forEach(push);
+    if (!out.length && ir) {
+      // 没有标准 role：取输入框下方“最里层、带文字”的可点击块
+      document.querySelectorAll('li, [tabindex], [role="button"], div[data-visualcompletion]').forEach(el => {
+        const kids = [...el.children].filter(c => vis(c) && String(c.innerText || '').trim());
+        if (kids.length <= 1) push(el);
+      });
+    }
+    return { options: out.slice(0, 14), inputBottom: ir ? Math.round(ir.bottom) : 0 };
+  }).catch(() => null);
+  return Array.isArray(res?.options) ? res.options : [];
+}
+
+async function readCreateButtonState(page) {
+  const res = await page.evaluate(() => {
+    /*READ_CREATE_STATE*/
+    const re = /^(创建公共主页|建立粉絲專頁|create page)$/i;
+    const btn = [...document.querySelectorAll('button, [role="button"], input[type="submit"]')].find(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return false;
+      return re.test(String(el.innerText || el.getAttribute('aria-label') || el.value || '').replace(/\s+/g, ' ').trim());
+    });
+    if (!btn) return { found: false, enabled: false };
+    return { found: true, enabled: !(btn.disabled === true || btn.getAttribute('aria-disabled') === 'true') };
+  }).catch(() => null);
+  return res || { found: false, enabled: false };
+}
+
+async function waitCreateEnabled(page, timeoutMs = 3500) {
+  const end = Date.now() + timeoutMs;
+  let last = { found: false, enabled: false };
+  while (Date.now() < end) {
+    last = await readCreateButtonState(page);
+    if (last.enabled) return last;
+    await sleep(350);
+  }
+  return last;
+}
+
+async function fillCategoryAndPickOption(page, rawCategories, isChineseUi) {
+  const defaults = isChineseUi ? ['数字内容创作者', '创作者', '视频创作者'] : ['Digital creator', 'Creator', 'Video creator'];
+  const requested = String(rawCategories || '').split(/[,，、;\n]+/).map(s => s.trim()).filter(Boolean);
+  const queries = [...new Set([...requested, ...defaults])].slice(0, 6);
+  const catInput = await findCategoryInput(page);
+  if (!catInput) return { ok: false, selected: '', reason: '未找到专页类别输入框' };
+  const diag = [];
+  for (const query of queries) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await catInput.scrollIntoViewIfNeeded().catch(() => {});
+        await catInput.click({ timeout: 4000 }).catch(() => {});
+        await catInput.fill('').catch(() => {});
+        await catInput.type(query, { delay: 45 }).catch(async () => { await catInput.fill(query); });
+      } catch {}
+      let options = [];
+      for (let w = 0; w < 8 && !options.length; w++) { await sleep(450); options = await readCategoryOptions(page); }
+      if (!options.length) { diag.push(`「${query}」没有下拉建议`); break; }
+      const ranked = rankCategoryOptions(options, query);
+      const opt = ranked[Math.min(attempt, ranked.length - 1)];
+      // Facebook 的下拉项要真实鼠标事件才会选中（DOM click 经常无效），所以用坐标点击。
+      try { await page.mouse.move(opt.cx, opt.cy); await sleep(120); await page.mouse.click(opt.cx, opt.cy); } catch {}
+      await sleep(800);
+      let st = await readCreateButtonState(page);
+      if (!st.enabled) {
+        const after = await readCategoryOptions(page);
+        const dropdownGone = !after.some(o => o.text === opt.text);
+        if (dropdownGone) st = await waitCreateEnabled(page, 2500);
+        if (!st.enabled && !dropdownGone) {
+          // 键盘兜底：重新聚焦输入框，方向键选第一项再回车
+          try { await catInput.click({ timeout: 2000 }).catch(() => {}); await page.keyboard.press('ArrowDown'); await sleep(150); await page.keyboard.press('Enter'); } catch {}
+          await sleep(700);
+          st = await waitCreateEnabled(page, 2500);
         }
       }
-      if (catInput) break;
-    } catch {}
+      if (st.enabled) return { ok: true, selected: opt.text, query, attempt };
+      diag.push(`「${query}」→选了「${opt.text}」但“创建”按钮仍不可点`);
+      if (ranked.length < 2) break;
+    }
   }
-  if (!catInput) {
-    // 兜底：建页表单内第 2 个可见 text input
-    try {
-      const inputs = page.locator('form input[type="text"], form input:not([type]), [role="main"] input[type="text"]');
-      const n = await inputs.count();
-      let seen = 0;
-      for (let i = 0; i < Math.min(n, 8); i++) {
-        const el = inputs.nth(i);
-        if (!(await el.isVisible().catch(() => false))) continue;
-        seen++;
-        if (seen === 2) { catInput = el; break; }
-      }
-    } catch {}
-  }
-  if (!catInput) return { ok: false, selected: '', reason: '未找到专页类别输入框' };
-
-  for (const catText of candidates.slice(0, 4)) {
-    try {
-      await catInput.scrollIntoViewIfNeeded().catch(() => {});
-      await catInput.click({ timeout: 4000 }).catch(() => {});
-      await catInput.fill('').catch(() => {});
-      await catInput.type(catText, { delay: 40 }).catch(async () => { await catInput.fill(catText); });
-      await sleep(1400);
-
-      // 等待下拉选项出现并点击最佳匹配项
-      const picked = await page.evaluate(query => {
-        const low = String(query || '').trim().toLowerCase();
-        const isVis = el => {
-          if (!el) return false;
-          const r = el.getBoundingClientRect();
-          if (r.width < 10 || r.height < 10) return false;
-          const st = getComputedStyle(el);
-          return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
-        };
-        const opts = [...document.querySelectorAll('[role="listbox"] [role="option"], [role="option"], [role="menu"] [role="menuitem"], ul[role="listbox"] li')]
-          .filter(isVis)
-          .map(el => ({ el, text: String(el.innerText || el.textContent || '').trim() }))
-          .filter(o => o.text && o.text.length < 120);
-        if (!opts.length) return { found: false };
-        const best = opts.find(o => o.text.toLowerCase() === low)
-          || opts.find(o => o.text.toLowerCase().includes(low))
-          || opts[0];
-        best.el.click();
-        return { found: true, text: best.text };
-      }, catText).catch(() => ({ found: false }));
-
-      if (picked?.found) {
-        await sleep(500);
-        return { ok: true, selected: picked.text || catText };
-      }
-    } catch {}
-  }
-  return { ok: false, selected: '', reason: '类别下拉建议未加载或未匹配到可用类别' };
+  return { ok: false, selected: '', reason: '类别没选上：' + (diag.slice(0, 4).join('；') || '下拉没有出现') };
 }
 
 async function clickButtonByLabels(page, patterns, { requireEnabled = true } = {}) {
@@ -317,12 +383,12 @@ async function uploadWizardImage(page, { filePath, buttonPatterns, inputIndex = 
   return { uploaded: false, error: `未找到${label}上传入口` };
 }
 
-async function findNewlyCreatedPageInYourPages(page, pageName, personalId) {
+async function findNewlyCreatedPageInYourPages(page, pageName, personalId, { exact = false } = {}) {
   try {
     await page.goto(YOUR_PAGES_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await sleep(2500);
     const wantedLow = String(pageName || '').trim().toLowerCase();
-    const hit = await page.evaluate(({ wanted, personal }) => {
+    const hit = await page.evaluate(({ wanted, personal, exact }) => {
       const links = [...document.querySelectorAll('a[href]')];
       for (const a of links) {
         const href = String(a.href || '');
@@ -332,6 +398,7 @@ async function findNewlyCreatedPageInYourPages(page, pageName, personalId) {
         if (personal && href.includes(personal)) continue;
         return { href, text: txt };
       }
+      if (exact) return null;
       for (const a of links) {
         const href = String(a.href || '');
         const txt = String(a.innerText || a.getAttribute('aria-label') || '').trim();
@@ -342,7 +409,7 @@ async function findNewlyCreatedPageInYourPages(page, pageName, personalId) {
         return { href, text: txt };
       }
       return null;
-    }, { wanted: wantedLow, personal: String(personalId || '') }).catch(() => null);
+    }, { wanted: wantedLow, personal: String(personalId || ''), exact: !!exact }).catch(() => null);
     if (!hit?.href) return null;
     const pk = profileKey(hit.href);
     return { url: hit.href, pageId: pk?.id || '', slug: pk?.slug || '', fbName: hit.text || pageName };
@@ -383,6 +450,28 @@ async function createFacebookPageInBrowser({
     }
     await sleep(1200);
   }
+
+  // 1.5 防重复：这个账号下已经有同名专页（上次建到一半 / 软件中断）就直接认领，绝不重复创建
+  await step(task, page, '先检查这个账号下是否已经有同名专页…');
+  try {
+    const existing = await findNewlyCreatedPageInYourPages(page, pageName, personalId, { exact: true });
+    if (existing) {
+      let existingId = existing.pageId || '';
+      let existingUrl = existing.url || '';
+      if (!existingId && existingUrl) {
+        try {
+          await page.goto(existingUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+          await sleep(1800);
+          const s0 = await readPageSurface(page);
+          existingId = extractNumericPageIdFromHtmlOrUrl({ url: s0.url, canonical: s0.canonical, ogUrl: s0.ogUrl, html: s0.htmlHead, personalId });
+          existingUrl = canonicalPageUrl({ pageId: existingId, url: s0.url, canonical: s0.canonical }) || existingUrl;
+        } catch {}
+      }
+      if (existingId) {
+        return { ok: true, adopted: true, pageId: existingId, actingId: existingId, pageUrl: canonicalPageUrl({ pageId: existingId, url: existingUrl }) || existingUrl, fbName: pageName, categorySelected: '', avatarUploaded: false, coverUploaded: false, wizardStepsCompleted: 0 };
+      }
+    }
+  } catch {}
 
   // 2. 打开 Facebook 创建专页页面
   await step(task, page, `正在打开 Facebook 建专页页面（目标专页：${pageName}）…`);
@@ -441,6 +530,7 @@ async function createFacebookPageInBrowser({
 
   // 6. 点击「创建公共主页 / Create Page」
   await step(task, page, '正在提交创建 Facebook 专页…');
+  await waitCreateEnabled(page, 3000);
   const createBtn = await clickButtonByLabels(page, [
     /^创建公共主页$/,
     /^建立粉絲專頁$/,

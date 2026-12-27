@@ -1131,3 +1131,27 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .bp-thumb{width:38px;height:38px;border-radius:8px;object-fit:cover;flex-shrink:0;background:#eef2f8}
 .bp-thumb.ph{display:inline-flex;align-items:center;justify-content:center;color:#94a3b8}
 @media(max-width:1100px){.bp-rule-grid{grid-template-columns:1fr}.bp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.bp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* V8.1.69: 批量发帖向导（每个专页发自己的帖子）与账号工具 */
+.bp-bulkbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;background:#eef5ff;border:1px solid #cfe2fb;font-size:12px}
+.bp-topn{display:inline-flex;align-items:center;gap:6px}
+.bp-topn input{width:56px;padding:3px 6px;border:1px solid #c7d8ef;border-radius:7px}
+.bp-tablewrap{max-height:430px;overflow:auto;border:1px solid #e3ecf8;border-radius:12px;background:#fff}
+.bp-table thead th{position:sticky;top:0;z-index:1}
+.bp-table select{max-width:230px;padding:5px 8px;border:1px solid #d5e1f0;border-radius:8px;background:#fff;font-size:12px}
+.bp-tr-on{background:#f3f8ff}
+.bp-tr-open>td{background:#f8fbff;padding:0 !important}
+.bp-short{color:#dc2626;font-weight:700}
+.bp-pos-btn{padding:5px 10px;border-radius:8px;border:1px solid #c7d8ef;background:#fff;font-size:12px;color:#1d4ed8;cursor:pointer;white-space:nowrap}
+.bp-pos-btn:disabled{color:#94a3b8;cursor:not-allowed;background:#f4f6fa}
+.bp-per{width:54px;padding:5px 6px;border:1px solid #d5e1f0;border-radius:8px;text-align:center}
+.bp-grouppicker{display:flex;flex-direction:column;gap:8px;padding:12px 16px}
+.bp-grouplist{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px;max-height:220px;overflow:auto}
+.bp-groupitem{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:9px;border:1px solid #e3ecf8;background:#fff;cursor:pointer;font-size:12px}
+.bp-groupitem.on{background:#e8f1ff;border-color:#9ec1f5}
+.bp-gname{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.bp-adv{padding:10px 14px;border-radius:12px;border:1px solid #e3ecf8;background:#fbfdff;font-size:12.5px}
+.bp-adv summary{cursor:pointer;color:#475569;font-weight:600}
+
+.bp-groupinput{width:210px;padding:5px 8px;border:1px solid #d5e1f0;border-radius:8px;background:#fff;font-size:12px}
+.bp-groupinput.bad{border-color:#dc2626;background:#fff5f5}

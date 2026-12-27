@@ -16,7 +16,8 @@ const {AIService}=require('./ai.cjs');
 const {createBrowserService,profilePath,findChromeExecutable}=require('./browser.cjs');
 const {defaultChromeUserDataDir,listChromeProfiles,importChromeProfileToAccount}=require('./chrome-profiles.cjs');
 const {parseFacebookCookies}=require('./cookie-import.cjs');
-const {scanCache,cleanOrphanedCache,clearAccountBrowserCache}=require('./cache-manager.cjs');
+const {scanCache,cleanOrphanedCache,clearAccountBrowserCache,measureAccountBrowserCache}=require('./cache-manager.cjs');
+const {listProfileExtensions,syncExtensions}=require('./extension-sync.cjs');
 const {createScheduler}=require('./scheduler.cjs');
 const {createLogger}=require('./logger.cjs');
 const {diagnosticText}=require('./diagnostics.cjs');
@@ -27,7 +28,7 @@ const {normalizeZoomFactor, stepZoomFactor} = require('./zoom.cjs');
 const schedulerPanel = require('./scheduler-panel.cjs');
 const {createNurtureScheduler, parseNurturePostsImport, pickRandomNurturePost, normalizeNurtureState} = require('./nurture.cjs');
 const {createSheetAutomation, pageCreateTemplateCSV, autoPostTemplateCSV} = require('./sheet-automation.cjs');
-const {planBatchPosts} = require('./batch-post.cjs');
+const {planBatchPosts, planOwnPostsBatch} = require('./batch-post.cjs');
 const {summarizeBatch, buildReceiptRows, BUCKET_LABELS} = require('./batch-summary.cjs');
 const {createUpdater, verifyAllowedGitHubUrl} = require('./updater.cjs');
 
@@ -349,7 +350,8 @@ function evaluateSleepBlocker() {
 function planForBatch(p){
   const raw=Number(p?.startDelayMinutes);
   const delay=Number.isFinite(raw)?Math.min(1440,Math.max(0,Math.trunc(raw))):3;
-  return planBatchPosts(store.read(),{...(p||{}),startAtMs:Date.now()+delay*60000});
+  const opts={...(p||{}),startAtMs:Date.now()+delay*60000};
+  return Array.isArray(p?.items)?planOwnPostsBatch(store.read(),opts):planBatchPosts(store.read(),opts);
 }
 let batchWatchTimer=null;
 function scheduleBatchWatch(){
@@ -1055,13 +1057,38 @@ async function dispatch(method,p){
     case 'sheet-auto:quick-create':return sheetAutomation.quickCreatePages(p||{});
     case 'sheet-auto:fleet-preview':return operation('fleet-preview',()=>sheetAutomation.previewFleet(p||{}));
     case 'sheet-auto:fleet-launch':return operation('fleet-launch',()=>sheetAutomation.launchFleet(p||{}));
+    case 'accounts:cache-sizes':{
+      return store.read().accounts.map(a=>({id:a.id,name:a.name||a.email||a.id,...measureAccountBrowserCache({dataDir,accountId:a.id,profilePathFn:profilePath}),busy:Boolean(browser.isAccountBusy?.(a.id))})).sort((x,y)=>y.bytes-x.bytes);
+    }
     case 'accounts:clear-browser-cache':{
-      const aid=String(p.id||'').trim();
-      if(!aid||!store.read().accounts.some(a=>a.id===aid))throw Error('账号不存在。');
-      if(browser.isAccountBusy?.(aid))throw Error('该账号正在执行浏览器任务，请等任务结束后再清理缓存。');
-      try{await browser.closeAccount(aid);}catch{}
-      const res=clearAccountBrowserCache({dataDir,accountId:aid,profilePathFn:profilePath});
-      logger.info('已清理账号浏览器缓存（保留登录与插件）',JSON.stringify({accountId:aid,removed:res.removed.length,freedBytes:res.freedBytes}));
+      const wanted=[...new Set((Array.isArray(p.ids)?p.ids:[p.id]).map(x=>String(x||'').trim()).filter(Boolean))];
+      if(!wanted.length)throw Error('请选择要清理缓存的账号。');
+      const known=new Set(store.read().accounts.map(a=>a.id));
+      const cleared=[],skipped=[];let freedBytes=0;
+      for(const aid of wanted){
+        if(!known.has(aid)){skipped.push({id:aid,reason:'账号不存在'});continue;}
+        if(browser.isAccountBusy?.(aid)){skipped.push({id:aid,reason:'正在执行浏览器任务，稍后再清理'});continue;}
+        try{await browser.closeAccount(aid);}catch{}
+        try{const r=clearAccountBrowserCache({dataDir,accountId:aid,profilePathFn:profilePath});freedBytes+=r.freedBytes;cleared.push({id:aid,freedBytes:r.freedBytes});}
+        catch(error){skipped.push({id:aid,reason:String(error?.message||error).slice(0,120)});}
+      }
+      logger.info('已清理账号浏览器缓存（保留登录与插件）',JSON.stringify({cleared:cleared.length,skipped:skipped.length,freedBytes}));
+      return {cleared,skipped,freedBytes,count:cleared.length};
+    }
+    case 'extensions:overview':{
+      return store.read().accounts.map(a=>({id:a.id,name:a.name||a.email||a.id,extensions:listProfileExtensions(profilePath(dataDir,a.id)),busy:Boolean(browser.isAccountBusy?.(a.id))}));
+    }
+    case 'extensions:sync':{
+      const sourceId=String(p.sourceId||'').trim();
+      const known=new Set(store.read().accounts.map(a=>a.id));
+      if(!known.has(sourceId))throw Error('请选择有效的源账号。');
+      const targets=[...new Set((Array.isArray(p.targetIds)?p.targetIds:[]).map(x=>String(x||'').trim()).filter(id=>id&&id!==sourceId&&known.has(id)))];
+      if(!targets.length)throw Error('请至少选择一个目标账号。');
+      const busyIds=[sourceId,...targets].filter(id=>browser.isAccountBusy?.(id));
+      if(busyIds.length)throw Error('有账号正在执行浏览器任务（'+busyIds.map(id=>store.read().accounts.find(a=>a.id===id)?.name||id).join('、')+'），请等任务结束后再同步插件。');
+      for(const id of [sourceId,...targets]){try{await browser.closeAccount(id);}catch{}}
+      const res=syncExtensions({dataDir,sourceId,targetIds:targets,profilePathFn:profilePath,copySettings:p.copySettings!==false});
+      logger.info('已同步浏览器插件',JSON.stringify({sourceId,ok:res.okCount,fail:res.failCount,extensions:res.sourceExtensions.length}));
       return res;
     }
     case 'sheet-auto:template:save':{

@@ -21,7 +21,7 @@ const FILES = Array.from({ length: 7 }, (_, i) => ({
   url: `https://drive.google.com/file/d/FILEID${String(i + 1).padStart(10, '0')}/view`,
 }));
 
-test('V8.1.68 planFleet: split round-robins videos once; same repeats the first K for every page; staggers starts', () => {
+test('V8.1.69 planFleet: split round-robins videos once; same repeats the first K for every page; staggers starts', () => {
   const targets = [{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }, { key: 'c', name: 'C' }];
   const start = Date.parse('2026-12-28T10:00:00Z');
   const split = planFleet({ files: FILES, targets, perPage: 0, mode: 'split', startMs: start, staggerMinutes: 5 });
@@ -46,7 +46,7 @@ test('V8.1.68 planFleet: split round-robins videos once; same repeats the first 
   assert.ok(planFleet({ files: FILES, targets: [], mode: 'split' }).warnings[0].includes('至少选择一个专页'));
 });
 
-test('V8.1.68 google.listFolderFiles reads a shared Drive folder (videos only, natural-sorted) and rejects bad links', async () => {
+test('V8.1.69 google.listFolderFiles reads a shared Drive folder (videos only, natural-sorted) and rejects bad links', async () => {
   const calls = [];
   const fakeVault = {
     getKeys: () => ({ googleOAuthToken: JSON.stringify({ access_token: 'tok_test_123456', expiry_date: Date.now() + 3600000 }) }),
@@ -72,7 +72,7 @@ test('V8.1.68 google.listFolderFiles reads a shared Drive folder (videos only, n
   await assert.rejects(() => google.listFolderFiles('https://drive.google.com/drive/my-drive'), /无法识别文件夹/);
 });
 
-test('V8.1.68 clearAccountBrowserCache removes only cache folders and keeps login, cookies and extensions', () => {
+test('V8.1.69 clearAccountBrowserCache removes only cache folders and keeps login, cookies and extensions', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8167-cache-'));
   try {
     const profileDir = path.join(tmp, 'profiles', 'account-' + 'a'.repeat(32));
@@ -103,7 +103,7 @@ test('V8.1.68 clearAccountBrowserCache removes only cache folders and keeps logi
   }
 });
 
-test('V8.1.68 browser source: extensions enabled, stray-tab sweep, 20-minute verification wait, new IPC and settings wired', () => {
+test('V8.1.69 browser source: extensions enabled, stray-tab sweep, 20-minute verification wait, new IPC and settings wired', () => {
   const browser = fs.readFileSync(path.join(ROOT, 'src/main/browser.cjs'), 'utf8');
   assert.ok(browser.includes("'--disable-extensions'"));
   assert.ok(/ignoreDefaultArgs:\s*\[[^\]]*'--disable-extensions'/s.test(browser));
@@ -119,7 +119,7 @@ test('V8.1.68 browser source: extensions enabled, stray-tab sweep, 20-minute ver
   assert.ok(ui.includes("'sheet-auto:quick-create'") && ui.includes('批量建专页'));
 });
 
-test('V8.1.68 end-to-end: quick-create many pages -> fleet from a Drive folder (incl. pages still being created) -> auto bind -> jobs scheduled; same-mode repeats allowed', async () => {
+test('V8.1.69 end-to-end: quick-create many pages -> fleet from a Drive folder (incl. pages still being created) -> auto bind -> jobs scheduled; same-mode repeats allowed', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8167-'));
   const store = await openStore({ dataDir: tmp });
   const domain = createDomain(store);

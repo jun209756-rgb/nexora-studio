@@ -409,6 +409,20 @@ function clearAccountBrowserCache({ dataDir, accountId, profilePathFn }) {
   return { accountId, root, removed, skipped, freedBytes };
 }
 
+function measureAccountBrowserCache({ dataDir, accountId, profilePathFn }) {
+  const root = path.resolve(profilePathFn(dataDir, accountId));
+  let bytes = 0, files = 0;
+  for (const rel of ACCOUNT_BROWSER_CACHE_SUBPATHS) {
+    const target = path.join(root, ...rel.split('/'));
+    let lst;
+    try { lst = fs.lstatSync(target); } catch { continue; }
+    if (lst.isSymbolicLink() || !lst.isDirectory()) continue;
+    const u = dirDiskUsage(target);
+    bytes += u.bytes; files += u.files;
+  }
+  return { bytes, files, exists: fs.existsSync(root) };
+}
+
 module.exports = {
   SHA256_RE,
   MEDIA_FILE_RE,
@@ -420,4 +434,5 @@ module.exports = {
   scanCache,
   cleanOrphanedCache,
   clearAccountBrowserCache,
+  measureAccountBrowserCache,
 };

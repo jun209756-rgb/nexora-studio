@@ -52,6 +52,7 @@ function useSmartDelete() {
 }
 
 import { displayDateTime } from './time.mjs';
+import { AccountCacheModal, ExtensionSyncModal } from './AccountTools.jsx';
 
 // V8.1.22: 勾选模式下点卡片任意非交互区域（名称、ID、邮箱、人数等）即可选中/取消。
 const CARD_INTERACTIVE_SELECTOR = 'button,a,input,select,textarea,label,.sf-gs-wrap,.sf-gs-popover,.identity-menu-wrap,.identity-menu,.account-drag-handle,.account-note-box,.account-note-inline';
@@ -346,6 +347,7 @@ export function AccountsView({query='',openModal}) {
   const [selectedAccounts,setSelectedAccounts]=useState([]);
   const [selectMode,setSelectMode]=useState(false);
   const toggleAccountSelectMode=()=>{if(selectMode)setSelectedAccounts([]);setSelectMode(v=>!v);};
+  const [toolModal,setToolModal]=useState('');
   const [batchGroup,setBatchGroup]=useState('');
   // V8.1.35: 账号行内备注编辑 + 上下拖动排序
   const [editingNoteId,setEditingNoteId]=useState('');
@@ -534,10 +536,14 @@ export function AccountsView({query='',openModal}) {
           <button type="button" className={viewMode==='list'?'active':''} onClick={()=>setAccountViewMode('list')}>列表</button>
         </div>
         <Button icon="folder" variant="ghost" title="打开本软件存放所有账号浏览器缓存的目录" onClick={()=>run('cache:open',{kind:'profiles'},'已在文件管理器中打开账号浏览器缓存目录')}>浏览器缓存目录</Button>
+        <Button icon="refresh" variant="ghost" title="只清网页缓存，不退出登录、不删插件" onClick={()=>setToolModal('cache')}>清理账号缓存</Button>
+        <Button icon="copy" variant="ghost" title="在一个账号的浏览器里装好插件，一键复制到其他账号" onClick={()=>setToolModal('ext')}>同步浏览器插件</Button>
         <Button icon="folder" onClick={()=>openModal({type:'groupManager',kind:'accounts'})}>分组设置</Button>
         <Button icon="lock" onClick={()=>setChromeImportTarget({open:true,account:null})}>导入 Cookie（免重登）</Button>
         <Button icon="upload" onClick={()=>openModal({type:'import',kind:'accounts'})}>导入账号</Button>
         <Button icon="plus" variant="primary" onClick={()=>openModal({type:'account'})}>添加账号</Button>
+        {toolModal==='cache'&&<AccountCacheModal onClose={()=>setToolModal('')}/>}
+        {toolModal==='ext'&&<ExtensionSyncModal onClose={()=>setToolModal('')}/>}
       </>}
     />
     <div className="soft-banner">
