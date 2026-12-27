@@ -24,7 +24,7 @@ const {clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-w
 const {normalizeNurtureState, normalizeNurtureSettings, normalizeNurturePost, normalizeNurtureJob, planNurtureBulkSchedule, countAccountJobsOnDate, countPostTotalUses, zonedClockParts, NURTURE_JOB_STATUSES} = require('./nurture.cjs');
 const {normalizeSheetAutomationState} = require('./sheet-automation.cjs');
 const {normalizeUpdateRepo} = require('./updater.cjs');
-const LISTS = ['pages','groups','accounts','posts','pools','bindings','jobs','records','backgrounds','media','logs','analyses'];
+const LISTS = ['pages','groups','accounts','posts','pools','bindings','jobs','records','backgrounds','media','logs','analyses','batches'];
 const ENTITY_KINDS = ['pages','groups','accounts','posts','backgrounds'];
 const JOB_STATUSES = new Set(['draft','queued','armed','waiting_interval','running','awaiting_review','needs_review','rechecking','posted','paused','canceled','failed','awaiting_manual']);
 // V8.1.7 状态机 (见 scheduler.cjs 头注):
@@ -313,6 +313,8 @@ function validateState(s) {
   s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);
   if (!Number.isSafeInteger(s.revision) || s.revision < 0) throw new Error('工作区版本号无效。');
   const sets = {};
+  // V8.1.68: 旧库没有“批量发帖批次”列表，读入时补空数组（无损迁移）。
+  if (!Array.isArray(s.batches)) s.batches = [];
   for (const kind of LISTS) {
     if (!Array.isArray(s[kind]) || s[kind].length > 100000) throw new Error('工作区列表格式无效：'+kind);
     if (s[kind].some(row=>!object(row))) throw new Error('工作区条目格式无效：'+kind);
@@ -719,7 +721,9 @@ function effectiveMaxBrowsersForState(state = {}) {
   const pages = Array.isArray(state?.pages) ? state.pages : [];
   if (!pages.length) return base;
   const hasExplicitMulti = pages.some(p => Number(p?.maxConcurrentBrowsers) > 1);
-  if (base <= 1 && !hasExplicitMulti) return base;
+  // V8.1.68: “同时运行的浏览器数”是真正的上限。只有你明确给某个专页设了「同时多个浏览器」时，才按专页并发数自动放大；
+  // 否则不再因为专页数量多（几百个）而偷偷放大到几百个浏览器同时开。
+  if (!hasExplicitMulti) return base;
   const bindings = Array.isArray(state?.bindings) ? state.bindings : [];
   let sum = 0;
   for (const p of pages) {
@@ -1439,7 +1443,7 @@ function createDomain(store) {
   s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);return s.settings;}); },
     setPool(page,groupIds) { if(!Array.isArray(groupIds))throw new Error('小组池格式无效。');return mutate('保存专页小组池',s=>{page=String(page??'').trim();exists(s,'pages',page);const groups=[...new Set(groupIds.map(id=>String(id??'').trim()).filter(Boolean))];groups.forEach(id=>exists(s,'groups',id));s.pools=s.pools.filter(r=>r.page!==page).concat(groups.map(group=>({page,group,enabled:true})));return s.pools.filter(r=>r.page===page);}); },
     setBindings(page,accountIds) {if(!Array.isArray(accountIds))throw new Error('账号绑定格式无效。');return mutate('保存专页账号绑定',s=>{page=String(page??'').trim();const p=exists(s,'pages',page);const ids=[...new Set(accountIds.map(id=>String(id??'').trim()).filter(Boolean))];ids.forEach(id=>exists(s,'accounts',id));s.bindings=s.bindings.filter(r=>r.page!==page).concat(ids.map(account=>({page,account,identity:p.name})));p.maxConcurrentBrowsers=clampPageMaxConcurrentBrowsers(p.maxConcurrentBrowsers,Math.max(1,ids.length));return s.bindings.filter(r=>r.page===page);});},
-    createJobs({entries,startAt,intervalMinutes,mode='automatic',draft=false,saveAsDraft,colorBgPublishMethod='color-bg-direct',randomizeTimes=false,preferredHours=[]}={}) {
+    createJobs({entries,startAt,intervalMinutes,mode='automatic',draft=false,saveAsDraft,colorBgPublishMethod='color-bg-direct',randomizeTimes=false,preferredHours=[],batch=null}={}) {
       // V8.1.7: 新建定时排帖默认 armed (等待定时, 到时间自动派发, 无需
       // 手动点启动); 只有调用方明确传 draft:true / saveAsDraft:true
       // (排帖弹窗勾选“保存为草稿”) 才进 draft。armed 任务同时写 armedAt
@@ -1586,10 +1590,15 @@ function createDomain(store) {
           // 选了 review 的彩色背景任务一律改走人工插件辅助。
           const bgMethod=isBg?((colorBgPublishMethod==='color-bg-manual'||mode==='review')?'color-bg-manual':'color-bg-direct'):'';
           const jobStatus=asDraft?'draft':(bgMethod==='color-bg-manual'?'awaiting_manual':'armed');
-          jobs.push({id:uid('job'),page:item.page,post:item.post,target:item.target,account:uniqueAccounts[0],accounts:uniqueAccounts,time:slot.time,intervalMinutes:clampDefaultPageIntervalMinutes(interval),autoDelayed:slot.autoDelayed,autoDelayReason:slot.autoDelayReason,mode,status:jobStatus,armedAt:jobStatus==='armed'?now():'',startedAt:'',finishedAt:'',publishedAt:'',delayReason:'',delayUntil:'',phase:'',intervalBaseAt:'',browserCloseResult:'',preflightDurationMs:null,postcheckDurationMs:null,postcheckPassed:null,postcheckError:'',caption:jobCaption,publishCaptionWithComposite:pubMode==='local_composite'?publishCaption:true,assetDrive:pubMode==='local_composite'?'':post.drive,assetMedia:assetId,assetMediaIds,assetThumbMedia:(legacyIgnored&&post.origThumbMedia)||post.thumbMedia||'',assetCover:post.coverMedia||'',assetCoverSource:post.cover||'',assetMime:mime,assetComposite:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeSha256:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeWidth:pubMode==='local_composite'?(post.compositeMeta?.width||''):'' ,assetCompositeHeight:pubMode==='local_composite'?(post.compositeMeta?.height||''):'' ,assetKind:pubMode==='local_composite'?'composite':(post.mediaId?'original':'text'),assetZh:post.zh,bgId:(isBg||pubMode==='local_composite')?post.bgId:'',promo:post.promo,error:'',created:now(),
-            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,...(allowRepeat?{allowRepeat:true}:{})});
+          jobs.push({id:uid('job'),page:item.page,post:item.post,target:item.target,account:uniqueAccounts[0],accounts:uniqueAccounts,time:(item.time&&Number.isFinite(Date.parse(item.time))?new Date(item.time).toISOString():slot.time),intervalMinutes:clampDefaultPageIntervalMinutes(interval),autoDelayed:slot.autoDelayed,autoDelayReason:slot.autoDelayReason,mode,status:jobStatus,armedAt:jobStatus==='armed'?now():'',startedAt:'',finishedAt:'',publishedAt:'',delayReason:'',delayUntil:'',phase:'',intervalBaseAt:'',browserCloseResult:'',preflightDurationMs:null,postcheckDurationMs:null,postcheckPassed:null,postcheckError:'',caption:jobCaption,publishCaptionWithComposite:pubMode==='local_composite'?publishCaption:true,assetDrive:pubMode==='local_composite'?'':post.drive,assetMedia:assetId,assetMediaIds,assetThumbMedia:(legacyIgnored&&post.origThumbMedia)||post.thumbMedia||'',assetCover:post.coverMedia||'',assetCoverSource:post.cover||'',assetMime:mime,assetComposite:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeSha256:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeWidth:pubMode==='local_composite'?(post.compositeMeta?.width||''):'' ,assetCompositeHeight:pubMode==='local_composite'?(post.compositeMeta?.height||''):'' ,assetKind:pubMode==='local_composite'?'composite':(post.mediaId?'original':'text'),assetZh:post.zh,bgId:(isBg||pubMode==='local_composite')?post.bgId:'',promo:post.promo,error:'',created:now(),
+            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,...(allowRepeat?{allowRepeat:true}:{}),...(batch&&batch.id?{batchId:String(batch.id),batchLabel:String(batch.label||'').slice(0,60)}:{})});
         }
-        s.jobs.push(...jobs);return jobs;
+        s.jobs.push(...jobs);
+        if(batch&&batch.id){
+          if(!Array.isArray(s.batches))s.batches=[];
+          s.batches.push({id:String(batch.id),label:String(batch.label||'').slice(0,60),rule:String(batch.rule||'').slice(0,40),created:now(),total:jobs.length,pages:new Set(jobs.map(j=>j.page)).size,posts:new Set(jobs.map(j=>j.post)).size,startAt:jobs.reduce((m,j)=>!m||j.time<m?j.time:m,''),doneAt:''});
+        }
+        return jobs;
       });
     },
     // V8.1.6: 重新排时间只算预览 (不改库), 用户在界面确认后才由

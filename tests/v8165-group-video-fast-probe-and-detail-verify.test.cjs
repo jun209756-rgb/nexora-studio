@@ -19,9 +19,9 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('V8.1.67: version and group video fast-probe, hydration, member-activity priority, and detail verify wiring', () => {
+test('V8.1.68: version and group video fast-probe, hydration, member-activity priority, and detail verify wiring', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.67');
+  assert.equal(pkg.version, '8.1.68');
 
   assert.equal(typeof hydrateArticleTimestampLinks, 'function');
   assert.equal(typeof clickArticleTimestampToOpenDetail, 'function');
@@ -41,7 +41,7 @@ test('V8.1.67: version and group video fast-probe, hydration, member-activity pr
   assert.ok(memberIdx > 0 && chronoIdx > memberIdx, 'group-member-activity must be probed BEFORE group-chronological');
 });
 
-test('V8.1.67: group video post with stuck processing banner, 14-char truncated caption ("... 展开"), and lazy "#" timestamp is captured immediately via member-activity detail verification', async () => {
+test('V8.1.68: group video post with stuck processing banner, 14-char truncated caption ("... 展开"), and lazy "#" timestamp is captured immediately via member-activity detail verification', async () => {
   const dir = makeTempDir('nexora-v8165-group-vid-');
   const store = await openStore({ dataDir: dir });
   let service = null;

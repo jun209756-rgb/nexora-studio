@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,protocol,session,dialog,shell,clipboard,safeStorage,Menu,Tray,powerSaveBlocker,powerMonitor,nativeImage}=require('electron');
+const {app,BrowserWindow,ipcMain,protocol,session,dialog,shell,clipboard,safeStorage,Menu,Tray,powerSaveBlocker,powerMonitor,nativeImage,Notification}=require('electron');
 const fs=require('node:fs');
 const path=require('node:path');
 const os=require('node:os');
@@ -27,6 +27,8 @@ const {normalizeZoomFactor, stepZoomFactor} = require('./zoom.cjs');
 const schedulerPanel = require('./scheduler-panel.cjs');
 const {createNurtureScheduler, parseNurturePostsImport, pickRandomNurturePost, normalizeNurtureState} = require('./nurture.cjs');
 const {createSheetAutomation, pageCreateTemplateCSV, autoPostTemplateCSV} = require('./sheet-automation.cjs');
+const {planBatchPosts} = require('./batch-post.cjs');
+const {summarizeBatch, buildReceiptRows, BUCKET_LABELS} = require('./batch-summary.cjs');
 const {createUpdater, verifyAllowedGitHubUrl} = require('./updater.cjs');
 
 const PICKER='https://proproller-5-post-background-picker.pages.dev/';
@@ -342,6 +344,38 @@ function evaluateSleepBlocker() {
     if (hold && sleepBlockerId == null) sleepBlockerId = powerSaveBlocker.start('prevent-app-suspension');
     else if (!hold && sleepBlockerId != null) { try { powerSaveBlocker.stop(sleepBlockerId); } catch {} sleepBlockerId = null; }
   } catch (error) { logger.error('sleep blocker', error); }
+}
+// V8.1.68 批量发帖：规划（预览不写库）与批次完成提醒。
+function planForBatch(p){
+  const raw=Number(p?.startDelayMinutes);
+  const delay=Number.isFinite(raw)?Math.min(1440,Math.max(0,Math.trunc(raw))):3;
+  return planBatchPosts(store.read(),{...(p||{}),startAtMs:Date.now()+delay*60000});
+}
+let batchWatchTimer=null;
+function scheduleBatchWatch(){
+  if(batchWatchTimer||closing||smoke)return;
+  batchWatchTimer=setTimeout(()=>{batchWatchTimer=null;try{checkBatchCompletion();}catch(error){logger.error('batch watch',error);}},2500);
+  batchWatchTimer.unref?.();
+}
+function checkBatchCompletion(){
+  if(!store||closing)return;
+  const s=store.read();
+  const open=(s.batches||[]).filter(b=>!b.doneAt);
+  if(!open.length)return;
+  const finished=open.map(b=>({b,sum:summarizeBatch(s.jobs,b.id)})).filter(x=>x.sum.total>0&&x.sum.done);
+  if(!finished.length)return;
+  store.update('批量发帖批次完成：'+finished.map(f=>`${f.b.label} 已发布 ${f.sum.posted}/${f.sum.total}${f.sum.attention?`，${f.sum.attention} 条需处理`:''}`).join('；').slice(0,200),st=>{
+    for(const f of finished){const row=st.batches.find(x=>x.id===f.b.id);if(row){row.doneAt=new Date().toISOString();row.summary={posted:f.sum.posted,total:f.sum.total,failed:f.sum.failed,review:f.sum.review,paused:f.sum.paused};}}
+  });
+  for(const {b,sum} of finished){
+    try{
+      if(Notification.isSupported()){
+        const n=new Notification({title:'批量发帖已完成',body:`「${b.label}」已发布 ${sum.posted} / ${sum.total}${sum.attention?`，${sum.attention} 条需要你处理`:'，全部成功'}`});
+        n.on('click',()=>showMainWindow());
+        n.show();
+      }
+    }catch(error){logger.error('batch notification',error);}
+  }
 }
 async function dispatch(method,p){
   if(closing)throw Error('软件正在退出');
@@ -972,6 +1006,52 @@ async function dispatch(method,p){
     case 'sheet-auto:cancel':return sheetAutomation.cancelItem(p||{});
     case 'sheet-auto:clear-finished':return sheetAutomation.clearFinished();
     case 'sheet-auto:status':return sheetAutomation?.getStatus()||null;
+    // ---- V8.1.68: 帖文库「批量发帖（多专页）」与批次回执 ----
+    case 'batch:preview':{
+      const plan=planForBatch(p);
+      return {rule:plan.rule,ruleLabel:plan.ruleLabel,rows:plan.rows,warnings:plan.warnings,skippedPages:plan.skippedPages,stats:plan.stats};
+    }
+    case 'batch:launch':{
+      const plan=planForBatch(p);
+      if(!plan.entries.length)throw Error(plan.skippedPages[0]?.reason||plan.warnings[0]||'没有可创建的批量发帖任务。');
+      const id='batch_'+crypto.randomUUID().slice(0,10);
+      const label=String(p.label||'').trim().slice(0,60)||('批量发帖 '+new Intl.DateTimeFormat('zh-CN',{timeZone:store.read().settings.timezone||'UTC',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date()).replace(/\//g,'-'));
+      const jobs=domain.createJobs({entries:plan.entries,startAt:plan.stats.startAt,mode:'automatic',batch:{id,label,rule:plan.rule}});
+      logger.info('批量发帖已创建',JSON.stringify({batchId:id,total:jobs.length,pages:plan.stats.pages,rule:plan.rule}));
+      if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{scheduler.tick().catch(()=>{});});
+      scheduleBatchWatch();
+      return {id,label,created:jobs.length,pages:plan.stats.pages,posts:plan.stats.posts,etaMinutes:plan.stats.etaMinutes};
+    }
+    case 'batch:retry':{
+      const ids=store.read().jobs.filter(j=>j.batchId===p.batchId&&['failed','paused'].includes(j.status)&&!j.submissionAttemptedAt&&(!Array.isArray(p.jobIds)||p.jobIds.includes(j.id))).map(j=>j.id);
+      if(!ids.length)throw Error('这个批次里没有可以重试的失败或暂停任务（已提交的待核查任务请先核对真实链接，不会重发）。');
+      const r=scheduler.start(ids);scheduleBatchWatch();return r;
+    }
+    case 'batch:stop':{
+      const ids=store.read().jobs.filter(j=>j.batchId===p.batchId&&['armed','queued','waiting_interval'].includes(j.status)).map(j=>j.id);
+      if(!ids.length)throw Error('这个批次里没有排队等待的任务。');
+      return scheduler.pause(ids);
+    }
+    case 'batch:export-csv':{
+      const state=store.read();
+      const batch=(state.batches||[]).find(b=>b.id===p.batchId);
+      if(!batch)throw Error('批次不存在。');
+      const rows=buildReceiptRows(state,batch.id);
+      const filename=await saveDialog(path.join(app.getPath('downloads'),'NexoraStudio-批量发帖回执-'+dateStamp()+'.csv'),['csv']);
+      if(!filename)return{canceled:true};
+      const header=['专页','专页ID','帖子','帖子分组','发布账号','状态','计划时间','实际发布时间','帖文链接','失败/等待原因'];
+      atomicWriteFile(filename,Buffer.from(toCSV(rows.map(r=>[r.pageName,r.pageId,r.postTitle,r.postGroup,r.accountName,BUCKET_LABELS[r.bucket]||r.status,r.plannedAt,r.publishedAt,r.link,r.error]),header),'utf8'));
+      return{path:filename,count:rows.length};
+    }
+    case 'posts:import-folder':{
+      const listing=await google.listFolderFiles(p.folderUrl,{kind:'video'});
+      if(!listing.files.length)throw Error('这个文件夹里没有视频（请确认已共享给服务账号邮箱）。');
+      const group=String(p.group||'').trim().slice(0,40);
+      const caption=String(p.caption||'');
+      const saved=domain.importEntities('posts',listing.files.map(f=>({group,foreign:caption,zh:'',drive:f.url,publishMode:'reels',note:('来自文件夹：'+f.name).slice(0,300)})));
+      notify();
+      return {count:saved.length,ids:saved.map(x=>x.id),group};
+    }
     case 'sheet-auto:quick-create':return sheetAutomation.quickCreatePages(p||{});
     case 'sheet-auto:fleet-preview':return operation('fleet-preview',()=>sheetAutomation.previewFleet(p||{}));
     case 'sheet-auto:fleet-launch':return operation('fleet-launch',()=>sheetAutomation.launchFleet(p||{}));
@@ -1177,7 +1257,7 @@ else{
     // V8.1.7: 每次工作区变化都重新评估托盘菜单与防休眠持有（store.update
     // 是同步触发的监听，托盘因此实时反映调度器状态；渲染进程的
     // bootstrap 5 秒刷新另外负责状态面板）。
-    store.subscribe(()=>{updateTray();evaluateSleepBlocker();});
+    store.subscribe(()=>{updateTray();evaluateSleepBlocker();scheduleBatchWatch();});
     ipcMain.handle('muse:call',async(event,method,payload={})=>{
       try{assertSender(event);if(typeof method!=='string'||!payload||typeof payload!=='object'||Array.isArray(payload)||hasUnsafeProtoKey(payload)||Buffer.byteLength(JSON.stringify(payload))>64*1024*1024)throw Error('请求格式或大小无效');const data=await dispatch(method,payload);if(['keys:save','accounts:secrets'].includes(method))notify();return{ok:true,data};}
       catch(error){logger.error('operation '+String(method).slice(0,60),error);return{ok:false,error:safeMessage(error)};}

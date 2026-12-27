@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { displayDate, deriveJobCountdown, formatCountdownHMS } from './time.mjs';
 
-const lists = ['pages', 'groups', 'accounts', 'posts', 'pools', 'bindings', 'jobs', 'records', 'backgrounds', 'media', 'logs', 'analyses'];
+const lists = ['pages', 'groups', 'accounts', 'posts', 'pools', 'bindings', 'jobs', 'records', 'backgrounds', 'media', 'logs', 'analyses', 'batches'];
 const blank = () => ({ ...Object.fromEntries(lists.map(k => [k, []])), settings: { timezone: 'Europe/Athens', publishIntervalMinutes: 15, defaultPageIntervalMinutes: 15, aiLabel: true, defaultFbAiLabel: false, defaultWhatsappButton: false, autoCheckUpdates: true, updateRepo: '', zoomFactor: 1, schedulerEnabled: true, minimizeToTray: true, closeToTray: false, openAtLogin: false, preventSleepWhenPending: false, autoCloseBrowserAfterPost: true, preflightPageLoadWaitMs: 15000, preflightContentWaitMs: 5000, preflightContentCheckCount: 3, preflightManualPreviewMs: 0, postPublishCheckWaitMs: 15000, postPublishManualViewMs: 0 }, sources: {}, revision: 0 });
 const Context = createContext(null);
 export const useMuse = () => useContext(Context);

@@ -9,6 +9,8 @@ import { ErrorConsole } from './ErrorConsole.jsx';
 import { NurtureStudioView } from './NurtureStudio.jsx';
 import { ScheduleMatrixView } from './ScheduleMatrix.jsx';
 import { SheetAutomationView } from './SheetAutomation.jsx';
+import { PageFactoryView } from './PageFactory.jsx';
+import { BatchReportView } from './BatchPost.jsx';
 
 const NURTURE_SUBITEMS=[
   ['nurture-console','console','养号控制台'],
@@ -19,12 +21,12 @@ const NURTURE_SUBITEMS=[
 const NURTURE_ROUTES=new Set(['nurture',...NURTURE_SUBITEMS.map(x=>x[0])]);
 const groups=[
   // V8.1.4: 帖文库在上（核心常用），专页排帖在下。只换顺序，不改路由与入口。
-  {title:'工作空间',items:[['overview','dashboard','工作区概览'],['library','library','帖文库'],['schedule','calendar','专页排帖'],['timeline','timeline','排帖时间表'],['sheet-auto','desk','表格自动化']]},
-  {title:'身份与资源',items:[['pages','page','专页管理'],['groups','groups','小组管理'],['pools','pool','专页小组池'],['accounts','account','账号管理'],['nurture','spark','个人号养号中心'],['backgrounds','image','背景图库']]},
+  {title:'工作空间',items:[['overview','dashboard','工作区概览'],['library','library','帖文库'],['schedule','calendar','专页排帖'],['timeline','timeline','排帖时间表'],['batch-report','records','批量发帖回执'],['sheet-auto','desk','表格自动化']]},
+  {title:'身份与资源',items:[['pages','page','专页管理'],['page-factory','plus','批量建专页'],['groups','groups','小组管理'],['pools','pool','专页小组池'],['accounts','account','账号管理'],['nurture','spark','个人号养号中心'],['backgrounds','image','背景图库']]},
   {title:'结果与洞察',items:[['records','records','发布记录与采集'],['analytics','chart','数据分析'],['ai','spark','AI 内容洞察']]},
   {title:'工作区',items:[['config','settings','配置中心'],['logs','logs','运行日志']]},
 ];
-const searchable=['library','schedule','timeline','sheet-auto','pages','groups','accounts','nurture','nurture-console','nurture-library','nurture-queue','nurture-settings','records','collect','logs'];
+const searchable=['library','schedule','timeline','sheet-auto','batch-report','page-factory','pages','groups','accounts','nurture','nurture-console','nurture-library','nurture-queue','nurture-settings','records','collect','logs'];
 
 class RenderBoundary extends React.Component {
   constructor(props){super(props);this.state={error:null};}
@@ -220,6 +222,7 @@ function Workspace(){
   const openUpdateCenter=()=>{setConfigTabRequest({tab:'backup',nonce:Date.now()});navigate('config');};
   const hasNewUpdate=updateStatus?.status==='available'||updateStatus?.status==='downloaded';
   const nurturePostsCount=state.nurture?.posts?.length||0;
+  const activeBatchCount=(state.batches||[]).filter(b=>!b.doneAt).length;
   const nurturePendingJobs=(state.nurture?.jobs||[]).filter(j=>['armed','queued','running'].includes(j.status)).length;
   useEffect(()=>{const keyboard=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();searchRef.current?.focus();}};document.addEventListener('keydown',keyboard);return()=>document.removeEventListener('keydown',keyboard)},[]);
   if(!loading&&!startupError)loaded.current=true;
@@ -232,6 +235,8 @@ function Workspace(){
     case'schedule':view=<ScheduleView {...props}/>;break;
     case'timeline':view=<ScheduleMatrixView {...props}/>;break;
     case'sheet-auto':view=<SheetAutomationView {...props}/>;break;
+    case'page-factory':view=<PageFactoryView {...props}/>;break;
+    case'batch-report':view=<BatchReportView {...props}/>;break;
     case'library':view=<LibraryView {...props}/>;break;
     case'pages':case'groups':view=<EntitiesView key={route} {...props} kind={route}/>;break;
     case'pools':view=<RelationsView {...props}/>;break;
@@ -281,7 +286,7 @@ function Workspace(){
         </div>;
       }
       const isActive=route===id||(id==='records'&&route==='collect');
-      return <button key={id} className={`nav-item ${isActive?'active':''}`} aria-current={isActive?'page':undefined} title={title} onClick={()=>navigate(id)}><Icon name={icon} size={19}/><span>{title}</span>{id==='schedule'&&state.jobs.some(j=>j.status==='needs_review')?<i className="nav-dot orange"/>:id==='sheet-auto'?(Object.keys(state.sheetAutomation?.pausedAccounts||{}).length>0?<i className="nav-dot orange" title="有账号因限频或验证暂停建页"/>:state.sheetAutomation?.settings?.enabled?<i className="nav-dot" title="表格定时巡检运行中"/>:null):id==='config'&&hasNewUpdate?<i className="nav-dot" title={`发现新版本 V${updateStatus.latestVersion}`}/>:id==='library'&&state.posts.length>0?<em>{state.posts.length}</em>:id==='ai'?<em className="ai-new">AI</em>:null}</button>;
+      return <button key={id} className={`nav-item ${isActive?'active':''}`} aria-current={isActive?'page':undefined} title={title} onClick={()=>navigate(id)}><Icon name={icon} size={19}/><span>{title}</span>{id==='schedule'&&state.jobs.some(j=>j.status==='needs_review')?<i className="nav-dot orange"/>:id==='batch-report'&&activeBatchCount>0?<em>{activeBatchCount}</em>:id==='sheet-auto'?(Object.keys(state.sheetAutomation?.pausedAccounts||{}).length>0?<i className="nav-dot orange" title="有账号因限频或验证暂停建页"/>:state.sheetAutomation?.settings?.enabled?<i className="nav-dot" title="表格定时巡检运行中"/>:null):id==='config'&&hasNewUpdate?<i className="nav-dot" title={`发现新版本 V${updateStatus.latestVersion}`}/>:id==='library'&&state.posts.length>0?<em>{state.posts.length}</em>:id==='ai'?<em className="ai-new">AI</em>:null}</button>;
     })}</div>)}</nav><div className="sidebar-foot"><div className="workspace-avatar"><Icon name="lock" size={18}/></div><div><strong>我的本机工作区</strong><small><span className={`connection-dot ${startupError?'error':''}`}/>{info.desktop?'SQLite · 本地保存':'界面预览'}</small></div><button className="collapse-button" aria-label={collapsed?'展开侧栏':'收起侧栏'} onClick={()=>setCollapsed(!collapsed)}><Icon name="chevron" size={16}/></button></div></aside>
     <div className="app-main"><header className="topbar"><div className="breadcrumb"><span>我的工作区</span>{isNurtureRoute&&<><Icon name="chevron" size={13}/><span>个人号养号中心</span></>}<Icon name="chevron" size={13}/><strong>{activeTitle}</strong></div><span className="spacer"/><div className="global-search"><Icon name="search" size={16}/><input ref={searchRef} aria-label="搜索当前页面" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!searchable.includes(route))setRoute('library')}} placeholder={searchable.includes(route)?'搜索当前页面':'搜索内容，按 Enter'}/><kbd>⌘ K</kbd></div><button className={`task-button ${activeTasks.length?'busy':''}`} onClick={()=>setTaskPanel(true)} title="查看后台任务"><Icon name="clock" size={18}/><span>{activeTasks.length?`${activeTasks.length} 个任务`:'任务中心'}</span>{activeTasks.length>0&&<i/>}</button><div className="top-divider"/><Button icon="logs" variant="small ghost" onClick={()=>setModal({type:'errors'})}>错误终端</Button><Button icon="book" variant="small ghost" onClick={()=>run('docs:open')} title="打开 Nexora Studio 官方在线图文使用教程">使用教程</Button>{(hasNewUpdate||updateStatus?.status==='downloading')&&<button type="button" className={`update-pill ${updateStatus.status==='downloaded'?'ready':''}`} onClick={()=>setUpdateModalOpen(true)} title="打开更新弹窗"><Icon name="download" size={14}/><span>{updateStatus.status==='downloaded'?`新版 V${updateStatus.latestVersion} 待安装`:updateStatus.status==='downloading'?`更新下载 ${updateStatus.progressPercent||0}%`:`发现新版 V${updateStatus.latestVersion}`}</span></button>}<button type="button" className="version-badge version-badge-btn" onClick={openUpdateCenter} title="查看软件版本与在线更新">V{info.version||__MUSE_VERSION__}</button></header>
     <main className="main-scroll" id="main-content"><div className="main-content">{!info.desktop&&<div className="preview-note"><Icon name="eye" size={17}/><span>这是浏览器界面预览。请通过桌面程序打开，以使用本地保存、账号登录、发布和采集。</span></div>}{startupError&&<Note tone="warning">工作区刷新失败：{startupError}。请检查运行日志或重新刷新。</Note>}{view}<footer className="content-foot"><span>Nexora Studio<span className="foot-dot">·</span>智能发布 · 自动调度 · 素材管理 · 数据洞察</span><span>{pending?'正在处理操作…':info.desktop?'数据存于本机工作区':'前端预览'}<span className="foot-dot">·</span>{state.settings.timezone}</span></footer></div></main></div>
