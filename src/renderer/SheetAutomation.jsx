@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import {
   useMuse,
   SectionHead,
@@ -317,7 +317,7 @@ export function SheetAutomationView({ query = '', navigate }) {
               onChange={e => setForm(f => ({ ...f, pageCreateSheetUrl: e.target.value }))}
             />
             <small className="muted">
-              必填列：<code>专页名称</code>（<code>所属账号</code>可留空，软件自动平均分给可用母号）；可选列：<code>专页类别</code>、<code>专页简介</code>、<code>头像链接</code>、<code>封面链接</code>（支持 Google Drive 链接）；建好自动回填：<code>专页ID</code>、<code>专页链接</code>、<code>归属账号</code>、<code>建页状态</code>，并自动把新专页入库绑定该母号权限。
+              必填列：<code>专页名称</code>（<code>所属账号</code>可留空，软件自动分给可用母号；建好后会把「哪个账号建的」和该账号的主页链接回填到 <code>所属账号</code> / <code>归属账号链接</code>；遇到“无法创建公共主页”会自动换号重试）；可选列：<code>专页类别</code>、<code>专页简介</code>、<code>头像链接</code>、<code>封面链接</code>（支持 Google Drive 链接）；建好自动回填：<code>专页ID</code>、<code>专页链接</code>、<code>归属账号</code>、<code>建页状态</code>，并自动把新专页入库绑定该母号权限。
             </small>
           </div>
 

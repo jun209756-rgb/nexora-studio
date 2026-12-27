@@ -3,6 +3,7 @@ import { useMuse, SectionHead, Card, Button, Badge, Note, Empty } from './ui.jsx
 import { displayDateTime } from './time.mjs';
 
 const BAD_ACCOUNT_STATUS = ['account_restricted', 'disabled', 'banned'];
+const REGISTRY_HEADERS = ['专页名称', '专页ID', '专页链接', '权限账号（可发帖）', '账号链接', '账号登录名', '账号FacebookID', '建页时间', '批次'];
 const STATUS = {
   queued: ['排队中', ''], running: ['创建中', 'blue'], succeeded: ['已建成', 'green'],
   paused: ['已暂停', 'orange'], failed: ['失败', 'red'], canceled: ['已取消', ''],
@@ -26,7 +27,13 @@ export function PageFactoryView({ query = '', navigate }) {
   const [daily, setDaily] = useState(settings.pageCreateDailyLimitPerAccount ?? 2);
   const [gap, setGap] = useState(settings.pageCreateIntervalMinutes ?? 30);
   const [filter, setFilter] = useState('all');
-
+  const registryUrl = settings.registrySheetUrl || '';
+  const [registryInput, setRegistryInput] = useState(registryUrl);
+  useEffect(() => { setRegistryInput(registryUrl); }, [registryUrl]);
+  const saveRegistry = async () => {
+    try { await call('sheet-auto:settings:save', { patch: { registrySheetUrl: registryInput.trim() } }); notify(registryInput.trim() ? '登记表已保存，建好的专页会自动登记（以前建好的也会补登记）' : '已关闭登记表'); }
+    catch (e) { notify(e.message || '保存失败', 'error'); }
+  };
   useEffect(() => { setDaily(settings.pageCreateDailyLimitPerAccount ?? 2); setGap(settings.pageCreateIntervalMinutes ?? 30); }, [settings.pageCreateDailyLimitPerAccount, settings.pageCreateIntervalMinutes]);
 
   const usable = (state.accounts || []).filter(a => a.cooldown !== true && !BAD_ACCOUNT_STATUS.includes(String(a.status || '')));
@@ -99,6 +106,18 @@ export function PageFactoryView({ query = '', navigate }) {
         </div>
       </Card>
 
+      <Card title="📒 登记表（专页 ↔ 有权限的账号）" description="每建好一个专页，自动在这张 Google 表格末尾记一行：专页名称、专页ID/链接、有权限的账号、账号主页链接。"
+        actions={<Button variant="small primary" onClick={saveRegistry}>保存登记表</Button>}>
+        <div className="stack" style={{ gap: 8 }}>
+          <input className="input" value={registryInput} onChange={e => setRegistryInput(e.target.value)} placeholder="粘贴 Google 表格的编辑链接（留空 = 不登记）" />
+          <small className="muted">需要把这张表共享给服务账号邮箱（编辑者）。表头不用提前建，软件会自动补：{REGISTRY_HEADERS.join(' / ')}。保存后，以前已经建好的专页也会补登记。</small>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Button variant="small ghost" onClick={() => { navigator.clipboard?.writeText(REGISTRY_HEADERS.join('\t')); notify('表头已复制，可直接粘贴到表格第一行'); }}>复制表头</Button>
+            {registryUrl && <Badge tone="green">已启用登记</Badge>}
+          </div>
+        </div>
+      </Card>
+
       <Card title="建页节奏（防 Facebook 限制）" description="宁慢勿快：遇到「创建过多」或要验证时，只会暂停那一个账号，其他账号不受影响。"
         actions={<Button variant="small primary" onClick={savePace}>保存节奏</Button>}>
         <div className="sa-policy-grid">
@@ -138,8 +157,20 @@ export function PageFactoryView({ query = '', navigate }) {
                     <tr key={j.id}>
                       <td><strong>{j.name}</strong>{j.error && <div><small className="sa-err-text">{j.error}</small></div>}</td>
                       <td>{j.batchTag || (j.sheetUrl ? '表格导入' : '—')}</td>
-                      <td>{j.accountLabel || '—'}</td>
-                      <td><Badge tone={tone}>{label}</Badge></td>
+                      <td>
+                        {(() => {
+                          const acc = (state.accounts || []).find(a => a.id === j.accountId);
+                          const link = acc && /^\d{5,30}$/.test(String(acc.fbid || '')) ? `https://www.facebook.com/profile.php?id=${acc.fbid}` : '';
+                          return (
+                            <div className="stack" style={{ gap: 2 }}>
+                              <span>{j.accountLabel || '—'}</span>
+                              {link && <button type="button" className="sa-link-btn" onClick={() => run('external:open', { url: link })}>账号主页</button>}
+                              {(j.failedAccounts || []).length > 0 && <small className="muted">🔁 已换号（{j.failedAccounts.length} 个账号被限制）</small>}
+                            </div>
+                          );
+                        })()}
+                      </td>
+                      <td><Badge tone={tone}>{label}</Badge>{j.status === 'succeeded' && !j.sheetUrl && <div><small className={j.registryStatus === 'done' ? 'muted' : 'bp-short'}>{j.registryStatus === 'done' ? '✅ 已登记' : (registryUrl ? '⏳ 待登记到表格' : '未设置登记表')}</small>{j.registryError && <div><small className="sa-err-text">{j.registryError}</small></div>}</div>}</td>
                       <td>{j.pageId ? <div className="stack" style={{ gap: 2 }}><code>{j.pageId}</code>{j.pageUrl && <button type="button" className="sa-link-btn" onClick={() => run('external:open', { url: j.pageUrl })}>打开专页</button>}</div> : <span className="muted">—</span>}</td>
                       <td><div className="row wrap" style={{ gap: 6 }}>
                         {['failed', 'paused', 'canceled'].includes(j.status) && <Button variant="small" icon="refresh" onClick={() => run('sheet-auto:retry', { kind: 'pageCreate', id: j.id }, '已重新加入队列')}>重试</Button>}

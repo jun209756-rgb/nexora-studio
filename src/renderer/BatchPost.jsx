@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  useMuse, SectionHead, Card, Button, Badge, Note, Empty, Icon, Avatar, Media, Modal, postDisplayThumb, hasMaterial,
+  useMuse, SectionHead, Card, Button, Badge, Note, Empty, Icon, Avatar, Media, Modal, postDisplayThumb, hasMaterial, DateTimePicker,
 } from './ui.jsx';
 import { displayDateTime } from './time.mjs';
 import { summarizeBatch, buildReceiptRows, BUCKET_LABELS } from './batch-summary.mjs';
@@ -55,6 +55,10 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
   const [groupSearch, setGroupSearch] = useState('');
   const [topN, setTopN] = useState(5);
   const [delay, setDelay] = useState(3);
+  const [timeMode, setTimeMode] = useState('delay');   // 'delay' 多久后开始 | 'fixed' 指定时间
+  const [startAtISO, setStartAtISO] = useState('');
+  const [seed, setSeed] = useState(() => Math.random().toString(36).slice(2, 10));
+  const [randomPick, setRandomPick] = useState(true);
   const [spreadMode, setSpreadMode] = useState('auto');
   const [windowHours, setWindowHours] = useState(8);
   const [perPostMinutes, setPerPostMinutes] = useState(3);
@@ -114,7 +118,7 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
   const haveOf = r => freshCount.get(String(get(r).group || '').trim()) || 0;
   const totalPositions = selectedRows.reduce((n, r) => n + positionsOf(r), 0);
   const totalPosts = selectedRows.reduce((n, r) => n + Math.min(needOf(r), haveOf(r)), 0);
-  const ready = selectedRows.some(r => positionsOf(r) > 0 && get(r).group && haveOf(r) > 0);
+  const ready = selectedRows.some(r => positionsOf(r) > 0 && get(r).group && haveOf(r) > 0) && !(timeMode === 'fixed' && !startAtISO);
 
   const selectAllReady = () => { setPreview(null); setCfg(prev => { const n = { ...prev }; for (const r of shownAll) if (r.bound && r.suggested && (freshCount.get(r.suggested) || 0) > 0) n[r.page.id] = { ...(n[r.page.id] || {}), on: true }; return n; }); };
   const clearAll = () => { setPreview(null); setCfg(prev => { const n = {}; for (const [k, v] of Object.entries(prev)) n[k] = { ...v, on: false }; return n; }); };
@@ -139,7 +143,14 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
     items: selectedRows.map(r => { const c = get(r); return { pageId: r.page.id, group: c.group, perPosition: Math.max(1, Number(c.per) || 1), positions: [...(c.main ? ['@page'] : []), ...c.groups.filter(id => r.poolGroups.some(g => g.id === id))] }; }),
     startDelayMinutes: Number(delay) || 0, spreadMode, windowHours: Number(windowHours) || 8,
     perPostMinutes: Number(perPostMinutes) || 3, label: label.trim(),
+    seed, random: randomPick,
+    ...(timeMode === 'fixed' && startAtISO ? { startAtISO } : {}),
   });
+  const reroll = () => { setSeed(Math.random().toString(36).slice(2, 10)); setPreview(null); };
+  const bindableShown = shownAll.filter(r => r.bound);
+  const allShownOn = bindableShown.length > 0 && bindableShown.every(r => get(r).on);
+  const toggleAllShown = on => { setPreview(null); setCfg(prev => { const n = { ...prev }; for (const r of bindableShown) n[r.page.id] = { ...(n[r.page.id] || {}), on }; return n; }); };
+  const stepPer = (r, d) => patch(r.page.id, { per: Math.min(20, Math.max(1, (Number(get(r).per) || 1) + d)) });
   const doPreview = async () => {
     setBusy('preview');
     try { setPreview(await call('batch:preview', payload())); setShowAllRows(false); }
@@ -175,7 +186,7 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
   const gq = groupSearch.trim().toLowerCase();
 
   return (
-    <Modal wide title="批量发帖（每个专页发自己的帖子）" description="只发「还没发过、也没排过」的帖子。选专页 → 给每个专页选发布位置（专页主页 / 小组）→ 预览 → 开始。发完在「批量发帖回执」逐条核对。" onClose={onClose}
+    <Modal wide title="批量发帖（每个专页发自己的帖子）" description="只发「还没发过、也没排过」的帖子，每个专页从自己的帖文分组里随机抽。选专页（可全选）→ 设发布位置和每处几条 → 选「多久后开始」或「指定时间」→ 预览 → 开始。发完在「批量发帖回执」逐条核对。" onClose={onClose}
       footer={<div className="row wrap" style={{ gap: 8, width: '100%' }}>
         <small className="muted bp-foot-sum">{selectedRows.length ? `已选 ${selectedRows.length} 个专页 · ${totalPositions} 个发布位置 · 可发 ${totalPosts} 条未发帖子` : '先勾选要发的专页'}</small>
         <span className="spacer" />
@@ -188,6 +199,7 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
           <h3><i>1</i>选专页，并给每个专页设置发哪里<small>（已选 {selectedRows.length}/{rows.length}）</small></h3>
           <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
             <input className="input" style={{ maxWidth: 220 }} value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索专页 / 账号 / 批次" />
+            <Button variant="small ghost" onClick={() => toggleAllShown(true)}>全选全部专页</Button>
             <Button variant="small ghost" onClick={selectAllReady}>全选（有未发帖子的）</Button>
             <Button variant="small ghost" onClick={clearAll}>清空</Button>
             <Button variant="small ghost" icon="folder" onClick={() => setFolderOpen(v => !v)}>从 Drive 文件夹导入视频</Button>
@@ -212,7 +224,7 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
           <datalist id="bp-all-groups">{allGroups.map(g => <option key={g} value={g}>{`未发 ${freshCount.get(g) || 0} 条`}</option>)}</datalist>
           <div className="bp-tablewrap">
             <table className="sa-table bp-table">
-              <thead><tr><th></th><th>专页</th><th>授权账号</th><th>对应帖文分组</th><th>未发帖子</th><th>已发 / 待发</th><th>发布位置</th><th>每处几条</th></tr></thead>
+              <thead><tr><th><input type="checkbox" title="全选 / 取消全选当前列表里已绑定账号的专页" checked={allShownOn} onChange={e => toggleAllShown(e.target.checked)} /></th><th>专页</th><th>授权账号</th><th>对应帖文分组</th><th>未发帖子</th><th>已发 / 待发</th><th>发布位置</th><th>每个位置几条</th></tr></thead>
               <tbody>
                 {shown.length === 0 && <tr><td colSpan={8} className="muted">没有专页。先到「批量建专页」建，或在「专页管理」导入。</td></tr>}
                 {shown.map(r => {
@@ -235,7 +247,14 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
                             {c.on ? `${c.main ? '专页主页' : ''}${c.main && c.groups.length ? ' + ' : ''}${c.groups.length ? `${c.groups.length}/${r.poolGroups.length} 个小组` : ''}${!pos ? '未选位置' : ''} ▾` : '先勾选'}
                           </button>
                         </td>
-                        <td><input className="bp-per" type="number" min={1} max={20} value={c.per} disabled={!c.on} onChange={e => patch(r.page.id, { per: e.target.value })} /></td>
+                        <td>
+                          <div className={`bp-stepper ${c.on ? '' : 'off'}`}>
+                            <button type="button" disabled={!c.on || (Number(c.per) || 1) <= 1} onClick={() => stepPer(r, -1)} aria-label="减少">−</button>
+                            <input className="bp-per" type="number" min={1} max={20} value={c.per} disabled={!c.on} onChange={e => patch(r.page.id, { per: e.target.value })} />
+                            <button type="button" disabled={!c.on || (Number(c.per) || 1) >= 20} onClick={() => stepPer(r, 1)} aria-label="增加">＋</button>
+                          </div>
+                          {c.on && pos > 0 && <small className="muted bp-per-sum">共 {need} 条</small>}
+                        </td>
                       </tr>
                       {openId === r.page.id && openCfg && (
                         <tr className="bp-tr-open"><td colSpan={8}>
@@ -271,10 +290,31 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
           <small className="muted">「对应帖文分组」默认按名称自动匹配（例如专页「正统之光」↔ 分组「RS-正统之光」），可手动改。「未发帖子」只统计该分组里还没发过、没排过的。同一专页的帖子会按「配置中心 → 同一专页发布间隔」自动排开。</small>
         </section>
 
+        <section className="bp-step bp-timebox">
+          <h3><i>2</i>什么时候开始发？<small>（每个专页默认从自己「未发 + 未排」的帖子里随机抽）</small></h3>
+          <div className="bp-timemodes">
+            <label className={`bp-timemode ${timeMode === 'delay' ? 'on' : ''}`}>
+              <input type="radio" name="bp-timemode" checked={timeMode === 'delay'} onChange={() => { setTimeMode('delay'); setPreview(null); }} />
+              <span><strong>多久后开始</strong><small className="muted">从现在起 <input type="number" min={0} max={1440} value={delay} onChange={e => { setDelay(e.target.value); setTimeMode('delay'); setPreview(null); }} /> 分钟后</small></span>
+            </label>
+            <label className={`bp-timemode ${timeMode === 'fixed' ? 'on' : ''}`}>
+              <input type="radio" name="bp-timemode" checked={timeMode === 'fixed'} onChange={() => { setTimeMode('fixed'); setPreview(null); }} />
+              <span><strong>指定时间</strong>
+                <span className="bp-timepick"><DateTimePicker value={startAtISO} onChange={iso => { setStartAtISO(iso); setTimeMode('fixed'); setPreview(null); }} timezone={tz} showShortcuts allowClear /></span>
+                {timeMode === 'fixed' && !startAtISO && <small className="bp-short">请选择发布时间</small>}
+              </span>
+            </label>
+          </div>
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <label className="sa-check-row"><input type="checkbox" checked={randomPick} onChange={e => { setRandomPick(e.target.checked); setPreview(null); }} /><span>随机抽取帖子（关掉则按导入顺序发）</span></label>
+            {randomPick && <Button variant="small ghost" onClick={reroll}>🎲 重新随机抽取</Button>}
+            <small className="muted">想排第二批（另一个帖子、另一个时间）：这一批开始后，再打开本窗口选新的时间即可，发过 / 排过的帖子不会被重复抽到。</small>
+          </div>
+        </section>
+
         <details className="bp-adv">
-          <summary>发布时间与速度（一般不用改，默认 {delay} 分钟后开始，自动排开）</summary>
+          <summary>速度与批次名称（一般不用改）</summary>
           <div className="bp-grid" style={{ marginTop: 10 }}>
-            <label className="field"><span>多久后开始（分钟）</span><input type="number" min={0} max={1440} value={delay} onChange={e => { setDelay(e.target.value); setPreview(null); }} /></label>
             <label className="field"><span>速度</span>
               <select value={spreadMode} onChange={e => { setSpreadMode(e.target.value); setPreview(null); }}>
                 <option value="auto">自动（按同时开几个浏览器来排）</option>
@@ -290,7 +330,7 @@ export function BatchPostModal({ selectedIds = [], onClose, navigate }) {
 
         {preview && (
           <section className="bp-step bp-preview">
-            <h3><i>2</i>预览：谁发什么、发到哪里</h3>
+            <h3><i>3</i>预览：谁发什么、发到哪里</h3>
             <div className="row wrap" style={{ gap: 8 }}>
               <Badge tone="blue">{preview.stats.pages} 个专页</Badge>
               <Badge tone="blue">{preview.stats.posts} 条帖子</Badge>

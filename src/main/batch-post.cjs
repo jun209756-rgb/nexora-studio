@@ -39,6 +39,23 @@ function freshPostIds(state) {
   return used;
 }
 
+// 带种子的伪随机：同一个种子永远抽出同一批帖子 —— 预览和真正创建用同一个种子，所见即所得。
+function seededRng(seed) {
+  let h = 1779033703 ^ String(seed).length;
+  for (const ch of String(seed)) { h = Math.imul(h ^ ch.charCodeAt(0), 3432918353); h = (h << 13) | (h >>> 19); }
+  let a = h >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function shuffleInPlace(list, rng) {
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  return list;
+}
+
 function chainsFor(state, pageIds, skippedPages) {
   const pagesById = new Map((state.pages || []).map(p => [p.id, p]));
   const usablePages = [];
@@ -173,6 +190,9 @@ function planOwnPostsBatch(state, opts = {}) {
   }
   // 只统计“被选中分组”里被跳过的，避免把整个帖文库的已发数量都报给用户
   const wantedGroups = new Set(items.map(i => String(i.group || '').trim()).filter(Boolean));
+  // V8.1.70: 默认从每个分组“没发过、没排过”的帖子里随机抽（同一个种子抽出同一批，预览与创建一致）
+  const randomPick = opts.random !== false;
+  if (randomPick) for (const [g, list] of pools) shuffleInPlace(list, seededRng(`${opts.seed || 'nexora'}|${g}`));
   skip.used = (state.posts || []).filter(p => wantedGroups.has(String(p.group || '').trim()) && used.has(p.id)).length;
   skip.invalid = Math.min(skip.invalid, (state.posts || []).filter(p => wantedGroups.has(String(p.group || '').trim())).length);
 

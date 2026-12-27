@@ -614,6 +614,63 @@ class GoogleService{
     if(/403|permission|PERMISSION|insufficient/i.test(msg))return {ok:false,message:'没有写入表格的权限：请把表格共享给服务账号邮箱（编辑者），或使用带写权限的 OAuth 授权'};
     return {ok:false,message:'自动回填表格失败：'+msg.slice(0,220)};
   }
+  // V8.1.70: 往“登记表”末尾追加整行（专页 ↔ 有权限的账号）。缺失的表头会自动补建；绝不改动已有行。
+  async appendSheetRows(value,{columns=[],rows=[]}={}){
+    let u;try{u=new URL(String(value));}catch{return {ok:false,message:'登记表链接无效，未登记'};}
+    if(u.protocol!=='https:'||u.hostname!=='docs.google.com'||u.username||u.password||(u.port&&u.port!=='443'))return {ok:false,message:'不是 Google 表格链接，未登记'};
+    if(u.pathname.includes('/spreadsheets/d/e/'))return {ok:false,message:'“发布为 CSV”的链接无法写入，请使用表格的编辑链接'};
+    const id=u.pathname.match(/\/spreadsheets\/d\/([\w-]+)/)?.[1];if(!id)return {ok:false,message:'无法识别 Google 表格 ID'};
+    const colSpecs=(Array.isArray(columns)?columns:[]).filter(c=>c&&c.key&&c.header);
+    const list=(Array.isArray(rows)?rows:[]).filter(r=>r&&typeof r==='object');
+    if(!colSpecs.length||!list.length)return {ok:false,message:'没有需要登记的内容'};
+    const candidates=this._authCandidates();
+    if(!candidates.length)return {ok:false,message:'未配置 Google 凭据（服务账号或 OAuth），无法登记到表格'};
+    const requestedGid=u.searchParams.get('gid')||new URLSearchParams(u.hash.slice(1)).get('gid'),gid=requestedGid||'0';
+    const normKey=v=>String(v??'').replace(/^\uFEFF/,'').replace(/[（(].*?[）)]/g,'').replace(/[\s_-]+/g,'').toLowerCase();
+    const clean=v=>String(v??'').replace(/\x00/g,'').slice(0,1000);
+    const failures=[];
+    for(const cand of candidates){
+      try{
+        const token=await cand.getToken();
+        const auth={Authorization:'Bearer '+token};
+        const base='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id);
+        const meta=await this._jsonRequest(base+'?fields=sheets(properties(sheetId,title))',{hosts:GOOGLE,headers:auth});
+        const tab=meta.sheets?.find(s=>String(s.properties.sheetId)===gid)||(!requestedGid?meta.sheets?.[0]:null);
+        if(!tab)return {ok:false,message:'找不到对应的工作表，未登记'};
+        const title="'"+tab.properties.title.replace(/'/g,"''")+"'";
+        const head=await this._jsonRequest(base+'/values/'+encodeURIComponent(title+'!1:1'),{hosts:GOOGLE,headers:auth});
+        const sheetHeaders=(head.values?.[0]||[]).map(v=>String(v??'').replace(/^\uFEFF/,'').trim());
+        const norms=sheetHeaders.map(normKey);
+        const colIndex=new Map();
+        const used=new Set();
+        const headerWrites=[];
+        let width=sheetHeaders.length;
+        const {columnLetter}=require('./imports.cjs');
+        for(const spec of colSpecs){
+          const aliasSet=new Set([spec.header,...(Array.isArray(spec.aliases)?spec.aliases:[])].map(normKey).filter(Boolean));
+          let col=norms.findIndex((h,idx)=>h&&aliasSet.has(h)&&!used.has(idx));
+          if(col<0){col=width++;headerWrites.push({range:`${title}!${columnLetter(col)}1`,values:[[String(spec.header)]]});}
+          used.add(col);colIndex.set(spec.key,col);
+        }
+        if(headerWrites.length)await this._jsonRequest(base+'/values:batchUpdate',{hosts:GOOGLE,method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({valueInputOption:'RAW',data:headerWrites})});
+        const matrix=list.map(r=>{const arr=new Array(width).fill('');for(const [k,i] of colIndex.entries())arr[i]=clean(r[k]);return arr;});
+        const range=title+'!A1';
+        await this._jsonRequest(base+'/values/'+encodeURIComponent(range)+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',{hosts:GOOGLE,method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({majorDimension:'ROWS',values:matrix})});
+        return {ok:true,appendedRows:matrix.length,authSource:cand.source,message:`已登记 ${matrix.length} 个专页到表格`};
+      }catch(error){
+        failures.push({cand,error});
+      }
+    }
+    const primaryFail=failures.find(f=>f.cand.source==='service_account')||failures[failures.length-1];
+    const isOAuth=primaryFail.cand.source==='oauth';
+    const disabled=parseGoogleApiDisabledError(primaryFail.error,isOAuth?'':primaryFail.cand.projectId);
+    if(disabled){
+      return {ok:false,apiDisabled:true,enableUrl:disabled.enableUrl,projectId:disabled.projectId||disabled.projectNumber,message:isOAuth?'Google OAuth 授权所属项目尚未启用 Google Sheets API，暂无法登记到表格。':`服务账号所属项目「${disabled.projectLabel}」尚未启用 Google Sheets API，暂无法登记到表格。`};
+    }
+    const msg=redactText(String(primaryFail.error?.message||primaryFail.error));
+    if(/403|permission|PERMISSION|insufficient/i.test(msg))return {ok:false,message:'没有写入登记表的权限：请把表格共享给服务账号邮箱（编辑者）'};
+    return {ok:false,message:'登记到表格失败：'+msg.slice(0,220)};
+  }
   async _fetchPublicSheetCSV(id,gid){
     const exportUrl='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/export?format=csv&gid='+encodeURIComponent(gid);
     const gvizUrl='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/gviz/tq?tqx=out:csv&gid='+encodeURIComponent(gid);

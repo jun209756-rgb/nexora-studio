@@ -350,8 +350,15 @@ function evaluateSleepBlocker() {
 function planForBatch(p){
   const raw=Number(p?.startDelayMinutes);
   const delay=Number.isFinite(raw)?Math.min(1440,Math.max(0,Math.trunc(raw))):3;
-  const opts={...(p||{}),startAtMs:Date.now()+delay*60000};
-  return Array.isArray(p?.items)?planOwnPostsBatch(store.read(),opts):planBatchPosts(store.read(),opts);
+  let startAtMs=Date.now()+delay*60000,startClamped=false;
+  if(typeof p?.startAtISO==='string'&&p.startAtISO){
+    const t=Date.parse(p.startAtISO);
+    if(Number.isFinite(t)){const floor=Date.now()+20000;if(t<floor){startAtMs=floor;startClamped=true;}else startAtMs=t;}
+  }
+  const opts={...(p||{}),startAtMs};
+  const plan=Array.isArray(p?.items)?planOwnPostsBatch(store.read(),opts):planBatchPosts(store.read(),opts);
+  if(startClamped)plan.warnings.unshift('你指定的发布时间已经过去，已改为马上开始（约 20 秒后）。');
+  return plan;
 }
 let batchWatchTimer=null;
 function scheduleBatchWatch(){

@@ -101,11 +101,31 @@ const AUTO_POST_ALIASES = {
 };
 
 const PAGE_CREATE_WRITEBACK_COLUMNS = [
+  { key: 'account', header: '所属账号', aliases: PAGE_CREATE_ALIASES.account },
   { key: 'pageId', header: '专页ID（自动回填）', aliases: PAGE_CREATE_ALIASES.pageId },
   { key: 'pageUrl', header: '专页链接（自动回填）', aliases: PAGE_CREATE_ALIASES.pageUrl },
   { key: 'ownerAccount', header: '归属账号（自动回填）', aliases: PAGE_CREATE_ALIASES.ownerAccount },
+  { key: 'ownerAccountUrl', header: '归属账号链接（自动回填）', aliases: ['归属账号链接', '账号链接', '权限账号链接', '所属账号链接'] },
   { key: 'status', header: '建页状态（自动回填）', aliases: PAGE_CREATE_ALIASES.status, alwaysEnsure: true },
 ];
+
+// 登记表：每建好一个专页（含「批量建专页」里粘贴名字建的）就记一行：哪个专页、哪个账号有权限、账号链接。
+const REGISTRY_COLUMNS = [
+  { key: 'pageName', header: '专页名称', aliases: ['专页名称', '专页名字', '公共主页名称', 'pageName'] },
+  { key: 'pageId', header: '专页ID', aliases: ['专页ID', 'pageId', 'FB专页ID'] },
+  { key: 'pageUrl', header: '专页链接', aliases: ['专页链接', 'pageUrl'] },
+  { key: 'accountName', header: '权限账号（可发帖）', aliases: ['权限账号', '权限账号（可发帖）', '归属账号', '所属账号', '管理账号'] },
+  { key: 'accountUrl', header: '账号链接', aliases: ['账号链接', '归属账号链接', '权限账号链接'] },
+  { key: 'accountLogin', header: '账号登录名', aliases: ['账号登录名', '登录名', '账号邮箱'] },
+  { key: 'accountFbId', header: '账号FacebookID', aliases: ['账号FacebookID', '账号ID', 'FacebookID'] },
+  { key: 'createdAt', header: '建页时间', aliases: ['建页时间', '创建时间'] },
+  { key: 'batchTag', header: '批次', aliases: ['批次', '批次名'] },
+];
+
+function accountLinkOf(acc) {
+  const fb = text(acc?.fbid);
+  return /^\d{5,30}$/.test(fb) ? `https://www.facebook.com/profile.php?id=${fb}` : '';
+}
 
 const AUTO_POST_WRITEBACK_COLUMNS = [
   { key: 'account', header: '执行账号（自动回填）', aliases: AUTO_POST_ALIASES.account },
@@ -118,6 +138,7 @@ const DEFAULT_SHEET_AUTOMATION_SETTINGS = {
   pollIntervalMinutes: 5,
   pageCreateSheetUrl: '',
   autoPostSheetUrl: '',
+  registrySheetUrl: '',
   pageCreateDailyLimitPerAccount: 2,
   pageCreateIntervalMinutes: 30,
   defaultPostMode: 'reels',
@@ -185,6 +206,7 @@ function normalizeSheetAutomationSettings(raw = {}) {
     pollIntervalMinutes: clampInt(r.pollIntervalMinutes, 1, 120, DEFAULT_SHEET_AUTOMATION_SETTINGS.pollIntervalMinutes),
     pageCreateSheetUrl: sanitizeGoogleSheetUrl(r.pageCreateSheetUrl),
     autoPostSheetUrl: sanitizeGoogleSheetUrl(r.autoPostSheetUrl),
+    registrySheetUrl: sanitizeGoogleSheetUrl(r.registrySheetUrl),
     pageCreateDailyLimitPerAccount: clampInt(r.pageCreateDailyLimitPerAccount, 1, 10, DEFAULT_SHEET_AUTOMATION_SETTINGS.pageCreateDailyLimitPerAccount),
     pageCreateIntervalMinutes: clampInt(r.pageCreateIntervalMinutes, 5, 360, DEFAULT_SHEET_AUTOMATION_SETTINGS.pageCreateIntervalMinutes),
     defaultPostMode: modeRaw === 'video' ? 'video' : 'reels',
@@ -217,6 +239,11 @@ function normalizePageCreateJob(raw = {}) {
     batchTag: text(r.batchTag).slice(0, 60),
     attempts: clampInt(r.attempts, 0, 9, 0),
     retryAfter: validIso(r.retryAfter),
+    poolAccountIds: [...new Set((Array.isArray(r.poolAccountIds) ? r.poolAccountIds : []).map(text).filter(Boolean))].slice(0, 500),
+    failedAccounts: [...new Set((Array.isArray(r.failedAccounts) ? r.failedAccounts : []).map(text).filter(Boolean))].slice(0, 50),
+    autoAssigned: r.autoAssigned === true,
+    registryStatus: ['', 'pending', 'done'].includes(r.registryStatus) ? r.registryStatus : '',
+    registryError: text(r.registryError).slice(0, 300),
     source: ['sheet', 'quick'].includes(r.source) ? r.source : 'sheet',
     status,
     taskId: text(r.taskId).slice(0, 160),
@@ -467,12 +494,14 @@ function autoPostTemplateCSV() {
 }
 
 // 自动给建页任务挑账号：优先未受限/未暂停/已验证、当前排队建页最少的母号（表格「所属账号」留空时用）。
-function pickAutoAccount(full, auto, extraJobs = []) {
+function pickAutoAccount(full, auto, extraJobs = [], excludeIds = []) {
   const paused = auto?.pausedAccounts || {};
+  const excluded = new Set((excludeIds || []).map(String));
   const eligible = (full?.accounts || []).filter(a => a
     && a.cooldown !== true
     && !['account_restricted', 'disabled', 'banned'].includes(String(a.status || ''))
-    && !paused[a.id]);
+    && !paused[a.id]
+    && !excluded.has(String(a.id)));
   if (!eligible.length) return null;
   const load = new Map(eligible.map(a => [a.id, 0]));
   for (const j of [...(auto?.pageCreateJobs || []), ...extraJobs]) {
@@ -525,6 +554,7 @@ function createSheetAutomation({
   let ticking = false;
   let flushing = false;
   let closed = false;
+  let lastRegistryTryMs = 0;
 
   const logHistory = (level, kind, message) => {
     const clean = text(message).slice(0, 500);
@@ -582,7 +612,7 @@ function createSheetAutomation({
     const byPageSheet = new Map();
     for (const j of auto.pageCreateJobs) {
       if (j.writebackStatus !== 'pending' || !j.sheetUrl || !(j.sheetRow >= 2)) continue;
-      const acc = full.accounts.find(a => a.id === j.accountId);
+          const acc = full.accounts.find(a => a.id === j.accountId);
       const ownerLabel = acc ? (acc.name || acc.email || acc.id) : (j.accountLabel || '');
       let statusText = '';
       if (j.status === 'succeeded') statusText = `✅ 已创建 ${formatStamp(tz, Date.parse(j.finishedAt || '') || clock())}${j.avatarUploaded ? ' · 头像已传' : ''}${j.coverUploaded ? ' · 封面已传' : ''}`;
@@ -599,6 +629,9 @@ function createSheetAutomation({
           ...(j.pageId ? { pageId: j.pageId } : {}),
           ...(j.pageUrl ? { pageUrl: j.pageUrl } : {}),
           ...(ownerLabel ? { ownerAccount: ownerLabel } : {}),
+          // 所属账号留空 / 中途换过号 的行：把实际建页的账号填回「所属账号」，并给出账号链接
+          ...((j.autoAssigned || (j.failedAccounts || []).length) && ownerLabel ? { account: ownerLabel } : {}),
+          ...(acc && accountLinkOf(acc) ? { ownerAccountUrl: accountLinkOf(acc) } : {}),
           status: statusText,
         },
       });
@@ -630,11 +663,44 @@ function createSheetAutomation({
       byPostSheet.set(item.sheetUrl, list);
     }
 
-    if (!byPageSheet.size && !byPostSheet.size) return { ok: true, updatedRows: 0 };
+    // 登记表：每建好一个专页记一行（专页 + 有权限的账号 + 账号链接），方便你对账
+    const registryUrl = auto.settings.registrySheetUrl;
+    const registryJobs = registryUrl
+      ? auto.pageCreateJobs.filter(j => j.status === 'succeeded' && j.registryStatus === 'pending' && !j.sheetUrl && j.pageId)
+      : [];
+
+    if (!byPageSheet.size && !byPostSheet.size && !registryJobs.length) return { ok: true, updatedRows: 0 };
 
     flushing = true;
     let totalUpdated = 0;
     try {
+      if (registryJobs.length) {
+        const rows = registryJobs.map(j => {
+          const acc = full.accounts.find(a => a.id === j.accountId);
+          return {
+            pageName: j.name, pageId: j.pageId, pageUrl: j.pageUrl,
+            accountName: acc ? (acc.name || acc.email || acc.id) : j.accountLabel,
+            accountUrl: acc ? accountLinkOf(acc) : '',
+            accountLogin: acc?.email || '',
+            accountFbId: acc?.fbid || '',
+            createdAt: formatStamp(tz, Date.parse(j.finishedAt || '') || clock()),
+            batchTag: j.batchTag || '',
+          };
+        });
+        const reg = await google.appendSheetRows(registryUrl, { columns: REGISTRY_COLUMNS, rows });
+        const ids = new Set(registryJobs.map(j => j.id));
+        store.update('登记新建专页到表格', s => {
+          s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
+          for (const j of s.sheetAutomation.pageCreateJobs) {
+            if (!ids.has(j.id)) continue;
+            j.registryStatus = reg.ok ? 'done' : 'pending';
+            j.registryError = reg.ok ? '' : text(reg.message).slice(0, 280);
+          }
+        });
+        if (reg.ok) { totalUpdated += rows.length; logHistory('info', 'registry', `已把 ${rows.length} 个新建专页登记到表格（专页 + 有权限的账号 + 账号链接）`); }
+        else logHistory('warn', 'registry', `登记表格待重试：${reg.message}`);
+      }
+
       for (const [sheetUrl, entries] of byPageSheet.entries()) {
         const res = await google.writeSheetColumns(sheetUrl, {
           columns: PAGE_CREATE_WRITEBACK_COLUMNS,
@@ -1016,6 +1082,7 @@ function createSheetAutomation({
       toAdd.push(normalizePageCreateJob({
         sheetUrl, sheetRow, rowKey,
         accountId: acc.id,
+        autoAssigned: !accountCell,
         accountLabel: acc.name || acc.email || acc.id,
         name,
         category: text(item.category),
@@ -1253,6 +1320,7 @@ function createSheetAutomation({
           j.finishedAt = nowIso;
           j.updatedAt = nowIso;
           j.writebackStatus = 'pending';
+          j.registryStatus = (!j.sheetUrl && auto.settings.registrySheetUrl) ? 'pending' : j.registryStatus;
         });
         logHistory('info', 'page-create', `专页「${job.name}」创建成功（ID：${pageId}），已自动绑定账号「${job.accountLabel}」并排队回填表格`);
         emit();
@@ -1279,12 +1347,31 @@ function createSheetAutomation({
         && ['category-not-selected', 'create-button-unavailable', 'form-not-found'].includes(text(res?.code))
         && (Number(job.attempts) || 0) < 2;
       const retryAfterIso = new Date(clock() + 3 * 60000).toISOString();
+      // V8.1.70: Facebook 说“你目前无法创建公共主页 / 创建过多 / 要验证”—— 这是账号的问题，不是专页名的问题：
+      // 暂停这个账号，并自动换同一批里别的可用账号重试（失败过的账号不会再被选回来）。
+      let altAcc = null;
+      if ((isRateLimited || isNeedsManual) && job.accountId) {
+        const allowed = (job.poolAccountIds || []).length ? new Set(job.poolAccountIds) : null;
+        const pool = { ...full, accounts: allowed ? full.accounts.filter(a => allowed.has(a.id)) : full.accounts };
+        altAcc = pickAutoAccount(pool, auto, [], [...(job.failedAccounts || []), job.accountId]);
+      }
+      const oldAccLabel = job.accountLabel || job.accountId;
 
       store.update('记录建专页异常状态', s => {
         s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
         const j = s.sheetAutomation.pageCreateJobs.find(x => x.id === job.id);
         if (j) {
-          if (retryable) {
+          if (altAcc) {
+            j.status = 'queued';
+            j.failedAccounts = [...new Set([...(j.failedAccounts || []), job.accountId])];
+            j.accountId = altAcc.id;
+            j.accountLabel = altAcc.name || altAcc.email || altAcc.id;
+            j.retryAfter = '';
+            j.rateLimited = false;
+            j.needsManual = false;
+            j.error = `账号「${oldAccLabel}」被 Facebook 限制建页（${errMsg.slice(0, 80)}），已自动换账号「${j.accountLabel}」重试`.slice(0, 400);
+            j.updatedAt = nowIso;
+          } else if (retryable) {
             j.status = 'queued';
             j.attempts = (Number(j.attempts) || 0) + 1;
             j.retryAfter = retryAfterIso;
@@ -1294,13 +1381,13 @@ function createSheetAutomation({
             j.status = nextStatus;
             j.rateLimited = isRateLimited;
             j.needsManual = isNeedsManual;
-            j.error = errMsg;
+            j.error = (isRateLimited || isNeedsManual) ? `${errMsg}（没有其他可用账号可以换，已暂停）`.slice(0, 400) : errMsg;
             j.finishedAt = nowIso;
             j.updatedAt = nowIso;
             j.writebackStatus = 'pending';
           }
         }
-        if (!retryable && (isRateLimited || isNeedsManual) && job.accountId) {
+        if ((altAcc || !retryable) && (isRateLimited || isNeedsManual) && job.accountId) {
           s.sheetAutomation.pausedAccounts[job.accountId] = {
             reason: errMsg,
             code: text(res?.code || (isRateLimited ? 'too-many-pages' : 'verification-required')),
@@ -1308,7 +1395,11 @@ function createSheetAutomation({
           };
         }
       });
-      logHistory(retryable ? 'warn' : (isRateLimited || isNeedsManual ? 'warn' : 'error'), 'page-create', retryable ? `专页「${job.name}」这次没建成（${errMsg}），已自动安排重试` : `专页「${job.name}」${nextStatus === 'paused' ? '已暂停' : '失败'}：${errMsg}`);
+      logHistory(altAcc || retryable || isRateLimited || isNeedsManual ? 'warn' : 'error', 'page-create',
+        altAcc ? `专页「${job.name}」：账号「${oldAccLabel}」被限制（${errMsg}），已自动换账号「${altAcc.name || altAcc.id}」重试`
+          : retryable ? `专页「${job.name}」这次没建成（${errMsg}），已自动安排重试`
+            : `专页「${job.name}」${nextStatus === 'paused' ? '已暂停' : '失败'}：${errMsg}`);
+      if (altAcc) setImmediate(() => { if (!closed) try { dispatchDuePageCreateJobs(); } catch {} });
       emit();
       await flushPendingWritebacks().catch(() => {});
       return;
@@ -1403,6 +1494,13 @@ function createSheetAutomation({
       const synced = syncJobOutcomes();
       if (synced > 0) await flushPendingWritebacks().catch(() => {});
 
+      // 登记表待补写（或上次失败）时，每 2 分钟重试一次，不用等“巡检”
+      if (auto.settings.registrySheetUrl && clock() - lastRegistryTryMs > 120000
+        && auto.pageCreateJobs.some(j => j.status === 'succeeded' && j.registryStatus === 'pending' && !j.sheetUrl)) {
+        lastRegistryTryMs = clock();
+        await flushPendingWritebacks().catch(() => {});
+      }
+
       // 批量建页 / 批量铺帖不依赖 Google 表格，始终推进（定时巡检开关只管“读表格”）
       dispatchDuePageCreateJobs();
       const pendingPosts = getAutoState().auto.autoPostItems.filter(it => ['queued', 'waiting_page'].includes(it.status)).slice(0, 25);
@@ -1454,6 +1552,7 @@ function createSheetAutomation({
         accountId: acc.id, accountLabel: acc.name || acc.email || acc.id,
         name, category: text(category), bio: String(bio || '').slice(0, 500),
         avatarUrl: avUrl, coverUrl: cvUrl, batchTag: tag, source: 'quick',
+        poolAccountIds: wanted.size ? [...wanted] : [], autoAssigned: true,
         status: 'queued', writebackStatus: '',
       });
       extra.push(job); added.push(job); taken.add(name.toLowerCase());
@@ -1596,8 +1695,15 @@ function createSheetAutomation({
     let saved;
     store.update('保存表格自动化设置', s => {
       s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
+      const prevRegistry = s.sheetAutomation.settings?.registrySheetUrl || '';
       s.sheetAutomation.settings = normalizeSheetAutomationSettings({ ...s.sheetAutomation.settings, ...(patch || {}) });
       saved = s.sheetAutomation.settings;
+      // V8.1.70: 新设置登记表后，把以前已建好的专页也补登记一遍
+      if (saved.registrySheetUrl && saved.registrySheetUrl !== prevRegistry) {
+        for (const j of s.sheetAutomation.pageCreateJobs || []) {
+          if (j.status === 'succeeded' && !j.sheetUrl && j.pageId) { j.registryStatus = 'pending'; j.registryError = ''; }
+        }
+      }
     });
     emit();
     if (saved?.enabled) setImmediate(() => { tick().catch(() => {}); });

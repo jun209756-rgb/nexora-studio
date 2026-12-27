@@ -13,7 +13,7 @@ const { profileKey } = require('./browser-identity.cjs');
 const PAGE_CREATION_URL = 'https://www.facebook.com/pages/creation/';
 const YOUR_PAGES_URL = 'https://www.facebook.com/pages/?category=your_pages';
 
-const RATE_LIMIT_RE = /you have created too many pages|created too many pages recently|too many pages|最近创建的公共主页过多|创建的公共主页过多|建立太多粉絲專頁|建立的粉絲專頁過多|你暂时无法使用此功能|你暫時無法使用此功能|temporarily blocked|action blocked|cannot create a page right now|目前无法创建公共主页/i;
+const RATE_LIMIT_RE = /you have created too many pages|created too many pages recently|too many pages|can['’]t create page|can['’]t create new pages|cannot create (?:a )?page|最近创建的公共主页过多|创建的公共主页过多|无法创建公共主页|无法创建新的公共主页|目前无法创建|此时无法创建|建立太多粉絲專頁|建立的粉絲專頁過多|你暂时无法使用此功能|你暫時無法使用此功能|temporarily blocked|action blocked|cannot create a page right now|目前无法创建公共主页/i;
 const VERIFICATION_RE = /checkpoint|two_step_verification|captcha|security check|安全验证|安全檢查|验证身份|驗證身份|确认你的身份|確認你的身分|人机验证|人機驗證|confirm your identity|we suspended your account/i;
 const NAME_ERROR_RE = /名称无效|名稱無效|invalid.*name|name.*isn['’]t allowed|cannot use this name|不能使用此名称|建议使用|建議使用|please enter a valid name|输入有效的公共主页名称/i;
 
