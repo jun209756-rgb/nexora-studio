@@ -8363,6 +8363,35 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     return ok;
   }
 
+  // V8.1.72: 建专页任务结束后的专用自动关闭浏览器逻辑（之前误调 maybeAutoClosePostBrowser，因 taskType 不是 publish 直接跳过导致建完专页浏览器永远不关）。
+  async function maybeCloseCreatePageBrowser(task) {
+    const accountId = task.accountId;
+    if (!accountId) return false;
+    const context = contexts.get(accountId);
+    if (!context || isContextClosed(context)) {
+      if (context) { contexts.delete(accountId); accountSessionState.delete(accountId); purgeRegistryForAccount(accountId); }
+      task.autoClosedBrowser = false;
+      task.autoCloseDecision = {close: false, reason: 'no-context', closePages: [], keepReason: '账号浏览器已不存在。', browserReleaseResult: 'no-context'};
+      return false;
+    }
+    const classification = classifyContextPages(context, task);
+    if (!classification) return false;
+    let decision;
+    if (hasDraft(accountId)) decision = {close: false, reason: 'needs-review', closePages: [...classification.ownPages], keepReason: '同账号有待核查草稿，保留浏览器；仅关闭建专页标签页。'};
+    else if (queue.status().runningTasks.some(t => t.taskId !== task.id && (t.accountIds || []).includes(accountId))) decision = {close: false, reason: 'other-running-task', closePages: [...classification.ownPages], keepReason: '同账号还有其他正在运行的任务，保留浏览器；仅关闭建专页标签页。'};
+    else decision = decideClosePages(classification);
+    task.autoCloseDecision = {close: decision.close, reason: decision.reason, closePages: (decision.closePages || []).map(pageUrlOf), keepReason: decision.keepReason, browserReleaseResult: decision.close ? 'closing' : 'kept:' + String(decision.reason || 'unknown')};
+    if (!decision.close) {
+      if (decision.closePages.length) await closeTaskPages(decision.closePages, {task, accountId, phase: 'auto-close-create-page-browser'});
+      task.autoClosedBrowser = false;
+      logger?.info('建专页后保留浏览器', JSON.stringify({taskId: task.id, accountId, reason: decision.reason, keepReason: decision.keepReason, sourceFile: 'src/main/browser.cjs', sourceFunction: 'maybeCloseCreatePageBrowser'}));
+      return false;
+    }
+    const ok = await applyCloseDecision(task, accountId, context, decision, {phase: 'auto-close-create-page-browser', failureEvent: '建专页后关闭浏览器失败'});
+    if (ok) logger?.info('建专页完成后自动关闭浏览器', JSON.stringify({taskId: task.id, accountId}));
+    return ok;
+  }
+
   // ---- V8.1.30: 个人号养号中心浏览器执行引擎（浏览养号 + 个人身份发帖） ----
   function updateNurtureStat(accountId, delta = {}) {
     if (!accountId) return;
@@ -9061,7 +9090,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             });
           } finally {
             if (!res?.needsManual) {
-              await maybeAutoClosePostBrowser(task).catch(() => {});
+              await step(task, page, res?.ok ? '专页创建完成，正在自动关闭浏览器…' : '建页结束，正在自动关闭浏览器…').catch(() => {});
+              await maybeCloseCreatePageBrowser(task).catch(() => {});
             }
           }
           task.pageCreateResult = { ...(res || { ok: false, code: 'unknown', message: '建页未返回结果' }), avatarMediaId };

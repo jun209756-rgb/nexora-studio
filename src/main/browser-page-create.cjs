@@ -16,6 +16,19 @@ const YOUR_PAGES_URL = 'https://www.facebook.com/pages/?category=your_pages';
 const RATE_LIMIT_RE = /you have created too many pages|created too many pages recently|too many pages|can['’]t create page|can['’]t create new pages|cannot create (?:a )?page|最近创建的公共主页过多|创建的公共主页过多|无法创建公共主页|无法创建新的公共主页|目前无法创建|此时无法创建|建立太多粉絲專頁|建立的粉絲專頁過多|你暂时无法使用此功能|你暫時無法使用此功能|temporarily blocked|action blocked|cannot create a page right now|目前无法创建公共主页/i;
 const VERIFICATION_RE = /checkpoint|two_step_verification|captcha|security check|安全验证|安全檢查|验证身份|驗證身份|确认你的身份|確認你的身分|人机验证|人機驗證|confirm your identity|we suspended your account/i;
 const NAME_ERROR_RE = /名称无效|名稱無效|invalid.*name|name.*isn['’]t allowed|cannot use this name|不能使用此名称|建议使用|建議使用|please enter a valid name|输入有效的公共主页名称/i;
+const WIZARD_EXPLICIT_RE = /你的公共主页已创建|你的公共主頁已建立|你的粉絲專頁已建立|公共主页已创建|粉絲專頁已建立|your page (?:was|has been) created|page created|选择公共主页类型|選擇粉絲專頁類型|choose (?:your|a) page type|select page type|把\s*whatsapp\s*绑定到|关联\s*whatsapp|連結\s*whatsapp|connect whatsapp|link whatsapp|完成公共主页设置|完成粉絲專頁設定|自定义公共主页|自定义你的公共主页|自訂粉絲專頁|添加头像|新增大頭貼照|add profile picture|添加封面照片|新增封面相片|add cover photo|finish setting up|customize your page|build your page audience|stay informed about your page|邀请好友|邀請朋友|invite friends|联系信息|聯絡資料|公共主页健康度|page health/i;
+const WIZARD_BUTTON_TEXT_RE = /(?:^|[\s\n])(?:下一页|下一頁|下一步|繼續|完成|跳过|略過|next|continue|skip|done|finish)(?:$|[\s\n])/i;
+const STEP1_REQUIRED_RE = /创建公共主页.*必填|公共主页名称.*必填|create a page.*required/i;
+const PAGE_TYPE_STEP_RE = /选择公共主页类型|選擇粉絲專頁類型|choose (?:your|a) page type|select page type/i;
+
+function isWizardStep2Surface(surface = {}) {
+  const body = String(surface?.bodyText || '');
+  const url = String(surface?.url || '');
+  if (!/\/pages\/creation/i.test(url) && /facebook\.com\//i.test(url)) return true;
+  if (WIZARD_EXPLICIT_RE.test(body) && !STEP1_REQUIRED_RE.test(body)) return true;
+  if (WIZARD_BUTTON_TEXT_RE.test(body) && !STEP1_REQUIRED_RE.test(body) && !/选择公共主页名称|choose a page name|公共主页名称（必填）|page name \(required\)/i.test(body)) return true;
+  return false;
+}
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
@@ -320,13 +333,36 @@ async function clickButtonByLabels(page, patterns, { requireEnabled = true } = {
       const match = buttons.find(b => re.test(b.text) && (!requireEnabled || !b.disabled));
       if (match) {
         match.el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const rect = match.el.getBoundingClientRect();
         match.el.click();
-        return { clicked: true, text: match.text };
+        return { clicked: true, text: match.text, btnX: Math.round(rect.left + rect.width / 2), btnY: Math.round(rect.top + rect.height / 2) };
       }
     }
     const disabledMatch = buttons.find(b => regexes.some(re => re.test(b.text)) && b.disabled);
     return { clicked: false, disabledText: disabledMatch ? disabledMatch.text : '' };
   }, { patternSources: patterns.map(r => r.source), requireEnabled }).catch(() => ({ clicked: false, disabledText: '' }));
+}
+
+async function ensurePageTypeSelected(page) {
+  return page.evaluate(() => {
+    /*ENSURE_PAGE_TYPE*/
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 8 || r.height < 8) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const checked = [...document.querySelectorAll('input[type="radio"]:checked, [role="radio"][aria-checked="true"]')].find(isVis);
+    if (checked) return { ok: true, already: true };
+    const candidates = [...document.querySelectorAll('[role="radio"], label, [role="button"], div[tabindex="0"]')].filter(isVis);
+    const prefer = candidates.find(el => /(?:^|\n|\s)(?:创作者|創作者|creator)(?:$|\n|\s)/i.test(String(el.innerText || el.getAttribute('aria-label') || '').trim()));
+    const target = prefer || candidates.find(el => el.matches('[role="radio"]')) || document.querySelector('input[type="radio"]');
+    if (!target) return { ok: false };
+    target.scrollIntoView({ block: 'center', behavior: 'instant' });
+    target.click();
+    return { ok: true, clicked: true };
+  }).catch(() => ({ ok: false }));
 }
 
 async function uploadWizardImage(page, { filePath, buttonPatterns, inputIndex = 0, label = '图片' }) {
@@ -393,10 +429,12 @@ async function findNewlyCreatedPageInYourPages(page, pageName, personalId, { exa
       for (const a of links) {
         const href = String(a.href || '');
         const txt = String(a.innerText || a.getAttribute('aria-label') || '').trim();
-        if (!txt || txt.toLowerCase() !== wanted) continue;
+        const firstLine = txt.split(/\r?\n/)[0].trim();
+        if (!txt || (txt.toLowerCase() !== wanted && firstLine.toLowerCase() !== wanted)) continue;
         if (!/facebook\.com\//i.test(href)) continue;
+        if (/\/pages\/|\/groups\/|\/friends|\/watch|\/marketplace|\/notifications|\/settings/i.test(href)) continue;
         if (personal && href.includes(personal)) continue;
-        return { href, text: txt };
+        return { href, text: firstLine || txt };
       }
       if (exact) return null;
       for (const a of links) {
@@ -569,10 +607,8 @@ async function createFacebookPageInBrowser({
       capturedUrl = canonicalPageUrl({ pageId: foundId, url: surface.url, canonical: surface.canonical });
     }
 
-    const onWizardStep2Plus = /完成公共主页设置|自定义公共主页|自定义你的公共主页|添加头像|添加封面照片|关联 WhatsApp|finish setting up|customize your page|add profile picture|add cover photo|connect whatsapp|build your page audience|stay informed about your page|下一步|繼續|完成/i.test(surface.bodyText)
-      && !/创建公共主页.*必填|create a page.*required/i.test(surface.bodyText);
-    const leftCreationRoute = !/\/pages\/creation/i.test(surface.url) && /facebook\.com\//i.test(surface.url);
-    if (onWizardStep2Plus || leftCreationRoute || (capturedPageId && nowCookie && nowCookie !== personalId)) {
+    const onWizardStep2Plus = isWizardStep2Surface(surface);
+    if (onWizardStep2Plus || (capturedPageId && nowCookie && nowCookie !== personalId)) {
       createdConfirmed = true;
       break;
     }
@@ -581,16 +617,27 @@ async function createFacebookPageInBrowser({
   if (!createdConfirmed) {
     const finalCheck = classifyPageCreateFailureText(surface.alerts + '\n' + surface.bodyText, surface.url);
     if (finalCheck) return { ok: false, ...finalCheck };
-    return { ok: false, code: 'create-timeout', message: '点击创建专页后 25 秒内未收到 Facebook 建页成功确认，请人工检查该账号窗口。' };
+    // 兜底核对：即使 Facebook 换了全新提示文案，如果“你的公共主页”里已经能看到该专页，也直接认领成功。
+    const fallbackFound = await findNewlyCreatedPageInYourPages(page, pageName, personalId, { exact: true });
+    if (fallbackFound?.pageId || fallbackFound?.url) {
+      createdConfirmed = true;
+      if (fallbackFound.pageId) capturedPageId = fallbackFound.pageId;
+      if (fallbackFound.url) capturedUrl = canonicalPageUrl({ pageId: capturedPageId, url: fallbackFound.url }) || fallbackFound.url;
+    } else {
+      return { ok: false, code: 'create-timeout', message: '点击创建专页后 25 秒内未收到 Facebook 建页成功确认，请人工检查该账号窗口。' };
+    }
   }
 
   await step(task, page, '专页主体已创建，正在自动完成头像/封面上传与向导设置…');
 
-  // 8. 逐步走完建页向导：遇到头像/封面页就上传表格里的图片，其余联系信息/WhatsApp/邀请好友自动跳过或下一步，最后点「完成」
+  // 8. 逐步走完建页向导：遇到类型选择（商企/创作者）点下一页，遇到头像/封面上传图片，其余 WhatsApp/联系信息/邀请好友自动跳过或下一步，最后点「完成」
   let avatarUploaded = false;
   let coverUploaded = false;
   let wizardStepsCompleted = 0;
-  for (let w = 0; w < 8; w++) {
+  let lastSig = '';
+  let lastBtn = null;
+  let stalledClicks = 0;
+  for (let w = 0; w < 12; w++) {
     await sleep(1400);
     surface = await readPageSurface(page);
     const nowCookie = String((await identityCookieId(context).catch(() => '')) || '').trim();
@@ -610,6 +657,29 @@ async function createFacebookPageInBrowser({
     // 检查是否已离开建页向导并进入新建好的专页主页
     if (!/\/pages\/creation/i.test(surface.url) && (capturedPageId || profileKey(surface.url))) {
       break;
+    }
+
+    const curSig = surface.url + '|' + String(surface.bodyText || '').replace(/\s+/g, ' ').slice(0, 350);
+    if (w > 0 && curSig === lastSig) {
+      stalledClicks++;
+      if (stalledClicks === 1 && lastBtn && lastBtn.btnX > 0 && lastBtn.btnY > 0 && page.mouse?.click) {
+        await step(task, page, `建页向导用鼠标点击「${lastBtn.text || '继续'}」…`);
+        await page.mouse.move?.(lastBtn.btnX, lastBtn.btnY).catch(() => {});
+        await sleep(120);
+        await page.mouse.click(lastBtn.btnX, lastBtn.btnY).catch(() => {});
+        continue;
+      }
+      if (stalledClicks >= 2) break;
+    } else {
+      stalledClicks = 0;
+      lastSig = curSig;
+      lastBtn = null;
+    }
+
+    const isPageTypeStep = PAGE_TYPE_STEP_RE.test(surface.bodyText);
+    if (isPageTypeStep) {
+      const sel = await ensurePageTypeSelected(page);
+      if (sel?.clicked) await sleep(450);
     }
 
     const hasAvatarStep = /添加头像|新增大頭貼照|add profile picture|添加封面照片|新增封面相片|add cover photo/i.test(surface.bodyText);
@@ -638,28 +708,33 @@ async function createFacebookPageInBrowser({
       }
     }
 
-    // 优先点「完成 / Done」
-    const doneClick = await clickButtonByLabels(page, [/^完成$/, /^done$/i, /^finish$/i], { requireEnabled: true });
+    // 优先点「完成 / Done / 前往公共主页」
+    const doneClick = await clickButtonByLabels(page, [/^完成$/, /^完成设置$/, /^完成設定$/, /^保存并完成$/, /^前往公共主页$/, /^前往粉絲專頁$/, /^查看公共主页$/, /^done$/i, /^finish$/i, /^go to page$/i], { requireEnabled: true });
     if (doneClick.clicked) {
       wizardStepsCompleted++;
+      await step(task, page, `建页向导点击「${doneClick.text}」，正在完成创建…`);
       await sleep(2500);
       break;
     }
 
-    // WhatsApp 或邀请好友页优先点「跳过 / Skip」
-    const isSkipPreferred = /whatsapp|邀请好友|邀請朋友|invite friends|连接 whatsapp|連結 whatsapp/i.test(surface.bodyText);
+    // WhatsApp 或邀请好友页优先点「跳过 / Skip」（排除“选择公共主页类型”的面包屑干扰）
+    const isSkipPreferred = !isPageTypeStep && !hasAvatarStep && /whatsapp|邀请好友|邀請朋友|invite friends|连接 whatsapp|連結 whatsapp/i.test(surface.bodyText);
     if (isSkipPreferred) {
-      const skipClick = await clickButtonByLabels(page, [/^跳过$/, /^略過$/, /^skip$/i, /^以后再说$/, /^not now$/i], { requireEnabled: true });
+      const skipClick = await clickButtonByLabels(page, [/^跳过$/, /^略過$/, /^跳过此步$/, /^skip$/i, /^以后再说$/, /^稍后再说$/, /^稍後再說$/, /^暂不绑定$/, /^暫不連結$/, /^not now$/i], { requireEnabled: true });
       if (skipClick.clicked) {
         wizardStepsCompleted++;
+        lastBtn = skipClick;
+        await step(task, page, `建页向导第 ${wizardStepsCompleted} 步：点击「${skipClick.text}」…`);
         continue;
       }
     }
 
-    // 常规推进：「下一步 / 继续 / Next / Continue」
-    const nextClick = await clickButtonByLabels(page, [/^下一步$/, /^继续$/, /^繼續$/, /^next$/i, /^continue$/i, /^跳过$/, /^skip$/i], { requireEnabled: true });
+    // 常规推进：「下一页 / 下一步 / 继续 / Next / Continue / 跳过」
+    const nextClick = await clickButtonByLabels(page, [/^下一页$/, /^下一頁$/, /^下一步$/, /^继续$/, /^繼續$/, /^保存并继续$/, /^next$/i, /^continue$/i, /^跳过$/, /^略過$/, /^skip$/i, /^以后再说$/, /^not now$/i], { requireEnabled: true });
     if (nextClick.clicked) {
       wizardStepsCompleted++;
+      lastBtn = nextClick;
+      await step(task, page, `建页向导第 ${wizardStepsCompleted} 步：点击「${nextClick.text}」…`);
       continue;
     }
     break;
@@ -682,7 +757,11 @@ async function createFacebookPageInBrowser({
 
   if (!capturedPageId) {
     await step(task, page, '正在从「你的公共主页」列表核对新专页 ID 与链接…');
-    const found = await findNewlyCreatedPageInYourPages(page, pageName, personalId);
+    let found = await findNewlyCreatedPageInYourPages(page, pageName, personalId);
+    if (!found) {
+      await sleep(3000);
+      found = await findNewlyCreatedPageInYourPages(page, pageName, personalId);
+    }
     if (found) {
       if (found.pageId) capturedPageId = found.pageId;
       if (found.url) capturedUrl = canonicalPageUrl({ pageId: capturedPageId, url: found.url }) || found.url;
@@ -736,6 +815,7 @@ module.exports = {
   PAGE_CREATION_URL,
   YOUR_PAGES_URL,
   classifyPageCreateFailureText,
+  isWizardStep2Surface,
   extractNumericPageIdFromHtmlOrUrl,
   canonicalPageUrl,
   createFacebookPageInBrowser,

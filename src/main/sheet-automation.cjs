@@ -1350,7 +1350,7 @@ function createSheetAutomation({
       // V8.1.70: Facebook 说“你目前无法创建公共主页 / 创建过多 / 要验证”—— 这是账号的问题，不是专页名的问题：
       // 暂停这个账号，并自动换同一批里别的可用账号重试（失败过的账号不会再被选回来）。
       let altAcc = null;
-      if ((isRateLimited || isNeedsManual) && job.accountId) {
+      if ((isRateLimited || (isNeedsManual && text(res?.code) !== 'page-id-not-captured')) && job.accountId) {
         const allowed = (job.poolAccountIds || []).length ? new Set(job.poolAccountIds) : null;
         const pool = { ...full, accounts: allowed ? full.accounts.filter(a => allowed.has(a.id)) : full.accounts };
         altAcc = pickAutoAccount(pool, auto, [], [...(job.failedAccounts || []), job.accountId]);
