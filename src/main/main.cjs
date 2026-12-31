@@ -30,6 +30,7 @@ const {createNurtureScheduler, parseNurturePostsImport, pickRandomNurturePost, n
 const {createSheetAutomation, pageCreateTemplateCSV, autoPostTemplateCSV} = require('./sheet-automation.cjs');
 const {createPostEditScheduler} = require('./post-edits.cjs');
 const {createMusePoolService} = require('./muse-pool.cjs');
+const {inCollectRange} = require('./background-collect.cjs');
 const {planBatchPosts, planOwnPostsBatch} = require('./batch-post.cjs');
 const {summarizeBatch, buildReceiptRows, BUCKET_LABELS} = require('./batch-summary.cjs');
 const {createUpdater, verifyAllowedGitHubUrl} = require('./updater.cjs');
@@ -64,7 +65,7 @@ app.setAppUserModelId('com.musepublish.desktop.v7');
 if(argv.includes('--muse-headless')){app.commandLine.appendSwitch('ozone-platform','headless');app.disableHardwareAcceleration();}
 protocol.registerSchemesAsPrivileged([{scheme:'muse',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const dataDir=path.join(userData,'data');
-let vault,store,domain,media,google,ai,musePool,browser,scheduler,nurtureScheduler,sheetAutomation,postEditScheduler,backups,imageTools,updater,mainWindow,pickerWindow,closing=false,restoring=false,changeTimer,autoUpdateTimer=null,autoUpdateInterval=null,fatalShowing=false,tray=null,sleepBlockerId=null,trayTimer=null;
+let vault,store,domain,media,google,ai,musePool,browser,scheduler,nurtureScheduler,sheetAutomation,postEditScheduler,backups,imageTools,updater,mainWindow,pickerWindow,closing=false,restoring=false,changeTimer,autoUpdateTimer=null,autoUpdateInterval=null,autoCollectInterval=null,fatalShowing=false,tray=null,sleepBlockerId=null,trayTimer=null;
 const AUTO_UPDATE_INITIAL_DELAY_MS=5000;
 const AUTO_UPDATE_POLL_INTERVAL_MS=30*60*1000;
 const operations=new Set();
@@ -424,6 +425,7 @@ async function dispatch(method,p){
     case 'posts:set-flags':return domain.setPostFlags(p||{});
     case 'posts:set-pinned-comment':return domain.setPostPinnedComment(p||{});
     case 'post-edits:create':return postEditScheduler.createEdits(p||{});
+    case 'post-edits:update':return postEditScheduler.updateEdit(p||{});
     case 'post-edits:cancel':return postEditScheduler.cancelEdit(p.id);
     case 'post-edits:run-now':return postEditScheduler.runNow(p.id);
     case 'post-edits:delete':return postEditScheduler.deleteEdit(p.id);
@@ -838,7 +840,12 @@ async function dispatch(method,p){
     case 'background:resolve':return operation('background',()=>media.resolveBackground(String(p.id)));
     case 'background:catalog':return media.backgroundCatalog(p);
     case 'background:open-picker':await openPicker();return{opened:true};
-    case 'collect:start':return browser.collect(p.accountId,p.recordIds,p.options||{});
+    case 'collect:start':{
+      const accTargets=Array.isArray(p.accountIds)&&p.accountIds.length?p.accountIds:p.accountId;
+      const sNow=store.read().settings||{};
+      const opts={...(p.options||{}),silent:p.options?.silent!==undefined?Boolean(p.options.silent):Boolean(sNow.collectSilent)};
+      return browser.collect(accTargets,p.recordIds,opts);
+    }
     // V8.1.12 B 路：独立采集测试改走账号浏览器（复用 browser.cjs
     // collectViaBrowser 的单条逻辑，dryRun 只读不写库）。账号必选，
     // 未选时返回明确失败，不静默跳过。失败时 likes/comments/shares
@@ -1240,7 +1247,7 @@ async function runSmoke(win){
   }catch(error){report.error=safeMessage(error);atomicWriteFile(smokeReport,Buffer.from(JSON.stringify(report,null,2)));logger.error('smoke failure',error);await shutdown(1);}
 }
 async function shutdown(code=0){
-  if(closing)return;closing=true;clearTimeout(changeTimer);clearTimeout(autoUpdateTimer);autoUpdateTimer=null;if(autoUpdateInterval){clearInterval(autoUpdateInterval);autoUpdateInterval=null;}updater?.close();scheduler?.close();nurtureScheduler?.close();sheetAutomation?.close();postEditScheduler?.close();musePool?.close();
+  if(closing)return;closing=true;clearTimeout(changeTimer);clearTimeout(autoUpdateTimer);autoUpdateTimer=null;if(autoUpdateInterval){clearInterval(autoUpdateInterval);autoUpdateInterval=null;}if(autoCollectInterval){clearInterval(autoCollectInterval);autoCollectInterval=null;}updater?.close();scheduler?.close();nurtureScheduler?.close();sheetAutomation?.close();postEditScheduler?.close();musePool?.close();
   if(trayTimer){clearInterval(trayTimer);trayTimer=null;}
   try{if(tray&&!tray.isDestroyed())tray.destroy();}catch(error){logger.error('shutdown tray',error);}
   tray=null;
@@ -1322,6 +1329,32 @@ else{
     // 倒计时每 30 秒刷新一次（菜单本身在每次工作区变化时重建）。
     createTray();applyLoginItem(store.read().settings);evaluateSleepBlocker();
     trayTimer=setInterval(()=>updateTray(),30000);trayTimer.unref?.();
+    // V8.1.79: 自动定时采集最近 N 天专页帖文（支持多选账号轮询 + 静默无弹窗采集）
+    const tickAutoCollect=()=>{
+      try{
+        if(closing||!store||!browser)return;
+        const sNow=store.read();
+        const st=sNow?.settings||{};
+        if(st.autoCollectEnabled!==true)return;
+        const activeCollect=allTasks().some(t=>['collect','metrics'].includes(t.type)&&['queued','running'].includes(t.status));
+        if(activeCollect)return;
+        const intervalMin=Math.max(10,Math.min(1440,Number(st.autoCollectIntervalMinutes)||60));
+        const lastMs=Date.parse(String(st.autoCollectLastRunAt||''));
+        if(Number.isFinite(lastMs)&&Date.now()-lastMs<intervalMin*60000)return;
+        const validIds=new Set((sNow.accounts||[]).map(a=>String(a.id)));
+        const chosenAccounts=(Array.isArray(st.collectAccounts)&&st.collectAccounts.length?st.collectAccounts:[st.collector]).map(x=>String(x||'').trim()).filter(id=>id&&validIds.has(id));
+        if(!chosenAccounts.length)return;
+        const days=Math.max(1,Math.min(90,Number(st.autoCollectDays)||7));
+        const tz=st.timezone||'Europe/Athens';
+        const dueRecs=(sNow.records||[]).filter(r=>r&&r.link&&domainModule.isPagePublishRecord(r,sNow)&&inCollectRange(r.published,days===1?'today':String(days),tz));
+        if(!dueRecs.length)return;
+        const nowIso=new Date().toISOString();
+        store.update('记录自动定时采集时间',s=>{s.settings.autoCollectLastRunAt=nowIso;});
+        browser.collect(chosenAccounts,dueRecs.map(r=>r.id),{range:days===1?'today':String(days),silent:st.collectSilent===true,auto:true});
+        logger.info('自动定时采集已触发',JSON.stringify({accounts:chosenAccounts.length,records:dueRecs.length,days,intervalMin,silent:st.collectSilent===true}));
+      }catch(e){logger.warn('auto-collect:tick',String(e?.message||e));}
+    };
+    if(!smoke){autoCollectInterval=setInterval(tickAutoCollect,60000);autoCollectInterval.unref?.();}
     if(!smoke&&app.isPackaged&&process.env.MUSE_DISABLE_AUTO_UPDATE!=='1'){
       autoUpdateTimer=setTimeout(triggerAutoUpdateCheck,AUTO_UPDATE_INITIAL_DELAY_MS);
       autoUpdateTimer.unref?.();

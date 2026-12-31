@@ -64,29 +64,48 @@ function firstNonNull(...items) { for (const x of items) if (x != null) return x
 
 function extractViewsFromObject(obj) {
   if (!obj || typeof obj !== 'object') return null;
+  const parseTextViews = raw => {
+    if (typeof raw !== 'string') return null;
+    const m = raw.match(/(\d[\d,.\s]*[kKmMbB千万億亿]?)/);
+    return m ? numberValue(m[1]) : null;
+  };
   return firstNonNull(
     numberValue(obj.play_count),
     numberValue(deepGet(obj, 'play_count', 'count')),
     numberValue(obj.fb_reel_play_count),
     numberValue(deepGet(obj, 'fb_reel_play_count', 'count')),
+    numberValue(obj.reel_play_count),
+    numberValue(deepGet(obj, 'reel_play_count', 'count')),
+    numberValue(obj.video_play_count),
+    numberValue(obj.total_play_count),
     numberValue(obj.play_count_reduced),
     numberValue(obj.video_view_count),
     numberValue(deepGet(obj, 'video_view_count', 'count')),
     numberValue(obj.video_view_count_reduced),
+    numberValue(obj.view_count_reduced),
     numberValue(obj.unified_play_count),
     numberValue(obj.view_count),
     numberValue(obj.views_count),
     numberValue(obj.playCount),
     numberValue(obj.viewCount),
+    parseTextViews(obj.play_count_text),
+    parseTextViews(obj.video_view_count_text),
+    parseTextViews(obj.views_text),
     numberValue(deepGet(obj, 'video', 'play_count')),
     numberValue(deepGet(obj, 'video', 'video_view_count')),
     numberValue(deepGet(obj, 'video', 'play_count_reduced')),
+    numberValue(deepGet(obj, 'video', 'video_view_count_reduced')),
     numberValue(deepGet(obj, 'playback_video', 'play_count')),
     numberValue(deepGet(obj, 'playback_video', 'video_view_count')),
+    numberValue(deepGet(obj, 'playback_video', 'play_count_reduced')),
     numberValue(deepGet(obj, 'short_form_video_context', 'play_count')),
     numberValue(deepGet(obj, 'short_form_video_context', 'video', 'play_count')),
     numberValue(deepGet(obj, 'short_form_video_context', 'video', 'video_view_count')),
-    numberValue(deepGet(obj, 'short_form_video_context', 'playback_video', 'play_count'))
+    numberValue(deepGet(obj, 'short_form_video_context', 'video', 'play_count_reduced')),
+    numberValue(deepGet(obj, 'short_form_video_context', 'playback_video', 'play_count')),
+    numberValue(deepGet(obj, 'short_form_video_context', 'playback_video', 'video_view_count')),
+    numberValue(deepGet(obj, 'creation_story', 'short_form_video_context', 'video', 'play_count')),
+    numberValue(deepGet(obj, 'creation_story', 'short_form_video_context', 'playback_video', 'play_count'))
   );
 }
 function extractViewsFromAncestors(ancestors) {
@@ -359,7 +378,7 @@ class FacebookHTMLParser {
     while ((m = re.exec(String(html || '')))) scripts.push(m[1]);
     this.scriptCount = scripts.length;
     for (const raw of scripts) {
-      if (!/(comet_ufi_summary_and_actions_renderer|fb_reel_react_button|share_count_reduced|reaction_count|unified_reactors|ufi_renderer|creation_time|publish_time|play_count|video_view_count)/.test(raw)) continue;
+      if (!/(comet_ufi_summary_and_actions_renderer|fb_reel_react_button|share_count_reduced|reaction_count|unified_reactors|ufi_renderer|creation_time|publish_time|play_count|video_view_count|reel_play_count|video_play_count|playCount|viewCount|views_count)/.test(raw)) continue;
       let data = null;
       try { data = JSON.parse(raw); } catch { continue; }
       if (data != null) this.walkJson(data, 'json');

@@ -35,26 +35,21 @@ test('V8.1.11 insights: clicking a thumbnail opens the full original image / vid
   assert.ok(SRC.includes('打开实际帖子（查看原图 / 播放视频）'), 'detail must link the real post for full image / video');
 });
 
-test('V8.1.12 insights: single-post test uses the account browser, needs an account, shows module/status/time/trio', () => {
-  assert.ok(SRC.includes("perform('collect:test-single'"), 'test button must call collect:test-single');
-  assert.ok(SRC.includes("accountId:collector"), 'test must pass the selected account');
+test('V8.1.12 / V8.1.79 insights: legacy Python env & standalone single-post test block removed cleanly', () => {
   assert.ok(!SRC.includes("perform('collect:env-check'"), 'env-check IPC is deleted');
   assert.ok(!SRC.includes('检测 Python 环境'), 'Python env detection button is deleted');
   assert.ok(!SRC.includes('Python 进程退出状态'), 'Python exit status must not be shown');
-  for (const field of ['采集模块', 'HTTP 状态码', '最终页面', '重定向', '匹配方式', '实际采集耗时', '失败原因']) {
-    assert.ok(SRC.includes(field), `test result panel must show: ${field}`);
-  }
-  assert.ok(SRC.includes('用上方①选择的采集账号的浏览器读取'), 'test must say it uses the account browser');
+  assert.ok(!SRC.includes('独立采集测试'), 'V8.1.79 removed standalone single-post test block as requested');
 });
 
-test('V8.1.12 insights: batch collect is account-browser only and the account is required', () => {
+test('V8.1.12 / V8.1.79 insights: batch collect is account-browser only, supports multi-account avatars and requires an account', () => {
   assert.ok(SRC.includes('账号浏览器采集'), 'console must say account-browser collect');
-  assert.ok(SRC.includes('请选择采集账号'), 'no-account option must prompt to pick an account');
+  assert.ok(SRC.includes('选择采集账号'), 'account picker must be shown');
+  assert.ok(SRC.includes('collect-acc-chip'), 'V8.1.79 renders multi-select account chips with avatars');
   assert.ok(!SRC.includes('后台匿名'), 'no background-anonymous copy may remain');
   assert.ok(!SRC.includes('BACKGROUND FIRST'), 'no background-first eyebrow may remain');
   assert.ok(!SRC.includes('backgroundCollect'), 'Insights must not read backgroundCollect');
-  assert.ok(SRC.includes("notify('请先选择用于采集的 Facebook 账号。'"), 'starting without an account must prompt');
-  assert.ok(SRC.includes('浏览器已关闭时会自动重新打开并登录'), 'console must say a closed browser reopens');
+  assert.ok(SRC.includes("notify('请先勾选至少一个用于采集的 Facebook 账号。'"), 'starting without an account must prompt');
 });
 
 test('V8.1.11 insights: batch collect and single-row collect are still wired', () => {

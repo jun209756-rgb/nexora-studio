@@ -174,6 +174,52 @@ function createPostEditScheduler({
     return { deleted: eid };
   }
 
+  // V8.1.79: 支持直接编辑某条改帖记录的文案与定时时间（可同时改状态为待定时或立即执行）
+  function updateEdit({ id = '', newCaption = undefined, scheduledAt = undefined, runImmediately = false } = {}) {
+    const eid = text(id);
+    if (!eid) throw new Error('请指定要编辑的改帖记录。');
+    let updated = null;
+    const nowMs = clock();
+    const nowIso = new Date(nowMs).toISOString();
+    store.update('编辑改帖记录', s => {
+      if (!Array.isArray(s.postEdits)) s.postEdits = [];
+      const row = s.postEdits.find(e => e.id === eid);
+      if (!row) throw new Error('改帖记录不存在。');
+      if (row.status === 'running') throw new Error('该改帖正在执行中，暂不能修改。');
+      if (newCaption !== undefined) {
+        const cap = String(newCaption ?? '');
+        if (cap.length > 20000) throw new Error('改帖文案过长（最多 20000 字）。');
+        if (row.editKind !== 'auto_rule' && !cap.trim()) throw new Error('改帖文案不能为空。');
+        row.newCaption = cap;
+        if (cap.trim() && row.editKind === 'auto_rule') {
+          // 用户明确指定了固定文案后转为手动固定文案执行，避免到期时被随机文案覆盖
+          row.editKind = 'manual';
+          row.triggerSummary = '已人工修改为指定改帖文案';
+        }
+      }
+      if (runImmediately) {
+        if (row.status === 'succeeded') throw new Error('该改帖已完成；如需再次修改请点「改帖」新建一条。');
+        row.mode = 'now';
+        row.status = 'queued';
+        row.scheduledAt = nowIso;
+        row.error = '';
+      } else if (scheduledAt !== undefined && String(scheduledAt || '').trim()) {
+        const parsed = Date.parse(String(scheduledAt));
+        if (!Number.isFinite(parsed)) throw new Error('请选择有效的定时改帖时间。');
+        row.scheduledAt = new Date(parsed).toISOString();
+        if (row.status !== 'succeeded') {
+          row.mode = 'scheduled';
+          row.status = parsed <= nowMs ? 'queued' : 'scheduled';
+          row.error = '';
+        }
+      }
+      updated = { ...row };
+    });
+    emit();
+    if (updated?.status === 'queued') setImmediate(() => { if (!closed) tick().catch(() => {}); });
+    return updated;
+  }
+
   async function tick() {
     if (ticking || closed || !store || !browser || typeof browser.editPost !== 'function') return { dispatched: 0 };
     ticking = true;
@@ -408,6 +454,11 @@ function createPostEditScheduler({
               promoCtaText: cfg.promoCtaText,
               promoCtaPosition: cfg.promoCtaPosition,
               stopAfterThreshold: cfg.stopAfterThreshold,
+              hotGuardEnabled: cfg.hotGuardEnabled,
+              hotGuardWindowHours: cfg.hotGuardWindowHours,
+              hotGuardMetric: cfg.hotGuardMetric,
+              hotGuardThreshold: cfg.hotGuardThreshold,
+              hotGuardCheckRate: cfg.hotGuardCheckRate,
               captionStrategy: cfg.captionStrategy,
               emojiMinCount: cfg.emojiMinCount,
               emojiMaxCount: cfg.emojiMaxCount,
@@ -466,6 +517,7 @@ function createPostEditScheduler({
 
   return {
     createEdits,
+    updateEdit,
     cancelEdit,
     runNow,
     deleteEdit,

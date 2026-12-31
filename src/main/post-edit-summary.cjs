@@ -7,6 +7,7 @@ const EDIT_STATUS_LABELS = {
   queued: '排队改帖中',
   running: '正在改帖',
   succeeded: '已改帖',
+  skipped: '跑量暂不改',
   failed: '改帖失败',
   canceled: '已取消',
 };
@@ -35,7 +36,7 @@ function normalizePostEdit(raw = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const status = EDIT_STATUSES.includes(r.status) ? r.status : 'scheduled';
   const editKind = r.editKind === 'auto_rule' ? 'auto_rule' : 'manual';
-  const triggeredAction = ['emoji_adjust', 'caption_emoji_combo', 'promo_cta'].includes(r.triggeredAction) ? r.triggeredAction : '';
+  const triggeredAction = ['emoji_adjust', 'caption_emoji_combo', 'promo_cta', 'promo_emoji_adjust', 'hot_skip'].includes(r.triggeredAction) ? r.triggeredAction : '';
   const rawRound = Number(r.roundIndex);
   const rawTotal = Number(r.totalRounds);
   const rawOffset = Number(r.offsetMinutes);

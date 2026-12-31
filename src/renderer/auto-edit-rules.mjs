@@ -14,6 +14,7 @@ export const {
   normalizeAutoEditConfig,
   formatOffsetLabel,
   buildSmartRandomCaption,
+  checkHotPostVelocity,
   evaluateAutoEditDecision,
   previewAutoEditSequence,
 } = rules;

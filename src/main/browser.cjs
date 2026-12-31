@@ -1987,18 +1987,21 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       return false;
     }
   }
-  async function contextFor(id, {allowDraft = false, excludingJob = '', bypassCap = false} = {}) {
+  async function contextFor(id, {allowDraft = false, excludingJob = '', bypassCap = false, headlessOverride = null} = {}) {
     checkCanceled({}); const acc = account(id);
     cancelDelayedAutoClose(id, 'context-reused');
     const generation = generations.get(id) || 0;
     if (!allowDraft && hasDraft(id, excludingJob)) throw new UserActionError('这个账号有待确认的发布任务。请先回填链接、核查或取消任务，避免覆盖正在编辑的草稿。');
-    const wantHeadless = state().settings.showBrowserWindow === false;
+    const wantHeadless = typeof headlessOverride === 'boolean' ? headlessOverride : (state().settings.showBrowserWindow === false);
     const existing = contexts.get(id);
     if (existing) {
       let alive = false;
       try { existing.pages(); alive = !isContextClosed(existing); } catch { alive = false; }
       const existingHeadless = contextHeadless.get(id);
-      if (alive && existingHeadless !== undefined && existingHeadless !== wantHeadless) {
+      // 静默采集（headlessOverride === true）若遇到账号已打开的可见窗口，复用该窗口但不抢焦点、绝不关闭用户窗口；
+      // 其余模式切换（例如需要可见窗口但现存是无头窗口，或全局设置切换）才重启切换模式。
+      const keepVisibleForSilent = headlessOverride === true && existingHeadless === false;
+      if (alive && !keepVisibleForSilent && existingHeadless !== undefined && existingHeadless !== wantHeadless) {
         // V8.1.53: 浏览器“显示/隐藏窗口”设置已切换（如之前后台无头启动、现已重新开启可见窗口），
         // 无法把已启动的无头 Chromium 直接变可见，必须先关闭旧模式窗口再按新模式重新启动！
         logger?.info('浏览器显示模式已切换，正在关闭旧模式窗口并按新模式重新启动', JSON.stringify({accountId: id, previousHeadless: existingHeadless, wantHeadless, sourceFile: 'src/main/browser.cjs', sourceFunction: 'contextFor'}));
@@ -2076,7 +2079,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       throw error;
     }
   }
-  async function getPage(context, {fresh = false, taskId = '', jobId = '', accountId = '', kind = ''} = {}) {
+  async function getPage(context, {fresh = false, taskId = '', jobId = '', accountId = '', kind = '', silent = false} = {}) {
     assertContextOpen(context, 'getPage');
     // Playwright persistent contexts often start with an about:blank tab.
     // Do not keep working in that tab when Facebook is already open elsewhere.
@@ -2093,7 +2096,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // V8.1.7: 复用/新建的标签页登记归属, 关闭决策只关登记在本
     // 任务名下的页; 未登记的页 (用户自己打开的) 永远不会出现在这里。
     if (taskId || accountId) registerPage(page, {taskId, jobId, accountId, kind: kind || 'publish'});
-    if (state().settings.showBrowserWindow !== false) {
+    if (!silent && state().settings.showBrowserWindow !== false) {
       try { await page.bringToFront(); } catch (error) { throw wrapClosedError(error, 'getPage'); }
     }
     return page;
@@ -2114,8 +2117,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     checkCanceled(task); const a = account(id);
     const credentials = await vault.getAccount(id);
     const preserveDraft = hasDraft(id);
-    let context = await contextFor(id, {allowDraft: true, bypassCap: task?.immediate === true});
-    let page = await getPage(context, {fresh: preserveDraft, taskId: task.id, jobId: task.jobId, accountId: id, kind: 'login'});
+    const silentMode = task?.collectOptions?.silent === true;
+    let context = await contextFor(id, {allowDraft: true, bypassCap: task?.immediate === true, headlessOverride: silentMode ? true : null});
+    let page = await getPage(context, {fresh: preserveDraft, taskId: task.id, jobId: task.jobId, accountId: id, kind: 'login', silent: silentMode});
     // V8.1.7: 页面在登录过程中被关闭时重建一次 (只重建核查用的页
     // 面, 不重放任何提交): 同一 context 还活着就在它上面开新页,
     // 否则删掉过期登记后重建 context。重建仍失败时抛
@@ -2128,14 +2132,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       const launchFreshContext = async () => {
         contexts.delete(id);
         purgeRegistryForAccount(id);
-        context = await contextFor(id, {allowDraft: true});
-        page = await getPage(context, {fresh: true, taskId: task.id, jobId: task.jobId, accountId: id, kind: 'login'});
+        context = await contextFor(id, {allowDraft: true, headlessOverride: silentMode ? true : null});
+        page = await getPage(context, {fresh: true, taskId: task.id, jobId: task.jobId, accountId: id, kind: 'login', silent: silentMode});
       };
       try {
         unregisterPage(page);
         if (!forceNewContext && !isContextClosed(context)) {
           try {
-            page = await getPage(context, {fresh: true, taskId: task.id, jobId: task.jobId, accountId: id, kind: 'login'});
+            page = await getPage(context, {fresh: true, taskId: task.id, jobId: task.jobId, accountId: id, kind: 'login', silent: silentMode});
           } catch (innerError) {
             if (!isTargetClosedError(innerError)) throw innerError;
             await launchFreshContext();
@@ -2161,8 +2165,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         return false;
       }
     }
-    if (state().settings.showBrowserWindow !== false) await page.bringToFront().catch(() => {});
-    await step(task, page, '打开可见浏览器，检查 Facebook 登录状态');
+    if (!silentMode && state().settings.showBrowserWindow !== false) await page.bringToFront().catch(() => {});
+    await step(task, page, silentMode ? '后台静默核对 Facebook 登录状态' : '打开可见浏览器，检查 Facebook 登录状态');
     let atHome = false;
     try { atHome = officialFacebookURL(page.url()); } catch (error) {
       checkCanceled(task);
@@ -2293,7 +2297,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       },
     });
     await step(task, page, result.verified ? '登录验证完成' : '登录需要你处理 Facebook 的提示');
-    if (result.verified && state().settings.showBrowserWindow !== false) {
+    if (result.verified && !silentMode && state().settings.showBrowserWindow !== false) {
       // An already-logged-in account used to finish here with no visible
       // action at all. Bring the window forward and say so explicitly.
       await page.bringToFront().catch(() => {});
@@ -2345,7 +2349,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       if (contextAlive && pageAlive) return cached;
       if (contextAlive) {
         try {
-          const fresh = await getPage(cached.context, {fresh: hasDraft(a.id), taskId: task.id, jobId: task.jobId, accountId: a.id, kind: 'collect'});
+          const fresh = await getPage(cached.context, {fresh: hasDraft(a.id), taskId: task.id, jobId: task.jobId, accountId: a.id, kind: 'collect', silent: task?.collectOptions?.silent === true});
           session.browser = {...cached, page: fresh};
           return session.browser;
         } catch { /* 页换不出来，掉到下面整体重开 */ }
@@ -2367,15 +2371,16 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     // contextFor/getPage 在已关闭的 context 上可能直接抛已关闭错误：
     // 删掉过期登记后重建一次；重建仍失败就如实抛给调用方。
+    const silentMode = task?.collectOptions?.silent === true;
     let context, page;
     try {
-      context = await contextFor(a.id, {allowDraft: true});
-      page = await getPage(context, {fresh: hasDraft(a.id), taskId: task.id, jobId: task.jobId, accountId: a.id, kind: 'collect'});
+      context = await contextFor(a.id, {allowDraft: true, headlessOverride: silentMode ? true : null});
+      page = await getPage(context, {fresh: hasDraft(a.id), taskId: task.id, jobId: task.jobId, accountId: a.id, kind: 'collect', silent: silentMode});
     } catch (e) {
       if (e instanceof BrowserClosedError || isTargetClosedError(e)) {
         try { contexts.delete(a.id); purgeRegistryForAccount(a.id); } catch {}
-        context = await contextFor(a.id, {allowDraft: true});
-        page = await getPage(context, {fresh: hasDraft(a.id), taskId: task.id, jobId: task.jobId, accountId: a.id, kind: 'collect'});
+        context = await contextFor(a.id, {allowDraft: true, headlessOverride: silentMode ? true : null});
+        page = await getPage(context, {fresh: hasDraft(a.id), taskId: task.id, jobId: task.jobId, accountId: a.id, kind: 'collect', silent: silentMode});
       } else throw e;
     }
     session.browser = {context, page, verifiedPersonalAccount};
@@ -2450,13 +2455,17 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         const trusted = extra.matchedId === true
           || (isReelOrVideo && noDomArticles && extra.unambiguous === true && !extra.conflictingId);
         if (!trusted) return null;
+        let viewsVal = extra.views ?? null;
+        if (viewsVal == null && isReelOrVideo) {
+          viewsVal = await readReelViewsFromDom(page);
+        }
         return {
           selection: {link: resolvedLink, matchMethod: (isReelOrVideo ? 'reel-page-html:' : 'page-html:') + (extra.source || 'json')},
           metrics: {
             likes: extra.likes ?? null,
             comments: extra.comments ?? null,
             shares: extra.shares ?? null,
-            views: extra.views ?? null,
+            views: viewsVal,
             approximate: {},
             evidence: {htmlSource: [extra.source || 'page-html']},
             conflicts: [],
@@ -8544,6 +8553,34 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     return ok;
   }
 
+  // V8.1.79: 兜底从当前 Reels/视频可见页面 DOM 提取播放/观看量（解决 FBReels_json 未带 play_count 时 views 为 null）
+  async function readReelViewsFromDom(page) {
+    if (!page || typeof page.evaluate !== 'function') return null;
+    try {
+      const labels = await page.evaluate(() => {
+        /*READ_REEL_VIEWS_DOM*/
+        const out = [];
+        const nodes = [...document.querySelectorAll('span, div, a, [aria-label]')];
+        for (let i = 0; i < nodes.length && out.length < 40; i++) {
+          const el = nodes[i];
+          if (el.closest?.('[role="banner"], [role="navigation"], [role="complementary"]')) continue;
+          const aria = String(el.getAttribute?.('aria-label') || '').trim();
+          if (aria && aria.length <= 48 && /(?:views?|plays?|播放|观看|觀看|次播放|次观看|просмотр)/i.test(aria)) out.push(aria);
+          if (el.childElementCount === 0) {
+            const txt = String(el.textContent || '').trim();
+            if (txt && txt.length <= 36 && /(?:views?|plays?|播放|观看|觀看|次播放|次观看|просмотр)/i.test(txt)) out.push(txt);
+          }
+        }
+        return out;
+      }).catch(() => []);
+      if (!Array.isArray(labels) || !labels.length) return null;
+      const m = extractMetrics(labels);
+      return m.views != null ? m.views : null;
+    } catch {
+      return null;
+    }
+  }
+
   // V8.1.73 / V8.1.77: 改帖前现场读取当前帖文页的观看量/点赞/评论/分享快照（不影响改帖主流程）。
   async function readPostMetricsOnCurrentPage(page, link) {
     let metrics = null;
@@ -8560,6 +8597,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         for (const k of ['likes', 'comments', 'shares', 'views']) if (base[k] == null && extra[k] != null) base[k] = extra[k];
         metrics = base;
       } catch {}
+    }
+    if (metrics && metrics.views == null && /\/(?:reels?|videos?)\//i.test(String(link || '') + ' ' + pageUrlOf(page))) {
+      const domViews = await readReelViewsFromDom(page);
+      if (domViews != null) metrics.views = domViews;
     }
     if (!metrics) return null;
     const snap = normalizeMetricsSnapshot({likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: metrics.views, capturedAt: stamp(), source: '改帖前现场采集'});
@@ -9310,7 +9351,19 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               shares: liveMetrics?.shares ?? liveRec.shares ?? null,
               views: liveMetrics?.views ?? liveRec.views ?? null,
             };
-            const decision = evaluateAutoEditDecision({ rule, liveMetrics: mergedMetrics, baseCaption, currentCaption });
+            const prevHistory = Array.isArray(liveRec.history) && liveRec.history.length ? liveRec.history[liveRec.history.length - 1] : null;
+            const prevMetrics = prevHistory
+              ? { likes: prevHistory.likes ?? null, comments: prevHistory.comments ?? null, shares: prevHistory.shares ?? null, views: prevHistory.views ?? null, capturedAt: prevHistory.time || prevHistory.captured || '' }
+              : (liveRec.captured ? { likes: liveRec.likes ?? null, comments: liveRec.comments ?? null, shares: liveRec.shares ?? null, views: liveRec.views ?? null, capturedAt: liveRec.captured } : null);
+            const decision = evaluateAutoEditDecision({
+              rule,
+              liveMetrics: mergedMetrics,
+              baseCaption,
+              currentCaption,
+              publishedAt: liveRec.published || '',
+              nowMs: clock(),
+              prevMetrics,
+            });
             return { nextCaption: decision.nextCaption, decision };
           } : null;
           try {
@@ -9361,9 +9414,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                 source: live ? '改帖前现场采集' : fallbackSnap.source,
               });
               if (row) {
-                row.status = 'succeeded';
+                row.status = res.skipped ? 'skipped' : 'succeeded';
                 row.executedAt = executedAt;
-                row.newCaption = finalCaption;
+                if (!res.skipped) row.newCaption = finalCaption;
                 row.beforeMetrics = mergedBefore;
                 row.error = '';
                 row.accountId = a.id;
@@ -9383,8 +9436,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                 }
               }
               if (targetRec) {
-                targetRec.currentCaption = finalCaption;
-                targetRec.lastEditedAt = executedAt;
+                if (!res.skipped) {
+                  targetRec.currentCaption = finalCaption;
+                  targetRec.lastEditedAt = executedAt;
+                }
                 if (live && (live.likes != null || live.comments != null || live.shares != null || live.views != null)) {
                   const snapEntry = {
                     captured: live.capturedAt || executedAt,
@@ -9770,10 +9825,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       if (lastTab) { try { await lastTab.bringToFront?.(); } catch {} }
       return {opened, target: 'account-browser', accountId: chosen.id, accountName: acc?.name || chosen.id};
     },
-    collect(id, recordIds, options = {}) {
+    collect(idOrIds, recordIds, options = {}) {
       // V8.1.12 B 路：采集账号必选，未选时明确提示，不静默跳过。
       // V8.1.33：发布记录与采集仅采集专页发帖，自动排除个人账号养号发帖。
-      if (!id) throw new UserActionError('请先选择用于采集的 Facebook 账号。');
+      // V8.1.79：支持多选账号轮询分摊采集 + 后台静默采集（不弹浏览器窗口）。
+      const accountIds = Array.isArray(idOrIds)
+        ? [...new Set(idOrIds.map(x => String(x || '').trim()).filter(Boolean))]
+        : (idOrIds ? [String(idOrIds).trim()] : []);
+      if (!accountIds.length) throw new UserActionError('请先选择用于采集的 Facebook 账号。');
       const ids = [...new Set(recordIds || [])]; if (!ids.length || ids.length > 5000) throw new UserActionError('每次请选择 1–5000 条发布记录。');
       const sNow = state();
       const records = sNow.records || [];
@@ -9791,8 +9850,27 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       if (skippedPersonal > 0) {
         logger?.info('互动采集已跳过个人养号帖文', JSON.stringify({skippedPersonal, keptPageRecords: pageOnlyIds.length, sourceFile: 'src/main/browser.cjs', sourceFunction: 'collect'}));
       }
-      const collectOptions = {range: options.range || 'all'};
-      return submit('collect', id || '', {recordIds: pageOnlyIds, collectOptions});
+      const collectOptions = {
+        range: options.range || 'all',
+        silent: options.silent === true,
+        auto: options.auto === true,
+      };
+      if (accountIds.length === 1) {
+        return submit('collect', accountIds[0], {recordIds: pageOnlyIds, collectOptions});
+      }
+      const buckets = accountIds.map(() => []);
+      pageOnlyIds.forEach((recId, idx) => buckets[idx % accountIds.length].push(recId));
+      const submitted = [];
+      accountIds.forEach((accId, idx) => {
+        if (!buckets[idx].length) return;
+        submitted.push(submit('collect', accId, {recordIds: buckets[idx], collectOptions}));
+      });
+      return {
+        ...submitted[0],
+        taskIds: submitted.map(x => x.taskId),
+        accountCount: submitted.length,
+        totalRecords: pageOnlyIds.length,
+      };
     },
     // V8.1.12 B 路：单条采集测试（collect:test-single），复用账号
     // 浏览器单条逻辑，dryRun 只读不写库。

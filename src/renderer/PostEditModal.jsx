@@ -10,6 +10,7 @@ const EDIT_STATUS_TONE = {
   queued: 'blue',
   running: 'blue',
   succeeded: 'green',
+  skipped: 'orange',
   failed: 'red',
   canceled: '',
 };
@@ -266,28 +267,87 @@ function DeltaPill({ label, value }) {
   return <span className={`pe-delta ${cls}`}>{label} {formatDeltaSigned(num)}</span>;
 }
 
-export function RecordEditHistoryList({ record, edits = [], onCollectOne, compact = false }) {
-  const { state, run } = useMuse();
+export function RecordEditHistoryList({ record, edits = [], onCollectOne, compact = false, defaultHidden = false }) {
+  const { state, run, perform, notify } = useMuse();
   const tz = state.settings?.timezone || 'Europe/Athens';
+  const [hidden, setHidden] = useState(Boolean(defaultHidden));
   const [expanded, setExpanded] = useState(false);
+  const [editingId, setEditingId] = useState('');
+  const [editCaption, setEditCaption] = useState('');
+  const [editTime, setEditTime] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   if (!edits.length) return null;
   const visible = compact && !expanded ? edits.slice(0, 3) : edits;
 
+  function startInlineEdit(edit) {
+    setEditingId(edit.id);
+    setEditCaption(edit.newCaption || '');
+    setEditTime(edit.scheduledAt || '');
+  }
+
+  async function saveInlineEdit(edit, runImmediately = false) {
+    setSavingEdit(true);
+    try {
+      await perform('post-edits:update', {
+        id: edit.id,
+        newCaption: editCaption,
+        scheduledAt: runImmediately ? '' : editTime,
+        runImmediately,
+      });
+      notify(runImmediately ? '已保存修改并立即启动改帖' : '改帖记录已更新');
+      setEditingId('');
+    } catch (e) {
+      notify(e.message || '更新改帖记录失败', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function actionBadge(edit) {
+    if (edit.editKind !== 'auto_rule' && !edit.triggeredAction) return null;
+    if (edit.triggeredAction === 'hot_skip') return <Badge tone="orange">🔥 跑量暂不改</Badge>;
+    if (edit.triggeredAction === 'promo_cta') return <Badge tone="green">🚀 达标加引导语</Badge>;
+    if (edit.triggeredAction === 'promo_emoji_adjust') {
+      return <Badge tone="green">✨ 达标后表情微调 ({edit.emojiDelta >= 0 ? '+' : ''}{edit.emojiDelta})</Badge>;
+    }
+    if (edit.triggeredAction === 'caption_emoji_combo') {
+      return <Badge tone="purple">✨ 文案+表情 (+{edit.emojiDelta || 0})</Badge>;
+    }
+    if (edit.triggeredAction === 'emoji_adjust') {
+      return <Badge tone="purple">✨ 表情微调 ({edit.emojiDelta >= 0 ? '+' : ''}{edit.emojiDelta})</Badge>;
+    }
+    return (
+      <Badge tone="purple">
+        🎲 随机改帖{edit.roundIndex ? ` 第 ${edit.roundIndex}/${edit.totalRounds || edit.roundIndex} 次` : ''}
+      </Badge>
+    );
+  }
+
   return (
-    <div className="pe-history-list">
+    <div className={`pe-history-list ${hidden ? 'pe-history-collapsed' : ''}`}>
       <div className="pe-history-head">
-        <span className="pe-history-title"><Icon name="edit" size={13} /> 改帖记录（共 {edits.length} 次）</span>
-        {compact && edits.length > 3 && (
+        <button type="button" className="pe-history-toggle" onClick={() => setHidden(v => !v)}>
+          <Icon name="edit" size={13} />
+          <span>改帖记录（共 {edits.length} 次）</span>
+          <small className="muted">{hidden ? '点击展开' : '点击隐藏'}</small>
+        </button>
+        <span className="spacer" />
+        {!hidden && compact && edits.length > 3 && (
           <button type="button" className="sa-link-btn" onClick={() => setExpanded(v => !v)}>
-            {expanded ? '收起' : `展开全部 ${edits.length} 条`}
+            {expanded ? '收起多余条数' : `展开全部 ${edits.length} 条`}
           </button>
         )}
+        <button type="button" className="sa-link-btn" onClick={() => setHidden(v => !v)}>
+          {hidden ? '显示' : '隐藏'}
+        </button>
       </div>
-      {visible.map(edit => {
+      {!hidden && visible.map(edit => {
         const diff = computeEditMetricsDelta(edit, record);
         const tone = EDIT_STATUS_TONE[edit.status] || '';
-        const timeLabel = edit.status === 'succeeded' && edit.executedAt
-          ? `改帖时间：${displayDateTime(edit.executedAt, tz)}`
+        const isEditing = editingId === edit.id;
+        const timeLabel = (edit.status === 'succeeded' || edit.status === 'skipped') && edit.executedAt
+          ? `${edit.status === 'skipped' ? '检查时间' : '改帖时间'}：${displayDateTime(edit.executedAt, tz)}`
           : (edit.mode === 'scheduled' && edit.scheduledAt
             ? `定时：${displayDateTime(edit.scheduledAt, tz)}`
             : `创建：${displayDateTime(edit.createdAt, tz)}`);
@@ -295,17 +355,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
           <div key={edit.id} className={`pe-history-item pe-st-${edit.status}`}>
             <div className="pe-history-top">
               <Badge tone={tone}>{EDIT_STATUS_LABELS[edit.status] || edit.status}</Badge>
-              {edit.editKind === 'auto_rule' && (
-                <Badge tone={edit.triggeredAction === 'promo_cta' ? 'green' : 'purple'}>
-                  {edit.triggeredAction === 'promo_cta'
-                    ? '🚀 达标加引导语'
-                    : edit.triggeredAction === 'caption_emoji_combo'
-                      ? `✨ 文案+表情 (+${edit.emojiDelta || 0})`
-                      : edit.triggeredAction === 'emoji_adjust'
-                        ? `✨ 表情微调 (${edit.emojiDelta >= 0 ? '+' : ''}${edit.emojiDelta})`
-                        : `🎲 随机改帖${edit.roundIndex ? ` 第 ${edit.roundIndex}/${edit.totalRounds || edit.roundIndex} 次` : ''}`}
-                </Badge>
-              )}
+              {actionBadge(edit)}
               <span className="pe-time">{timeLabel}</span>
               {edit.accountName && <small className="muted">账号：{edit.accountName}</small>}
               <span className="pe-caption-snippet" title={edit.newCaption || edit.triggerSummary}>
@@ -316,7 +366,12 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                 {edit.status === 'succeeded' && diff.needsRecollect && onCollectOne && (
                   <Button variant="small ghost" icon="refresh" onClick={() => onCollectOne(record.id)}>刷新改后数据</Button>
                 )}
-                {['scheduled', 'failed', 'canceled'].includes(edit.status) && (
+                {edit.status !== 'running' && (
+                  <Button variant="small ghost" icon="edit" onClick={() => (isEditing ? setEditingId('') : startInlineEdit(edit))}>
+                    {isEditing ? '收起' : '编辑'}
+                  </Button>
+                )}
+                {['scheduled', 'failed', 'canceled', 'skipped'].includes(edit.status) && (
                   <Button variant="small ghost" icon="play" onClick={() => run('post-edits:run-now', { id: edit.id }, '已启动立即改帖')}>
                     {edit.status === 'failed' ? '重试' : '立即改'}
                   </Button>
@@ -329,6 +384,36 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                 )}
               </div>
             </div>
+
+            {isEditing && (
+              <div className="pe-inline-editor">
+                <textarea
+                  rows={3}
+                  value={editCaption}
+                  onChange={e => setEditCaption(e.target.value)}
+                  placeholder={edit.editKind === 'auto_rule' ? '留空表示按自动规则动态生成；填入固定文案则按此处文案修改…' : '输入修改后的改帖文案…'}
+                />
+                <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+                  {edit.status !== 'succeeded' && (
+                    <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
+                      <small className="muted">定时执行时间：</small>
+                      <DateTimePicker value={editTime} onChange={setEditTime} timezone={tz} showShortcuts allowClear />
+                    </div>
+                  )}
+                  <span className="spacer" />
+                  <Button variant="small ghost" disabled={savingEdit} onClick={() => setEditingId('')}>取消</Button>
+                  <Button variant="small primary" icon="check" disabled={savingEdit} onClick={() => saveInlineEdit(edit, false)}>
+                    {savingEdit ? '保存中…' : '保存修改'}
+                  </Button>
+                  {edit.status !== 'succeeded' && (
+                    <Button variant="small" icon="play" disabled={savingEdit} onClick={() => saveInlineEdit(edit, true)}>
+                      保存并立即改
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {edit.triggerSummary && edit.newCaption && <small className="muted">{edit.triggerSummary}</small>}
             {edit.error && <small className="inline-error">{edit.error}</small>}
             {edit.status === 'succeeded' && (
@@ -359,12 +444,12 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
   );
 }
 
-export function RecordEditHistoryRow({ record, edits = [], colSpan = 12, onCollectOne }) {
+export function RecordEditHistoryRow({ record, edits = [], colSpan = 12, onCollectOne, defaultHidden = false }) {
   if (!edits.length) return null;
   return (
     <tr className="pe-subrow">
       <td colSpan={colSpan}>
-        <RecordEditHistoryList record={record} edits={edits} onCollectOne={onCollectOne} compact />
+        <RecordEditHistoryList record={record} edits={edits} onCollectOne={onCollectOne} compact defaultHidden={defaultHidden} />
       </td>
     </tr>
   );

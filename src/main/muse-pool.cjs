@@ -89,7 +89,7 @@ function validateProxyUrl(raw) {
 }
 
 // 严格脱敏过滤器：剥离一切可能泄露本机电脑路径、凭据、Cookie 或 API Key 的片段。
-function sanitizePromptForMuse(rawPrompt) {
+function sanitizePromptForMuse(rawPrompt, { mode = 'ui' } = {}) {
   let text = String(rawPrompt || '');
   // 剥离 Windows 与 Unix 本机文件路径
   text = text.replace(/[A-Za-z]:\\(?:[^\s"'`<>|*?]+\\)*[^\s"'`<>|*?]+/g, '[已隐藏本地路径]');
@@ -99,9 +99,11 @@ function sanitizePromptForMuse(rawPrompt) {
   text = text.replace(/\b(?:AIza[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z_-]{16,}|sk-[0-9A-Za-z_-]{16,}|EAA[0-9A-Za-z]{20,}|ghp_[0-9A-Za-z]{20,})\b/g, '[已隐藏密钥]');
   // 剥离邮箱地址
   text = text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[已隐藏邮箱]');
-  // 限制最大长度，只发必要界面定位上下文
-  if (text.length > 6000) text = text.slice(0, 6000);
-  const boundary = '【严格隔离规则】你仅作为 Facebook 网页发帖/改帖界面按钮定位助手，不访问任何本机文件或系统信息；只根据下方脱敏界面信息输出单个纯 JSON 对象。';
+  const maxLen = mode === 'growth' ? 24000 : 6000;
+  if (text.length > maxLen) text = text.slice(0, maxLen);
+  const boundary = mode === 'growth'
+    ? '【严格隔离规则】你仅作为 Facebook 专页运营与内容增长分析助手，不访问任何本机文件、Cookie 或系统信息；请严格依据下方脱敏数据输出中文分析报告。'
+    : '【严格隔离规则】你仅作为 Facebook 网页发帖/改帖界面按钮定位助手，不访问任何本机文件或系统信息；只根据下方脱敏界面信息输出单个纯 JSON 对象。';
   return `${boundary}\n${text}`;
 }
 
@@ -466,7 +468,7 @@ function createMusePoolService({
       width: 1120,
       height: 760,
       show,
-      title: `【Muse 会话节点：${acc.name}】 — 关闭此窗口将自动转入后台运行`,
+      title: `【Muse 独立会话：${acc.name}】 — 关闭此窗口将自动转入后台运行`,
       autoHideMenuBar: true,
       backgroundColor: '#111827',
       webPreferences: {
@@ -525,7 +527,7 @@ function createMusePoolService({
         const row = p.accounts.find(a => a.id === id);
         if (row) {
           row.status = 'error';
-          row.statusMessage = '无法打开 Muse 页面，请确认已开启美国 VPN 或代理节点';
+          row.statusMessage = '无法打开 Muse 页面，请检查网络连接或独立代理设置';
           row.lastError = String(err?.message || err).slice(0, 180);
         }
       });
@@ -559,7 +561,7 @@ function createMusePoolService({
         if (!row) return;
         if (probe.isRegionBlocked) {
           row.status = 'error';
-          row.statusMessage = '当前 IP 地区不支持 Muse，请切换到美国节点 VPN 或独立美国代理';
+          row.statusMessage = '当前网络暂不可访问 Muse，请检查网络连接或独立代理';
         } else if (probe.hasComposer) {
           row.status = 'ready';
           row.statusMessage = '已登录就绪（后台独立沙盒会话）';
@@ -600,15 +602,15 @@ function createMusePoolService({
     return getSnapshot();
   }
 
-  async function askViaWindow(acc, sanitizedPrompt, { imageBase64 = '', mimeType = 'image/jpeg' } = {}) {
+  async function askViaWindow(acc, sanitizedPrompt, { imageBase64 = '', mimeType = 'image/jpeg', expectJson = true, timeoutMs = 0 } = {}) {
     const win = await ensureSandboxWindow(acc.id, { show: false });
     const probe = await inspectWindowLogin(acc.id);
     if (probe && !probe.hasComposer) {
-      if (probe.isRegionBlocked) throw Object.assign(new Error('当前节点地区不支持 Muse，请切换美国 VPN/代理。'), { code: 'region_blocked' });
+      if (probe.isRegionBlocked) throw Object.assign(new Error('当前网络暂不可访问 Muse，请检查网络连接或代理设置。'), { code: 'region_blocked' });
       throw Object.assign(new Error('Muse 账号会话未登录或已失效，请重新打开登录窗口。'), { code: 'needs_login' });
     }
 
-    // 1. 记录发送前的页面文本快照长度，并把脱敏提示词写入 Muse 对话框并发送
+    // 1. 记录发送前的页面文本快照，并把脱敏提示词写入 Muse 对话框并发送
     const sendRes = await win.webContents.executeJavaScript(`(async ({ prompt, imageBase64, mimeType }) => {
       const findComposer = () => [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
         .find(el => {
@@ -639,9 +641,10 @@ function createMusePoolService({
         } catch {}
       }
 
-      const beforeBlocks = [...document.querySelectorAll('article, [data-testid*="message"], [role="listitem"], main p, main pre, main code')]
+      const beforeBlocks = [...document.querySelectorAll('article, [data-testid*="message"], [role="listitem"], main p, main pre, main code, main div')]
         .map(el => String(el.innerText || '').trim())
-        .filter(Boolean);
+        .filter(t => t.length >= 6 && t.length <= 24000)
+        .slice(-40);
       const beforeLen = String(document.body?.innerText || '').length;
 
       composer.focus();
@@ -656,68 +659,106 @@ function createMusePoolService({
         composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: prompt, inputType: 'insertText' }));
       }
 
-      await new Promise(r => setTimeout(r, 250));
-      const sendBtn = [...document.querySelectorAll('button, [role="button"]')].find(b => {
+      await new Promise(r => setTimeout(r, 280));
+      const allBtns = [...document.querySelectorAll('button, [role="button"]')].filter(b => {
         if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
-        const label = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).trim();
-        return /^(?:send|submit|发送|傳送|發送|提交)$/i.test(label) || /send\s*message|发送消息/i.test(label);
+        const r = b.getBoundingClientRect();
+        return r.width >= 16 && r.height >= 16;
       });
+      let sendBtn = allBtns.find(b => {
+        const label = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).trim();
+        return /^(?:send|submit|发送|傳送|發送|提交)$/i.test(label) || /send\s*message|发送消息|提交/i.test(label);
+      });
+      if (!sendBtn) {
+        const formScope = composer.closest('form') || composer.parentElement?.parentElement || null;
+        if (formScope) {
+          const nearBtns = [...formScope.querySelectorAll('button[type="submit"], button, [role="button"]')].filter(b => {
+            if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+            const r = b.getBoundingClientRect();
+            const label = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).toLowerCase();
+            if (/attach|upload|image|file|voice|mic|附件|图片|语音|关闭|close/i.test(label)) return false;
+            return r.width >= 18 && r.height >= 18;
+          });
+          sendBtn = nearBtns[nearBtns.length - 1] || null;
+        }
+      }
       if (sendBtn) sendBtn.click();
       else composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-      return { ok: true, beforeCount: beforeBlocks.length, beforeLen };
+      await new Promise(r => setTimeout(r, 320));
+      const stillHasText = String(composer.value || composer.innerText || '').trim().length > 10;
+      return { ok: true, beforeBlocks, beforeLen, clickedBtn: Boolean(sendBtn), stillHasText };
     })(${JSON.stringify({ prompt: sanitizedPrompt, imageBase64: imageBase64 || '', mimeType })})`, true);
 
     if (!sendRes?.ok) {
       throw Object.assign(new Error('未能定位 Muse 网页对话框，请确认账号已进入聊天页面。'), { code: 'needs_login' });
     }
 
-    // 2. 轮询等待 Muse 回复中的纯 JSON（最多 26 秒）
-    const deadline = Date.now() + 26000;
+    // 若合成 click/keydown 未把输入框内容发出，补发一次 Chromium 原生 Return 键确保发送
+    if (sendRes.stillHasText && typeof win.webContents.sendInputEvent === 'function') {
+      try {
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+      } catch {}
+    }
+
+    // 2. 轮询等待 Muse 回复（界面定位 JSON 最多 45 秒；增长分析长报告最多 95 秒）
+    const waitMs = Math.max(15000, Number(timeoutMs) || (expectJson ? 45000 : 95000));
+    const deadline = Date.now() + waitMs;
+    const beforeSet = new Set(Array.isArray(sendRes.beforeBlocks) ? sendRes.beforeBlocks : []);
+    const promptHead = String(sanitizedPrompt || '').slice(0, 60);
     let lastReply = '';
     let stableTicks = 0;
     while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 600));
-      const state = await win.webContents.executeJavaScript(`(() => {
+      await new Promise(r => setTimeout(r, 650));
+      const state = await win.webContents.executeJavaScript(`(({ expectJson, promptHead }) => {
         const body = String(document.body?.innerText || '');
         const rateLimited = /too many requests|rate limit|try again later|请求过于频繁|额度已用完|稍后再试/i.test(body.slice(-800));
-        const nodes = [...document.querySelectorAll('pre, code, article, [data-testid*="message"], [role="listitem"], main div')]
+        const maxLen = expectJson ? 5000 : 28000;
+        const nodes = [...document.querySelectorAll('article, [data-testid*="message"], [role="listitem"], pre, code, main section, main div')]
           .map(el => String(el.innerText || '').trim())
-          .filter(t => t.length >= 8 && t.length <= 4000 && !t.includes('【严格隔离规则】'));
+          .filter(t => t.length >= 8 && t.length <= maxLen && !t.includes('【严格隔离规则】') && (!promptHead || !t.startsWith(promptHead)));
         let jsonMatch = '';
-        for (let i = nodes.length - 1; i >= 0; i--) {
-          const m = nodes[i].match(/\\{[\\s\\S]*?"(?:found|status|ok|action)"[\\s\\S]*?\\}/);
-          if (m) { jsonMatch = m[0]; break; }
+        if (expectJson) {
+          for (let i = nodes.length - 1; i >= 0; i--) {
+            const m = nodes[i].match(/\\{[\\s\\S]*?"(?:found|status|ok|action)"[\\s\\S]*?\\}/);
+            if (m) { jsonMatch = m[0]; break; }
+          }
         }
-        const tail = nodes.length ? nodes[nodes.length - 1] : '';
-        return { rateLimited, jsonMatch, tail };
-      })()`, true).catch(() => null);
+        return { rateLimited, jsonMatch, nodes: nodes.slice(-12) };
+      })(${JSON.stringify({ expectJson: Boolean(expectJson), promptHead })})`, true).catch(() => null);
 
       if (!state) continue;
       if (state.rateLimited) {
         throw Object.assign(new Error('Muse 账号触发频率限制，已自动进入冷却。'), { code: 'rate_limit' });
       }
-      if (state.jsonMatch) {
+      if (expectJson && state.jsonMatch && !beforeSet.has(state.jsonMatch)) {
         try {
           JSON.parse(state.jsonMatch);
           return state.jsonMatch;
         } catch {}
       }
-      if (state.tail && state.tail === lastReply) {
+      const freshNodes = (state.nodes || []).filter(t => !beforeSet.has(t));
+      const candidate = expectJson
+        ? (freshNodes[freshNodes.length - 1] || '')
+        : freshNodes.slice().sort((a, b) => b.length - a.length)[0] || '';
+      if (candidate && candidate === lastReply) {
         stableTicks++;
-        if (stableTicks >= 4 && /\{[\s\S]*\}/.test(state.tail)) return state.tail;
+        if (expectJson && stableTicks >= 4 && /\{[\s\S]*\}/.test(candidate)) return candidate;
+        if (!expectJson && stableTicks >= 5 && candidate.length >= 30) return candidate;
       } else {
-        lastReply = state.tail || '';
+        lastReply = candidate;
         stableTicks = 0;
       }
     }
-    throw Object.assign(new Error('等待 Muse 网页回复超时（26 秒）。'), { code: 'timeout' });
+    if (!expectJson && lastReply.length >= 60) return lastReply;
+    throw Object.assign(new Error(`等待 Muse 网页回复超时（${Math.round(waitMs / 1000)} 秒）。`), { code: 'timeout' });
   }
 
-  async function ask({ prompt = '', imageBase64 = '', mimeType = 'image/jpeg', purpose = '界面辅助定位' } = {}) {
+  async function ask({ prompt = '', imageBase64 = '', mimeType = 'image/jpeg', purpose = '界面辅助定位', expectJson = true, timeoutMs = 0 } = {}) {
     const pool = readPool();
     if (!pool.enabled) throw new Error('Muse 免费账号池尚未启用。');
-    const sanitized = sanitizePromptForMuse(prompt);
-    const sendImg = pool.allowScreenshot ? imageBase64 : '';
+    const sanitized = sanitizePromptForMuse(prompt, { mode: expectJson ? 'ui' : 'growth' });
+    const sendImg = pool.allowScreenshot && expectJson ? imageBase64 : '';
     const tried = new Set();
     const errors = [];
 
@@ -730,8 +771,8 @@ function createMusePoolService({
       const startedAt = clock();
       try {
         const text = typeof askImpl === 'function'
-          ? await askImpl({ account: candidate, prompt: sanitized, imageBase64: sendImg, mimeType, purpose })
-          : await askViaWindow(candidate, sanitized, { imageBase64: sendImg, mimeType });
+          ? await askImpl({ account: candidate, prompt: sanitized, imageBase64: sendImg, mimeType, purpose, expectJson, timeoutMs })
+          : await askViaWindow(candidate, sanitized, { imageBase64: sendImg, mimeType, expectJson, timeoutMs });
         const latencyMs = Math.max(1, clock() - startedAt);
         updatePool('记录 Muse 调用成功', p => {
           const idx = p.accounts.findIndex(a => a.id === candidate.id);
@@ -771,7 +812,7 @@ function createMusePoolService({
             rolled.statusMessage = '触发频率限制，冷却 3 分钟后自动恢复';
           } else if (code === 'region_blocked') {
             rolled.status = 'error';
-            rolled.statusMessage = '地区受限，请切换美国节点 VPN 或独立美国代理';
+            rolled.statusMessage = '当前网络暂不可访问 Muse，请检查网络连接或代理';
           }
           p.accounts[idx] = rolled;
         });
@@ -809,7 +850,7 @@ function createMusePoolService({
         ok: false,
         needsLogin: true,
         message: probe?.isRegionBlocked
-          ? '当前 IP 地区不支持 Muse，请切换到美国节点 VPN 或配置独立美国代理。'
+          ? '当前网络暂不可访问 Muse，请检查网络连接或独立代理设置。'
           : '账号尚未登录 Muse，请先点「打开登录」在弹出的窗口完成登录。',
         pool: getSnapshot(),
       };

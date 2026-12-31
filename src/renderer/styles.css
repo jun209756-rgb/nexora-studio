@@ -1301,3 +1301,21 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .ae-route-del{border:none;background:transparent;color:#64748b;cursor:pointer;font-size:14px;line-height:1;padding:0 2px}
 .ae-route-del:hover{color:#dc2626}
 .ae-route-custom summary{cursor:pointer;font-size:12.5px;color:#2563eb;font-weight:500}
+
+/* V8.1.79: 多账号头像采集、静默自动采集、爆款保护、改帖记录编辑与折叠 */
+.collect-acc-grid{display:flex;flex-wrap:wrap;gap:8px;max-height:142px;overflow-y:auto;padding:2px 0}
+.collect-acc-chip{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#1e293b;font-size:12.5px;cursor:pointer;transition:all .14s ease}
+.collect-acc-chip:hover{border-color:#60a5fa;background:#f8fafc}
+.collect-acc-chip.on{border-color:#2563eb;background:#eff6ff;color:#1d4ed8;box-shadow:0 0 0 1px rgba(37,99,235,.18)}
+.collect-acc-chip.cool{border-style:dashed}
+.collect-acc-chip input[type="checkbox"]{pointer-events:none;margin:0}
+.collect-acc-name{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.collect-auto-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0}
+.collect-divider{width:1px;height:18px;background:#cbd5e1}
+.collect-live-pill{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:7px 12px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:12.5px;font-weight:500}
+.pe-history-toggle{display:inline-flex;align-items:center;gap:6px;background:none;border:none;padding:0;cursor:pointer;color:#334155;font-size:12.5px;font-weight:600}
+.pe-history-toggle:hover{color:#2563eb}
+.pe-history-collapsed{padding-top:6px;padding-bottom:6px}
+.pe-inline-editor{margin-top:8px;padding:10px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;display:flex;flex-direction:column;gap:8px}
+.pe-inline-editor textarea{width:100%;font-size:13px}
+.ae-hotguard-box{padding:10px 12px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa}

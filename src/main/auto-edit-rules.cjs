@@ -204,7 +204,12 @@ function defaultAutoEditConfig() {
     thresholdValue: 10000,
     promoCtaText: '',
     promoCtaPosition: 'append',
-    stopAfterThreshold: true,
+    stopAfterThreshold: false,
+    hotGuardEnabled: false,
+    hotGuardWindowHours: 1,
+    hotGuardMetric: 'likes',
+    hotGuardThreshold: 50,
+    hotGuardCheckRate: true,
     captionStrategy: 'smart',
     emojiMinCount: 3,
     emojiMaxCount: 5,
@@ -220,6 +225,11 @@ function normalizeAutoEditConfig(raw = {}) {
   const position = Object.hasOwn(PROMO_POSITIONS, raw.promoCtaPosition) ? raw.promoCtaPosition : base.promoCtaPosition;
   const routePace = Object.hasOwn(ROUTE_PACES, raw.routePace) ? raw.routePace : base.routePace;
   const captionStrategy = Object.hasOwn(CAPTION_STRATEGIES, raw.captionStrategy) ? raw.captionStrategy : base.captionStrategy;
+  const hotGuardMetric = Object.hasOwn(THRESHOLD_METRICS, raw.hotGuardMetric) ? raw.hotGuardMetric : base.hotGuardMetric;
+  const rawHotWin = Number(raw.hotGuardWindowHours);
+  const hotGuardWindowHours = Number.isFinite(rawHotWin) && rawHotWin >= 0.25 ? Math.min(72, Math.round(rawHotWin * 4) / 4) : base.hotGuardWindowHours;
+  const rawHotThresh = Number(raw.hotGuardThreshold);
+  const hotGuardThreshold = Number.isFinite(rawHotThresh) && rawHotThresh >= 0 ? Math.min(1e9, Math.round(rawHotThresh)) : base.hotGuardThreshold;
   const rawRounds = Number(raw.routeRounds);
   const routeRounds = Number.isFinite(rawRounds) && rawRounds >= 1 ? Math.min(20, Math.round(rawRounds)) : base.routeRounds;
   const rawHours = Number(raw.routeTotalHours);
@@ -274,7 +284,12 @@ function normalizeAutoEditConfig(raw = {}) {
     thresholdValue,
     promoCtaText: String(raw.promoCtaText || '').slice(0, 4000),
     promoCtaPosition: position,
-    stopAfterThreshold: raw.stopAfterThreshold !== false,
+    stopAfterThreshold: raw.stopAfterThreshold === true,
+    hotGuardEnabled: raw.hotGuardEnabled === true,
+    hotGuardWindowHours,
+    hotGuardMetric,
+    hotGuardThreshold,
+    hotGuardCheckRate: raw.hotGuardCheckRate !== false,
     captionStrategy,
     emojiMinCount,
     emojiMaxCount,
@@ -555,12 +570,74 @@ function buildSmartRandomCaption({
   };
 }
 
-// 自动改帖实时决策：根据现场采集到的观看量/点赞/评论/分享，决定「文案+表情组合 / 已有文案追加表情」还是「达标加带链接引导语」
+// V8.1.79: 爆款跑量保护判断 —— 如果帖文发布后短时间内（如 1 小时内）点赞/观看/互动已经快速起量，
+// 或最近每小时增速达到设定阈值，说明算法正在猛推，本轮暂不改帖，保护自然流量。
+function checkHotPostVelocity(rule = {}, { liveMetrics = null, publishedAt = '', nowMs = Date.now(), prevMetrics = null } = {}) {
+  const cfg = normalizeAutoEditConfig(rule);
+  if (!cfg.hotGuardEnabled || cfg.hotGuardThreshold <= 0) {
+    return { isHot: false, reason: '' };
+  }
+  const key = cfg.hotGuardMetric;
+  const label = THRESHOLD_METRICS[key] || key;
+  const liveVal = metricNum(liveMetrics?.[key]);
+  if (liveVal == null) return { isHot: false, reason: '' };
+
+  const pubMs = Date.parse(String(publishedAt || ''));
+  const ageHours = Number.isFinite(pubMs) && nowMs >= pubMs ? (nowMs - pubMs) / 3600000 : null;
+  if (ageHours != null && ageHours <= cfg.hotGuardWindowHours && liveVal >= cfg.hotGuardThreshold) {
+    const minsText = ageHours < 1 ? `${Math.max(1, Math.round(ageHours * 60))} 分钟内` : `${cfg.hotGuardWindowHours} 小时内`;
+    return {
+      isHot: true,
+      mode: 'early_window',
+      metricKey: key,
+      metricLabel: label,
+      value: liveVal,
+      threshold: cfg.hotGuardThreshold,
+      windowHours: cfg.hotGuardWindowHours,
+      reason: `🔥 跑量保护：发布 ${minsText}${label}已达 ${liveVal.toLocaleString('en-US')}（≥ ${cfg.hotGuardThreshold.toLocaleString('en-US')}），帖文正在起量，本轮暂不改帖以保护自然流量`,
+    };
+  }
+
+  if (cfg.hotGuardCheckRate && prevMetrics && typeof prevMetrics === 'object') {
+    const prevVal = metricNum(prevMetrics[key]);
+    const prevMs = Date.parse(String(prevMetrics.capturedAt || prevMetrics.time || ''));
+    if (prevVal != null && Number.isFinite(prevMs) && nowMs > prevMs) {
+      const deltaHours = (nowMs - prevMs) / 3600000;
+      const delta = liveVal - prevVal;
+      if (deltaHours >= 0.08 && deltaHours <= 24 && delta > 0) {
+        const ratePerWindow = (delta / deltaHours) * cfg.hotGuardWindowHours;
+        if (ratePerWindow >= cfg.hotGuardThreshold) {
+          return {
+            isHot: true,
+            mode: 'velocity_rate',
+            metricKey: key,
+            metricLabel: label,
+            value: liveVal,
+            ratePerWindow: Math.round(ratePerWindow),
+            threshold: cfg.hotGuardThreshold,
+            windowHours: cfg.hotGuardWindowHours,
+            reason: `🔥 跑量保护：近期增速约 ${Math.round(ratePerWindow).toLocaleString('en-US')} ${label}/${cfg.hotGuardWindowHours}小时（≥ ${cfg.hotGuardThreshold.toLocaleString('en-US')}），正在快速起量，本轮暂不改帖`,
+          };
+        }
+      }
+    }
+  }
+
+  return { isHot: false, reason: '' };
+}
+
+// 自动改帖实时决策：
+// 1. 若已达引流阈值（如 10,000 观看量）：首次达标立刻加带链接引导语；若已含引导语且允许达标后继续表情改帖，则保留正文与引导语并继续微调 3-5 个表情！
+// 2. 若未达引流阈值但触发「爆款跑量保护」（如 1 小时内点赞超过阈值）：本轮自动跳过不改帖，保护起量流量！
+// 3. 否则正常按路线执行「文案+表情组合 / 已有文案追加表情」。
 function evaluateAutoEditDecision({
   rule = {},
   liveMetrics = null,
   baseCaption = '',
   currentCaption = '',
+  publishedAt = '',
+  nowMs = Date.now(),
+  prevMetrics = null,
   rng = Math.random,
 } = {}) {
   const cfg = normalizeAutoEditConfig(rule);
@@ -579,6 +656,31 @@ function evaluateAutoEditDecision({
       position: cfg.promoCtaPosition,
       emojiTable: cfg.emojiTable,
     });
+    if (promo.alreadyHasCta && !cfg.stopAfterThreshold) {
+      // V8.1.79: 达标加完引导语后，依然保留引导语并继续追加/微调表情符号改帖！
+      const adj = buildEmojiAdjustedCaption({
+        baseCaption: promo.nextCaption,
+        currentCaption: currentCaption || promo.nextCaption,
+        emojiTable: cfg.emojiTable,
+        minCount: cfg.emojiMinCount,
+        maxCount: cfg.emojiMaxCount,
+        rng,
+      });
+      return {
+        action: 'promo_emoji_adjust',
+        reachedThreshold: true,
+        alreadyHasCta: true,
+        metricKey,
+        metricLabel,
+        metricValue: liveVal,
+        thresholdValue,
+        emojiDelta: adj.emojiDelta,
+        changedEmojis: adj.changedEmojis,
+        nextCaption: adj.nextCaption,
+        stopRemaining: false,
+        summary: `已达标且已含引导语（${metricLabel} ${liveVal.toLocaleString('en-US')}），保留引导语并继续${adj.summary}`,
+      };
+    }
     return {
       action: 'promo_cta',
       reachedThreshold: true,
@@ -589,10 +691,29 @@ function evaluateAutoEditDecision({
       emojiDelta: 0,
       nextCaption: promo.nextCaption,
       alreadyHasCta: promo.alreadyHasCta,
-      stopRemaining: cfg.stopAfterThreshold !== false,
+      stopRemaining: cfg.stopAfterThreshold === true,
       summary: promo.alreadyHasCta
         ? `已达标（${metricLabel} ${liveVal.toLocaleString('en-US')} ≥ ${thresholdValue.toLocaleString('en-US')}），文案已含引导语`
-        : `已达标（${metricLabel} ${liveVal.toLocaleString('en-US')} ≥ ${thresholdValue.toLocaleString('en-US')}），自动添加带链接引导语`,
+        : `已达标（${metricLabel} ${liveVal.toLocaleString('en-US')} ≥ ${thresholdValue.toLocaleString('en-US')}），自动添加带链接引导语${cfg.stopAfterThreshold ? '' : '（后续轮次仍可继续表情改帖）'}`,
+    };
+  }
+
+  // 爆款跑量保护检查：跑得太快的帖文先不改帖
+  const hot = checkHotPostVelocity(cfg, { liveMetrics, publishedAt, nowMs, prevMetrics });
+  if (hot.isHot) {
+    return {
+      action: 'hot_skip',
+      skipEdit: true,
+      reachedThreshold: false,
+      hotVelocity: hot,
+      metricKey: hot.metricKey,
+      metricLabel: hot.metricLabel,
+      metricValue: hot.value,
+      thresholdValue: hot.threshold,
+      emojiDelta: 0,
+      nextCaption: '',
+      stopRemaining: false,
+      summary: hot.reason,
     };
   }
 
@@ -622,7 +743,7 @@ function evaluateAutoEditDecision({
   };
 }
 
-// 供前端预览：模拟多轮文案+表情组合 / 已有文案追加表情 + 最后一轮达标挂链接的效果
+// 供前端预览：模拟多轮文案+表情组合 / 已有文案追加表情 + 达标挂链接（及达标后继续追加表情）效果
 function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = 3 } = {}) {
   const cfg = normalizeAutoEditConfig(rule);
   let cur = String(sampleCaption ?? '').trim();
@@ -631,7 +752,7 @@ function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = 3 } =
   const count = Math.max(1, Math.min(8, Math.round(Number(rounds) || 3)));
   for (let i = 0; i < count; i++) {
     const res = evaluateAutoEditDecision({
-      rule: cfg,
+      rule: { ...cfg, hotGuardEnabled: false },
       liveMetrics: { [cfg.thresholdMetric]: Math.max(0, Math.round(cfg.thresholdValue * ((i + 1) / (count + 2)))) },
       baseCaption: base,
       currentCaption: cur,
@@ -647,6 +768,16 @@ function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = 3 } =
       currentCaption: cur,
     });
     steps.push({ round: count + 1, isThresholdDemo: true, ...hit });
+    cur = hit.nextCaption;
+    if (!cfg.stopAfterThreshold) {
+      const afterHit = evaluateAutoEditDecision({
+        rule: cfg,
+        liveMetrics: { [cfg.thresholdMetric]: Math.max(cfg.thresholdValue, 1) + 2500 },
+        baseCaption: base,
+        currentCaption: cur,
+      });
+      steps.push({ round: count + 2, isPostThresholdEmojiDemo: true, ...afterHit });
+    }
   }
   return steps;
 }
@@ -672,6 +803,7 @@ module.exports = {
   buildEmojiAdjustedCaption,
   buildSmartRandomCaption,
   buildThresholdPromoCaption,
+  checkHotPostVelocity,
   evaluateAutoEditDecision,
   previewAutoEditSequence,
 };

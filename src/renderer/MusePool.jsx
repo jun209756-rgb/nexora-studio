@@ -69,28 +69,23 @@ function MuseAccountModal({ account = null, nextIndex = 1, onClose }) {
       }
     >
       <div className="stack" style={{ gap: 14 }}>
-        <div className="mp-alert-box mp-alert-danger">
-          <strong>⚠️ 重要提醒：目前 Muse 仅支持【美国地区】注册和使用！</strong>
-          <p>如果你当前不在美国地区，请先开启 VPN 并切换到【美国节点】，或在下方第 2 项填入独立美国代理 IP，再进行注册和登录，否则网页会提示所在地区不支持。</p>
-        </div>
-
         <div className="mp-alert-box mp-alert-info">
           <strong>操作非常简单的两步：</strong>
           <ol>
-            <li>确认已开启美国地区 VPN（或填好独立代理）后，直接点击右下角蓝色按钮【确定创建并去登录账号】。</li>
-            <li>软件会弹出独立的 Muse 官方网页窗口；登录完成后直接点窗口右上角「×」关闭，账号会自动转入后台运行并供发帖/改帖 AI 辅助调用。</li>
+            <li>直接点击右下角蓝色按钮【确定创建并去登录账号】，软件会弹出独立的 Muse 官方网页窗口。</li>
+            <li>在弹窗内完成登录之后，直接点窗口右上角「×」关闭，账号会自动转入后台保活，供发帖、改帖和「AI 内容增长作战室」免费调用。</li>
           </ol>
         </div>
 
-        <Field label="1. 给这个账号起个好记的名字（必填）" hint="例如「Muse 助手-01号」「美国号A」，方便在列表里区分额度。">
+        <Field label="1. 给这个账号起个好记的名字（必填）" hint="例如「Muse 助手-01号」「主力号A」，方便在列表里区分额度。">
           <input value={name} onChange={e => setName(e.target.value)} placeholder="Muse 助手-01号" maxLength={60} />
         </Field>
 
         <Field
-          label="2. 独立网络代理 IP（已开美国 VPN 请留空）"
+          label="2. 独立网络代理（选填，平时留空即可直连）"
           hint={account?.hasProxy
             ? `当前已保存加密代理：${account.proxyDisplay}（留空保持不变，输入新地址覆盖）`
-            : '仅在为单个账号分配独立美国代理 IP 时填写，格式：http://用户名:密码@IP:端口 或 socks5://IP:端口；代理密码会加密存入凭据库。'}
+            : '平时直接留空即可。仅当需要为单个账号分配独立代理 IP 时填写，格式：http://用户名:密码@IP:端口 或 socks5://IP:端口；密码会加密存入凭据库。'}
         >
           <input
             value={proxy}
@@ -100,7 +95,7 @@ function MuseAccountModal({ account = null, nextIndex = 1, onClose }) {
           {account?.hasProxy && (
             <label className="check" style={{ marginTop: 6 }}>
               <input type="checkbox" checked={clearProxy} onChange={e => { setClearProxy(e.target.checked); if (e.target.checked) setProxy(''); }} />
-              清除已保存的独立代理（恢复跟随本机 VPN）
+              清除已保存的独立代理（恢复直连）
             </label>
           )}
         </Field>
@@ -422,7 +417,7 @@ export function MusePoolView() {
                         <div className="stack" style={{ gap: 4 }}>
                           <strong>{acc.name}</strong>
                           <div className="row wrap" style={{ gap: 6 }}>
-                            <Badge tone={acc.hasProxy ? 'blue' : ''}>{acc.hasProxy ? `代理 ${acc.proxyDisplay}` : '本机 VPN / 直连'}</Badge>
+                            <Badge tone={acc.hasProxy ? 'blue' : ''}>{acc.hasProxy ? `代理 ${acc.proxyDisplay}` : '默认网络直连'}</Badge>
                             {acc.note && <small className="muted">{acc.note}</small>}
                           </div>
                         </div>
@@ -489,7 +484,7 @@ export function MusePoolView() {
       </Card>
 
       <Note>
-        使用提示：第 1 步先开美国节点 VPN → 第 2 步点「添加 Muse 账号」并在弹出的独立窗口中登录你的 Muse 账号 → 第 3 步关掉窗口转入后台 → 第 4 步打开上方蓝色卡片里的「总开关」。以后每次发帖、改帖遇到界面变化时，软件都会自动用已就绪的 Muse 账号辅助定位点击，并实时扣减上方额度计数。
+        使用提示：第 1 步点「添加 Muse 账号」并在弹出的独立窗口中登录你的 Muse 账号 → 第 2 步关掉窗口转入后台 → 第 3 步打开上方蓝色卡片里的「总开关」。以后每次发帖、改帖遇到界面变化或使用「AI 内容增长作战室」分析数据时，软件都会自动调用已就绪的 Muse 账号，并实时扣减上方额度计数。
       </Note>
 
       {editModal && (

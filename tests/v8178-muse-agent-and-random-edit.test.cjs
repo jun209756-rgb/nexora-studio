@@ -32,11 +32,11 @@ function makeSeededRng(seed = 42) {
   };
 }
 
-test('V8.1.78 版本号为 8.1.78', () => {
-  assert.equal(pkg.version, '8.1.78');
+test('V8.1.79 版本号为 8.1.79', () => {
+  assert.equal(pkg.version, '8.1.79');
 });
 
-test('V8.1.78 先密后疏路线生成器：前期密集、后期稀疏、严格递增且覆盖多种节奏与次数', () => {
+test('V8.1.79 先密后疏路线生成器：前期密集、后期稀疏、严格递增且覆盖多种节奏与次数', () => {
   for (const pace of Object.keys(ROUTE_PACES)) {
     for (const rounds of [3, 6, 8, 10]) {
       const route = generateFrontLoadedRoute({ rounds, pace, totalHours: 24, jitter: true, rng: makeSeededRng(100 + rounds) });
@@ -55,7 +55,7 @@ test('V8.1.78 先密后疏路线生成器：前期密集、后期稀疏、严格
   }
 });
 
-test('V8.1.78 文案+表情智能组合：无正文采用「文案+符号组合」，已有正文严格保留原正文仅追加符号，达标自动挂引导语', () => {
+test('V8.1.79 文案+表情智能组合：无正文采用「文案+符号组合」，已有正文严格保留原正文仅追加符号，达标自动挂引导语', () => {
   const captions = parseCaptionLines('愿你今天被温柔以待\n每一份坚持都会发光\n愿你今天被温柔以待\n\n');
   assert.deepEqual(captions, ['愿你今天被温柔以待', '每一份坚持都会发光']);
 
@@ -68,6 +68,7 @@ test('V8.1.78 文案+表情智能组合：无正文采用「文案+符号组合�
     thresholdMetric: 'views',
     thresholdValue: 10000,
     promoCtaText: '更多精彩请看：https://example.com/go',
+    stopAfterThreshold: true,
   });
   assert.equal(cfg.captionTable.length, 2);
   assert.ok(Object.hasOwn(CAPTION_STRATEGIES, cfg.captionStrategy));
@@ -120,7 +121,7 @@ test('V8.1.78 文案+表情智能组合：无正文采用「文案+符号组合�
   assert.equal(preview[3].action, 'promo_cta');
 });
 
-test('V8.1.78 主进程与渲染层 auto-edit-rules 逻辑保持一致', async () => {
+test('V8.1.79 主进程与渲染层 auto-edit-rules 逻辑保持一致', async () => {
   const mjsUrl = pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'auto-edit-rules.mjs')).href;
   const esm = await import(mjsUrl);
   const cjsRoute = generateFrontLoadedRoute({ rounds: 6, pace: 'balanced', totalHours: 24, jitter: false });
@@ -141,7 +142,7 @@ test('V8.1.78 主进程与渲染层 auto-edit-rules 逻辑保持一致', async (
   assert.equal(r2.action, r1.action);
 });
 
-test('V8.1.78 Muse 自主代理红线校验：拦截移至垃圾箱/私密文件夹/删除/速推/禁用项及非编辑器输入', () => {
+test('V8.1.79 Muse 自主代理红线校验：拦截移至垃圾箱/私密文件夹/删除/速推/禁用项及非编辑器输入', () => {
   const candidates = [
     { id: 1, role: 'menuitem', text: '编辑帖子', aria: '编辑帖子', isEditor: false, enabled: true, cx: 400, cy: 260 },
     { id: 2, role: 'menuitem', text: '移至垃圾箱', aria: '', isEditor: false, enabled: true, cx: 400, cy: 520 },
@@ -163,7 +164,7 @@ test('V8.1.78 Muse 自主代理红线校验：拦截移至垃圾箱/私密文件
   assert.equal(typeOk.text, '__TARGET_TEXT__');
 });
 
-test('V8.1.78 Muse 自主代理端到端：敏感页硬拦截 + 多步自主点击/本地精确输入/红线拦截/验收完成', async () => {
+test('V8.1.79 Muse 自主代理端到端：敏感页硬拦截 + 多步自主点击/本地精确输入/红线拦截/验收完成', async () => {
   // 1) 登录敏感页直接拦截，绝不调用 AI
   let calledOnLogin = 0;
   const loginPage = {
@@ -266,7 +267,7 @@ test('V8.1.78 Muse 自主代理端到端：敏感页硬拦截 + 多步自主点�
   assert.equal(phase, 'saved');
 });
 
-test('V8.1.78 原生适配截图中的整页 /post/edit/?story_id=... 编辑 Reels：空占位符触发「文案+表情组合」并保存成功', async () => {
+test('V8.1.79 原生适配截图中的整页 /post/edit/?story_id=... 编辑 Reels：空占位符触发「文案+表情组合」并保存成功', async () => {
   let curUrl = 'https://www.facebook.com/reel/1884770059371237/';
   let editorText = '描述一下你的 Reels...'; // Lexical 占位文本应被当作空正文！
   let saveClicked = false;
@@ -352,7 +353,7 @@ test('V8.1.78 原生适配截图中的整页 /post/edit/?story_id=... 编辑 Ree
   assert.ok(res.resolvedCaption.startsWith('点亮你的一天，记得分享给重要的人'), `应触发文案+表情组合，实际：${res.resolvedCaption}`);
 });
 
-test('V8.1.78 常规 DOM 找不到菜单/评论框时，改帖与置顶留言自动切到 Muse 多步自主代理完成', async () => {
+test('V8.1.79 常规 DOM 找不到菜单/评论框时，改帖与置顶留言自动切到 Muse 多步自主代理完成', async () => {
   // 1) 改帖兜底
   let editPhase = 'post';
   let editedText = '';
@@ -453,7 +454,7 @@ test('V8.1.78 常规 DOM 找不到菜单/评论框时，改帖与置顶留言自
   assert.equal(commentedText, '请看简介链接');
 });
 
-test('V8.1.78 旧库平滑迁移 + ruleSnapshot 保留文案表与节奏 + caption_emoji_combo 持久化', () => {
+test('V8.1.79 旧库平滑迁移 + ruleSnapshot 保留文案表与节奏 + caption_emoji_combo 持久化', () => {
   const legacy = defaultState();
   legacy.postEdits = [
     { id: 'pedit_1', recordId: 'rec_1', mode: 'auto', triggeredAction: 'caption_emoji_combo', status: 'succeeded' },

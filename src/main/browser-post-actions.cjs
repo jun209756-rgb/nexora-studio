@@ -18,12 +18,14 @@ const UNPIN_RE = /取消置顶|取消置頂|取消釘選|unpin/i;
 const PIN_CONFIRM_RE = /^(?:置顶|置頂|釘選|确认|確認|确定|確定|pin|confirm)$/i;
 const PINNED_BADGE_RE = /已置顶|已置頂|已釘選|置顶评论|置頂留言|釘選留言|pinned comment|pinned/i;
 
-const POST_MENU_RE = /此帖子的操作|此貼文的操作|此贴文的操作|此\s*reels?\s*的操作|此视频的(?:操作|更多选项)|此影片的(?:操作|更多選項)|更多选项|更多選項|actions for this (?:post|reel|video)|more options|reel options|video options|^更多$|^more$|^options$|^操作$/i;
+const POST_MENU_RE = /此帖子的操作|此貼文的操作|此贴文的操作|可对.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?\s*的操作|此视频的(?:操作|更多选项)|此影片的(?:操作|更多選項)|更多选项|更多選項|actions for this (?:post|reel|video)|more options|reel options|video options|^更多$|^more$|^options$|^操作$/i;
 const COMMENT_ONLY_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|comment actions|此评论|此留言|this comment/i;
 const NAV_MENU_EXCLUDE_RE = /你的个人主页|你的帳號|your profile|account|菜单|menu|messenger|通知|notifications|搜索|search|快捷方式|shortcuts|切换|switch|关闭|close|静音|mute|音量|volume|全屏|full ?screen|播放|play|暂停|pause|字幕|caption|点赞|赞|like|评论|留言|comment|分享|share|转发|send|收藏|save/i;
 const EDIT_POST_MENU_RE = /^(?:编辑帖子|編輯貼文|编辑帖文|编辑视频|編輯影片|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑说明|编辑描述|编辑内容|编辑标题|編輯標題|edit post|edit video|edit reels?|edit description|edit caption)$/i;
 const EDIT_POST_LOOSE_RE = /编辑帖子|編輯貼文|编辑帖文|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|编辑视频|編輯影片|编辑说明|编辑描述|edit post|edit reels?|edit video|edit description|edit caption/i;
 const SAVE_EDIT_RE = /^(?:保存|儲存|保存更改|儲存變更|完成|save|save changes|done)$/i;
+const MBS_SAVE_EDIT_RE = /^(?:发布|發佈|保存|儲存|保存更改|儲存變更|完成|publish|save|save changes|done)$/i;
+const MBS_MANAGE_MENU_RE = /^(?:管理帖子|管理貼文|manage post)$/i;
 
 function actionError(message) {
   const err = new Error(message);
@@ -385,7 +387,7 @@ async function openPostActionMenu(page, { isReel = false, skipIndex = 0 } = {}) 
     const postRe = new RegExp(postMenuReSrc, 'i');
     const commentOnlyRe = new RegExp(commentOnlyReSrc, 'i');
     const navExcludeRe = new RegExp(navExcludeReSrc, 'i');
-    const exactPostRe = /此帖子|此貼文|此贴文|此\s*reels?|此视频|此影片|actions for this (?:post|reel|video)|reel options|video options/i;
+    const exactPostRe = /此帖子|此貼文|此贴文|可对.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?|此视频|此影片|actions for this (?:post|reel|video)|reel options|video options/i;
     const isVis = el => {
       if (!el) return false;
       const r = el.getBoundingClientRect();
@@ -487,6 +489,7 @@ async function clickEditInPostMenu(page) {
 async function locateEditDialogEditor(page) {
   const curUrl = String(page.url?.() || '');
   const isPostEditPage = /\/post\/edit\b/i.test(curUrl);
+  const isMbsComposerPage = /business\.facebook\.com\/latest\/composer\b/i.test(curUrl);
   const dialogs = page.locator('[role="dialog"]');
   const dCount = await dialogs.count().catch(() => 0);
   for (let i = dCount - 1; i >= 0; i--) {
@@ -499,12 +502,12 @@ async function locateEditDialogEditor(page) {
       if (!(await ed.isVisible().catch(() => false))) continue;
       const aria = String((await ed.getAttribute('aria-label').catch(() => '')) || '');
       if (/搜索|search|写评论|发表评论|write a comment|comment/i.test(aria)) continue;
-      return { dialog, editor: ed, inline: false, fullPageEdit: false };
+      return { dialog, editor: ed, inline: false, fullPageEdit: false, mbsEdit: isMbsComposerPage };
     }
   }
-  // 兜底：Facebook 新版「编辑 Reels」会跳转到整页 /post/edit/?story_id=...，
-  // 编辑框「描述一下你的 Reels...」位于左侧栏，未必在 [role="dialog"] 或 [role="main"] 内。
-  const selectors = isPostEditPage
+  // 兜底：Facebook 新版「编辑 Reels」（/post/edit/）与 Meta Business Suite「编辑已发布的帖子」（/latest/composer/）
+  // 均为整页布局，正文框不在 [role="dialog"] 内。
+  const selectors = (isPostEditPage || isMbsComposerPage)
     ? '[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea'
     : '[role="main"] [role="textbox"][contenteditable="true"], [role="main"] [data-lexical-editor="true"], [role="main"] textarea, form [role="textbox"][contenteditable="true"], form textarea, [role="textbox"][contenteditable="true"], [data-lexical-editor="true"]';
   const inlineEditors = page.locator(selectors);
@@ -516,11 +519,204 @@ async function locateEditDialogEditor(page) {
       + ' ' + String((await ed.getAttribute('placeholder').catch(() => '')) || '')
       + ' ' + String((await ed.getAttribute('aria-placeholder').catch(() => '')) || '');
     if (/搜索|search|写评论|发表评论|留言|write a comment|comment/i.test(aria)) continue;
-    if (isPostEditPage || /描述|说明|正文|编辑|新鲜事|describe|caption|reels?|post|mind/i.test(aria)) {
-      return { dialog: null, editor: ed, inline: true, fullPageEdit: isPostEditPage };
+    if (isPostEditPage || isMbsComposerPage || /描述|说明|正文|文字|编辑|新鲜事|describe|caption|reels?|post|mind|text/i.test(aria)) {
+      return { dialog: null, editor: ed, inline: true, fullPageEdit: isPostEditPage || isMbsComposerPage, mbsEdit: isMbsComposerPage };
     }
   }
   return null;
+}
+
+function extractPostIdFromLink(link) {
+  try {
+    const u = new URL(String(link || ''));
+    for (const k of ['story_fbid', 'fbid', 'v', 'business_content_id']) {
+      const v = u.searchParams.get(k);
+      if (v && /^\d{6,}$/.test(v)) return v;
+    }
+    const m = u.pathname.match(/\/(?:reels?|videos|posts|permalink)\/(?:[^/]+\/)?(\d{6,})/i);
+    return m ? m[1] : '';
+  } catch {
+    return '';
+  }
+}
+
+// V8.1.79: 支持在 Meta Business Suite（business.facebook.com/latest/posts/published_posts/?asset_id=...）
+// 通过「按编号或配文搜索 -> ... -> 管理帖子 -> 编辑帖子 -> 编辑已发布的帖子 -> 发布」编辑专页帖文与 Reels。
+async function editPostViaMetaBusinessSuite({
+  page,
+  pageEntity,
+  link,
+  targetCaption,
+  resolveCaption = null,
+  captionsMatch = defaultCaptionsMatch,
+  liveMetrics = null,
+  task = null,
+  step = async () => {},
+  logger = null,
+  sleep = defaultSleep,
+} = {}) {
+  const assetId = String(pageEntity?.id || '').trim();
+  const postId = extractPostIdFromLink(link);
+  if (!assetId && !/business\.facebook\.com\/latest\/composer/i.test(String(page.url?.() || ''))) {
+    return null;
+  }
+
+  let currentCaptionTarget = String(targetCaption || '');
+  let autoDecision = null;
+
+  if (!/business\.facebook\.com\/latest\/composer/i.test(String(page.url?.() || ''))) {
+    const mbsUrl = `https://business.facebook.com/latest/posts/published_posts/?asset_id=${encodeURIComponent(assetId)}`;
+    await step(task, page, '正在打开 Meta Business Suite「已发布帖文」尝试编辑…');
+    await page.goto(mbsUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await sleep(3200);
+
+    // 若有帖文/Reels 编号，在「按编号或配文搜索」输入编号精准定位
+    if (postId) {
+      const searched = await page.evaluate(pid => {
+        /*MBS_SEARCH_POST*/
+        const inputs = [...document.querySelectorAll('input[type="search"], input[type="text"], input[placeholder*="编号"], input[placeholder*="搜索"], input[aria-label*="搜索"], input[placeholder*="Search"]')];
+        const box = inputs.find(el => {
+          const r = el.getBoundingClientRect();
+          return r.width > 80 && r.height > 16;
+        });
+        if (!box) return { found: false };
+        box.focus();
+        const r = box.getBoundingClientRect();
+        return { found: true, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+      }, postId).catch(() => ({ found: false }));
+      if (searched.found) {
+        if (page.mouse?.click) await page.mouse.click(searched.bx, searched.by).catch(() => {});
+        await sleep(200);
+        if (page.keyboard?.press) await page.keyboard.press('Control+a').catch(() => {});
+        if (page.keyboard?.insertText) await page.keyboard.insertText(postId).catch(() => {});
+        if (page.keyboard?.press) await page.keyboard.press('Enter').catch(() => {});
+        await sleep(2800);
+      }
+    }
+
+    // 在列表中找到目标行（或搜索后首行）的「…」按钮
+    const dotBtn = await page.evaluate(pid => {
+      /*MBS_OPEN_ROW_MENU*/
+      const isVis = el => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width < 12 || r.height < 12 || r.top < 120) return false;
+        const st = getComputedStyle(el);
+        return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+      };
+      const rows = [...document.querySelectorAll('[role="row"], tr')].filter(isVis);
+      const findDotsInRow = row => {
+        const btns = [...row.querySelectorAll('button, [role="button"]')].filter(isVis);
+        return btns.find(b => {
+          const txt = String(b.innerText || '').trim();
+          const aria = String(b.getAttribute('aria-label') || '').trim();
+          return /^(\.\.\.|…|更多|more|操作|actions)/i.test(aria || txt)
+            || (b.getAttribute('aria-haspopup') === 'menu' && !/速推|boost|筛选|filter/i.test(aria + txt));
+        }) || null;
+      };
+      const matchingRow = pid ? rows.find(r => (r.innerText || '').includes(pid) || (r.innerHTML || '').includes(pid)) : null;
+      const ordered = matchingRow ? [matchingRow, ...rows.filter(r => r !== matchingRow)] : rows;
+      for (const row of ordered) {
+        if (/发布日期|标题|状态/.test(String(row.innerText || '').slice(0, 40))) continue;
+        const btn = findDotsInRow(row);
+        if (btn) {
+          btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const r = btn.getBoundingClientRect();
+          btn.click();
+          return { clicked: true, matchedPid: row === matchingRow, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+        }
+      }
+      return { clicked: false };
+    }, postId).catch(() => ({ clicked: false }));
+
+    if (!dotBtn.clicked) return null;
+    await sleep(900);
+
+    // 悬停/点击「管理帖子」展开子菜单
+    const manageHit = await clickVisibleButtonMatching(page, [MBS_MANAGE_MENU_RE.source]);
+    if (manageHit.clicked && page.mouse?.move && manageHit.bx > 0) {
+      await page.mouse.move(manageHit.bx, manageHit.by).catch(() => {});
+      await sleep(750);
+    }
+
+    // 点击子菜单中的「编辑帖子」
+    let editHit = await clickEditInPostMenu(page);
+    if (!editHit.clicked) {
+      const btnHit = await clickVisibleButtonMatching(page, [EDIT_POST_MENU_RE.source, EDIT_POST_LOOSE_RE.source]);
+      if (btnHit.clicked) editHit = { menuOpen: true, clicked: true, text: btnHit.text };
+    }
+    if (!editHit.clicked) return null;
+  }
+
+  // 等待进入 Meta Business Suite「编辑已发布的帖子」（/latest/composer/）
+  await step(task, page, '已进入 Meta Business Suite 编辑页，正在定位文字框…');
+  let found = null;
+  for (let i = 0; i < 20; i++) {
+    await sleep(550);
+    found = await locateEditDialogEditor(page);
+    if (found) break;
+  }
+  if (!found) return null;
+
+  const { editor } = found;
+  const edPlaceholder = String((await editor.getAttribute?.('aria-placeholder').catch(() => '')) || (await editor.getAttribute?.('placeholder').catch(() => '')) || '');
+  const beforeText = cleanEditorText(String((await editor.innerText?.().catch(() => '')) || ''), edPlaceholder);
+
+  if (typeof resolveCaption === 'function') {
+    const resolved = await resolveCaption({ liveMetrics, curUrl: page.url?.() || link, isReel: /\/reels?\//i.test(link), liveEditorText: beforeText });
+    if (resolved && typeof resolved === 'object') {
+      autoDecision = resolved.decision || resolved;
+      if (autoDecision?.skipEdit) {
+        return { ok: true, skipped: true, viaMbs: true, autoDecision, beforeMetrics: liveMetrics, executedAt: new Date().toISOString(), message: autoDecision.summary };
+      }
+      const nextText = String(resolved.nextCaption ?? resolved.caption ?? '').replace(/\r\n/g, '\n');
+      if (nextText.trim()) currentCaptionTarget = nextText;
+    }
+  }
+
+  await step(task, page, '正在 Meta Business Suite 中修改帖文文字…');
+  await editor.click?.({ timeout: 5000 }).catch(() => {});
+  await sleep(250);
+  if (page.keyboard?.press) {
+    await page.keyboard.press('Control+a').catch(() => {});
+    await sleep(120);
+    await page.keyboard.press('Backspace').catch(() => {});
+    await sleep(180);
+  }
+  await typeMultilineText(page, currentCaptionTarget, editor);
+  await sleep(550);
+  let matched = captionsMatch(cleanEditorText(await editor.innerText?.().catch(() => ''), edPlaceholder), currentCaptionTarget);
+  if (!matched && typeof editor.fill === 'function') {
+    await editor.fill(currentCaptionTarget, { timeout: 20000 }).catch(() => {});
+    await sleep(450);
+    matched = captionsMatch(cleanEditorText(await editor.innerText?.().catch(() => ''), edPlaceholder), currentCaptionTarget);
+  }
+  if (!matched) return null;
+
+  await step(task, page, '文案核对一致，正在点击 Meta Business Suite「发布 / 保存」…');
+  let saveClick = { clicked: false };
+  for (let w = 0; w < 6; w++) {
+    saveClick = await clickVisibleButtonMatching(page, [MBS_SAVE_EDIT_RE.source]);
+    if (saveClick.clicked) break;
+    await sleep(500);
+  }
+  if (!saveClick.clicked) return null;
+
+  for (let i = 0; i < 20; i++) {
+    await sleep(600);
+    if (!/\/latest\/composer\b/i.test(String(page.url?.() || ''))) break;
+  }
+  await sleep(1000);
+  logger?.info?.('Meta Business Suite 自动改帖成功', JSON.stringify({ link, assetId, postId, captionLen: currentCaptionTarget.length }));
+  return {
+    ok: true,
+    viaMbs: true,
+    resolvedCaption: currentCaptionTarget,
+    autoDecision,
+    beforeMetrics: liveMetrics,
+    executedAt: new Date().toISOString(),
+    message: autoDecision?.summary ? `Meta Business Suite 改帖成功（${autoDecision.summary}）` : 'Meta Business Suite 改帖已保存成功',
+  };
 }
 
 function cleanEditorText(raw, placeholder = '') {
@@ -635,11 +831,45 @@ async function editFacebookPostInBrowser({
   };
   if (typeof resolveCaption === 'function') {
     await runResolveCaption(undefined);
+    // V8.1.79: 爆款跑量保护命中时，直接跳过改帖并保护自然推荐流量！
+    if (autoDecision?.skipEdit) {
+      await step(task, page, autoDecision.summary || '🔥 帖文跑量很快，本轮暂不改帖以保护推荐流量');
+      logger?.info?.('自动改帖触发爆款跑量保护跳过', JSON.stringify({ link, summary: autoDecision.summary || '', metrics: liveMetrics }));
+      return {
+        ok: true,
+        skipped: true,
+        autoDecision,
+        beforeMetrics: liveMetrics,
+        executedAt: new Date().toISOString(),
+        message: autoDecision.summary || '帖文正在快速起量，本轮暂不改帖',
+      };
+    }
     if (!targetCaption.trim()) throw actionError('自动改帖生成的目标文案为空，已停止操作。');
     if (autoDecision?.summary) {
       await step(task, page, `自动改帖判定：${autoDecision.summary}`);
     }
   }
+
+  // 如果链接本身就是 Meta Business Suite 编辑链接，直接走 MBS 编辑路径
+  if (/business\.facebook\.com\/latest\/(?:composer|posts)/i.test(curUrl)) {
+    const mbsDirect = await editPostViaMetaBusinessSuite({
+      page, pageEntity, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, task, step, logger, sleep,
+    });
+    if (mbsDirect?.ok) return mbsDirect;
+  }
+
+  const isGroupPost = /\/groups\//i.test(link) || /\/groups\//i.test(curUrl);
+  const tryMbsFallback = async (reason) => {
+    if (isGroupPost || !pageEntity?.id) return null;
+    try {
+      logger?.info?.('尝试转入 Meta Business Suite 兜底改帖', JSON.stringify({ link, pageId: pageEntity.id, reason }));
+      return await editPostViaMetaBusinessSuite({
+        page, pageEntity, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, task, step, logger, sleep,
+      });
+    } catch {
+      return null;
+    }
+  };
 
   // Muse 多步自主接管兜底：当 Facebook 改版导致常规菜单/编辑页找不到时，
   // 交由 Muse 代理按自然语言目标自主完成「打开菜单 -> 点编辑帖子 -> 填文案 -> 点保存」全流程。
@@ -717,6 +947,8 @@ async function editFacebookPostInBrowser({
   }
 
   if (!lastMenuClick.clicked) {
+    const mbsDone = await tryMbsFallback('menu-not-found');
+    if (mbsDone) return mbsDone;
     const museDone = await tryMuseAutonomousEdit('menu-not-found');
     if (museDone) return museDone;
     logger?.warn?.('改帖未找到操作菜单按钮', JSON.stringify({ link, curUrl, isReel, sampleButtons: lastMenuClick.sampleButtons || [] }));
@@ -758,12 +990,16 @@ async function editFacebookPostInBrowser({
   }
 
   if (!editClick.menuOpen) {
+    const mbsDone = await tryMbsFallback('menu-not-open');
+    if (mbsDone) return mbsDone;
     const museDone = await tryMuseAutonomousEdit('menu-not-open');
     if (museDone) return museDone;
     logger?.warn?.('改帖点击菜单后未展开', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [] }));
     throw actionError('点击「…」后操作菜单未展开，无法进入编辑。');
   }
   if (!editClick.clicked) {
+    const mbsDone = await tryMbsFallback('edit-item-missing');
+    if (mbsDone) return mbsDone;
     const museDone = await tryMuseAutonomousEdit('edit-item-missing');
     if (museDone) return museDone;
     logger?.warn?.('改帖菜单中未看到编辑选项', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [], menuItems: allSeenItems }));
@@ -837,22 +1073,34 @@ async function editFacebookPostInBrowser({
     throw actionError('填入编辑框的文案与目标内容不一致，已停止保存，请检查账号窗口。');
   }
 
-  // 7. 点击「保存 / Save」并等待弹窗关闭或 /post/edit/ 页面跳转离开（支持等保存按钮由灰变蓝）
+  // 7. 点击「保存 / Save」并等待弹窗关闭或 /post/edit/ 页面跳转离开（支持等保存按钮由灰变蓝；若 Lexical 未触发脏状态，自动以真实键盘事件重填激活保存按钮）
   await step(task, page, '文案核对一致，正在点击保存…');
   let saveClick = { clicked: false };
   const saveScope = dialog ? '[role="dialog"]' : '';
-  for (let waitSave = 0; waitSave < 5; waitSave++) {
-    saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source], { scopeSelector: saveScope });
+  const savePattern = found.mbsEdit ? MBS_SAVE_EDIT_RE.source : SAVE_EDIT_RE.source;
+  for (let waitSave = 0; waitSave < 6; waitSave++) {
+    saveClick = await clickVisibleButtonMatching(page, [savePattern], { scopeSelector: saveScope });
     if (saveClick.clicked) break;
     if (waitSave === 1 && saveScope) {
-      saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source]);
+      saveClick = await clickVisibleButtonMatching(page, [savePattern]);
       if (saveClick.clicked) break;
+    }
+    // V8.1.79: 解决群帖/Lexical 编辑器经 fill() 填入后 React 脏状态未触发导致「保存」按钮一直灰掉的问题
+    if (waitSave === 2 && page.keyboard?.insertText && !captionsMatch(beforeText, targetCaption)) {
+      await editor.click?.({ timeout: 3000 }).catch(() => {});
+      await sleep(150);
+      await page.keyboard.press?.('Control+a').catch(() => {});
+      await sleep(100);
+      await page.keyboard.press?.('Backspace').catch(() => {});
+      await sleep(160);
+      await typeMultilineText(page, targetCaption, editor);
+      await sleep(450);
     }
     await sleep(450);
   }
   if (!saveClick.clicked) {
     const aiSave = await tryAiAssistClick({
-      goal: '找到并点击编辑帖文/编辑 Reels 界面底部的蓝色「保存 / Save / 完成 / Done」提交按钮',
+      goal: '找到并点击编辑帖文/编辑 Reels 界面底部的蓝色「保存 / Save / 发布 / Publish / 完成」提交按钮',
       purpose: '改帖定位保存按钮',
       forbidNote: '严禁点击取消、关闭(X)、放弃编辑、删除或速推',
       forbidRe: /取消|放弃|discard|cancel|关闭|close|删除|delete|速推|boost/i,
@@ -866,6 +1114,8 @@ async function editFacebookPostInBrowser({
       if (page.keyboard?.press) await page.keyboard.press('Escape').catch(() => {});
       return { ok: true, unchanged: true, resolvedCaption: targetCaption, autoDecision, beforeMetrics: liveMetrics, executedAt: new Date().toISOString(), message: '目标文案与原帖完全一致，无需改动。' };
     }
+    const mbsDone = await tryMbsFallback('save-btn-not-found');
+    if (mbsDone) return mbsDone;
     const museDone = await tryMuseAutonomousEdit('save-btn-not-found');
     if (museDone) return museDone;
     throw actionError('未找到可点击的「保存」按钮（可能文案未变化或超过字数限制）。');
@@ -924,8 +1174,10 @@ module.exports = {
   EDIT_POST_MENU_RE,
   EDIT_POST_LOOSE_RE,
   SAVE_EDIT_RE,
+  MBS_SAVE_EDIT_RE,
   actionError,
   sameFacebookPostUrl,
   commentAndPinOnPostInBrowser,
+  editPostViaMetaBusinessSuite,
   editFacebookPostInBrowser,
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMuse, Button, Badge, Field, Note, Icon } from './ui.jsx';
 import {
   THRESHOLD_METRICS,
@@ -28,6 +28,7 @@ export function AutoEditRuleEditor({
   const [customUnit, setCustomUnit] = useState('hour'); // 'min' | 'hour'
   const [captionInput, setCaptionInput] = useState('');
   const [captionLabel, setCaptionLabel] = useState('');
+  const [batchCaptionText, setBatchCaptionText] = useState('');
   const [emojiInput, setEmojiInput] = useState('');
   const [emojiLabel, setEmojiLabel] = useState('');
   const [previewSteps, setPreviewSteps] = useState(null);
@@ -63,8 +64,8 @@ export function AutoEditRuleEditor({
     patch({ offsetsMinutes: next, routeRounds: next.length });
   }
 
-  function addCaptionsToTable() {
-    const parsed = parseCaptionLines(captionInput);
+  function addCaptionsToTable(rawSource = captionInput, clearBatch = false) {
+    const parsed = parseCaptionLines(rawSource);
     if (!parsed.length) return;
     const existingSet = new Set((cfg.captionTable || []).map(x => x.text));
     const additions = parsed
@@ -75,13 +76,18 @@ export function AutoEditRuleEditor({
         label: captionLabel.trim().slice(0, 32) || '随机文案',
         enabled: true,
       }));
-    if (!additions.length) {
-      setCaptionInput('');
-      return;
+    if (additions.length) {
+      patch({ captionTable: [...(cfg.captionTable || []), ...additions] });
     }
-    patch({ captionTable: [...(cfg.captionTable || []), ...additions] });
-    setCaptionInput('');
+    if (clearBatch) setBatchCaptionText('');
+    else setCaptionInput('');
     setCaptionLabel('');
+  }
+
+  function updateCaptionLabel(id, label) {
+    patch({
+      captionTable: (cfg.captionTable || []).map(row => row.id === id ? { ...row, label: label.slice(0, 40) } : row),
+    });
   }
 
   function toggleCaptionRow(id) {
@@ -324,25 +330,40 @@ export function AutoEditRuleEditor({
           智能规则：若帖文当前没有正文（如空白 Reels 描述），每轮自动从下方文案库随机抽取一条文案 + 3–5 个表情符号组合；<strong>若帖文已经自带正文文案，则严格保留原正文，只在原正文上追加/微调表情符号</strong>。
         </small>
 
-        <div className="row wrap" style={{ gap: 8, alignItems: 'flex-start' }}>
-          <textarea
-            rows={2}
-            style={{ flex: '1 1 280px' }}
+        <div className="row wrap" style={{ gap: 8 }}>
+          <input
+            style={{ flex: '1 1 260px' }}
             value={captionInput}
             onChange={e => setCaptionInput(e.target.value)}
-            placeholder={'批量输入或粘贴多条备选文案（每行一条），例如：\n愿今天的温暖与平安常伴你左右\n点击收藏这份好运，记得评论留言'}
+            onKeyDown={e => { if (e.key === 'Enter' && captionInput.trim()) { e.preventDefault(); addCaptionsToTable(captionInput, false); } }}
+            placeholder="输入一条改帖文案（像表情一样一行一条添加，按回车快速添加）"
           />
-          <div className="stack" style={{ gap: 6, width: 140 }}>
-            <input
-              value={captionLabel}
-              onChange={e => setCaptionLabel(e.target.value)}
-              placeholder="备注标签（选填）"
+          <input
+            style={{ width: 140 }}
+            value={captionLabel}
+            onChange={e => setCaptionLabel(e.target.value)}
+            placeholder="分类/备注（选填）"
+          />
+          <Button variant="small primary" icon="plus" disabled={!captionInput.trim()} onClick={() => addCaptionsToTable(captionInput, false)}>
+            添加到文案表
+          </Button>
+        </div>
+
+        <details className="ae-route-custom">
+          <summary>需要一次粘贴多条文案？点这里批量导入（每行一条）</summary>
+          <div className="row wrap" style={{ gap: 8, marginTop: 8, alignItems: 'flex-start' }}>
+            <textarea
+              rows={3}
+              style={{ flex: '1 1 280px' }}
+              value={batchCaptionText}
+              onChange={e => setBatchCaptionText(e.target.value)}
+              placeholder={'每行一条备选文案，例如：\n愿今天的温暖与平安常伴你左右\n点击收藏这份好运，记得评论留言'}
             />
-            <Button variant="small primary" icon="plus" disabled={!captionInput.trim()} onClick={addCaptionsToTable}>
-              添加到文案表
+            <Button variant="small primary" icon="plus" disabled={!batchCaptionText.trim()} onClick={() => addCaptionsToTable(batchCaptionText, true)}>
+              批量导入文案
             </Button>
           </div>
-        </div>
+        </details>
 
         {(cfg.captionTable || []).length > 0 && (
           <div className="ae-emoji-table-wrap">
@@ -350,6 +371,7 @@ export function AutoEditRuleEditor({
               <thead>
                 <tr>
                   <th>随机文案内容（可点击微调）</th>
+                  <th style={{ width: 130 }}>备注 / 标签</th>
                   <th style={{ width: 90 }}>参与抽选</th>
                   <th style={{ width: 68, textAlign: 'right' }}>移除</th>
                 </tr>
@@ -362,6 +384,14 @@ export function AutoEditRuleEditor({
                         className="ae-inline-input"
                         value={row.text || ''}
                         onChange={e => updateCaptionText(row.id, e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ae-inline-input"
+                        value={row.label || ''}
+                        onChange={e => updateCaptionLabel(row.id, e.target.value)}
+                        placeholder="备注"
                       />
                     </td>
                     <td>
@@ -502,13 +532,65 @@ export function AutoEditRuleEditor({
             placeholder="例如：👉 完整高清版与更多精彩请点击：https://example.com/..."
           />
         </Field>
+        {/* 🔥 爆款跑量保护：起量很快的帖文先不改 */}
+        <div className="ae-hotguard-box">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={cfg.hotGuardEnabled === true}
+              onChange={e => patch({ hotGuardEnabled: e.target.checked })}
+            />
+            <span><strong>🔥 爆款跑量保护（帖文跑得很快时暂不改帖，保护自然推荐流量）</strong></span>
+          </label>
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
+            <small className="muted">如果发布后</small>
+            <input
+              type="number"
+              min={0.5}
+              max={72}
+              step={0.5}
+              style={{ width: 68 }}
+              value={cfg.hotGuardWindowHours ?? 1}
+              onChange={e => patch({ hotGuardWindowHours: Math.max(0.25, Number(e.target.value) || 1) })}
+            />
+            <small className="muted">小时内，</small>
+            <select
+              style={{ width: 100 }}
+              value={cfg.hotGuardMetric || 'likes'}
+              onChange={e => patch({ hotGuardMetric: e.target.value })}
+            >
+              {Object.entries(THRESHOLD_METRICS).map(([k, label]) => (
+                <option key={k} value={k}>{label}</option>
+              ))}
+            </select>
+            <small className="muted">≥</small>
+            <input
+              type="number"
+              min={1}
+              max={100000000}
+              style={{ width: 88 }}
+              value={cfg.hotGuardThreshold ?? 50}
+              onChange={e => patch({ hotGuardThreshold: Math.max(0, Number(e.target.value) || 0) })}
+            />
+            <small className="muted">→ 说明起量很快，本轮跳过先不改；未达到则按路线正常改帖。</small>
+          </div>
+          <label className="check" style={{ marginTop: 6 }}>
+            <input
+              type="checkbox"
+              checked={cfg.hotGuardCheckRate !== false}
+              onChange={e => patch({ hotGuardCheckRate: e.target.checked })}
+            />
+            <small className="muted">超过首窗口后，若近期每 {cfg.hotGuardWindowHours ?? 1} 小时新增仍 ≥ {cfg.hotGuardThreshold ?? 50} 也继续保护不改（注：一旦达到下方引流阈值仍会正常挂上带链接引导语）</small>
+          </label>
+        </div>
+
         <label className="check">
           <input
             type="checkbox"
-            checked={cfg.stopAfterThreshold !== false}
-            onChange={e => patch({ stopAfterThreshold: e.target.checked })}
+            checked={cfg.stopAfterThreshold !== true}
+            onChange={e => patch({ stopAfterThreshold: !e.target.checked })}
           />
-          <span><strong>达标并成功加上带链接引导语后，自动停止该帖文后续剩余轮次</strong></span>
+          <span><strong>达标并加上带链接引导语后，后续轮次依然继续追加/微调表情符号改帖（保留正文与链接）</strong></span>
         </label>
 
         {/* 一键模拟预览（支持空正文 Reels 与已有正文对比测试） */}
@@ -535,7 +617,11 @@ export function AutoEditRuleEditor({
                 <div key={st.round} className={`ae-preview-step ${st.reachedThreshold ? 'hit' : ''}`}>
                   <div className="row wrap" style={{ gap: 8 }}>
                     <Badge tone={st.reachedThreshold ? 'green' : st.action === 'caption_emoji_combo' ? 'purple' : 'blue'}>
-                      {st.isThresholdDemo ? '达标演示轮' : `第 ${st.round} 次（${formatOffsetLabel(cfg.offsetsMinutes[st.round - 1] || 60)}）`}
+                      {st.isPostThresholdEmojiDemo
+                        ? '达标后续表情轮'
+                        : st.isThresholdDemo
+                          ? '达标挂链接轮'
+                          : `第 ${st.round} 次（${formatOffsetLabel(cfg.offsetsMinutes[st.round - 1] || 60)}）`}
                     </Badge>
                     <small className="muted">{st.summary}</small>
                   </div>
@@ -553,17 +639,24 @@ export function AutoEditRuleEditor({
 export function AutoEditConsoleCard({ selectedRecords = [] }) {
   const { state, perform, notify } = useMuse();
   const savedConfig = useMemo(() => normalizeAutoEditConfig(state.autoEditConfig), [state.autoEditConfig]);
+  const savedSig = useMemo(() => JSON.stringify(savedConfig), [savedConfig]);
+  const lastSavedSigRef = useRef(savedSig);
   const [draft, setDraft] = useState(savedConfig);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [baseTimeMode, setBaseTimeMode] = useState('now');
 
+  // V8.1.79: 仅当数据库已保存的配置内容真正发生变化时才同步 draft，
+  // 彻底修复每隔几秒轮询刷新 state 时把用户刚选的「10 次路线」重置回旧「3 次」的问题！
   useEffect(() => {
-    setDraft(savedConfig);
-  }, [savedConfig]);
+    if (savedSig !== lastSavedSigRef.current) {
+      lastSavedSigRef.current = savedSig;
+      setDraft(savedConfig);
+    }
+  }, [savedSig, savedConfig]);
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(savedConfig);
+  const dirty = JSON.stringify(draft) !== savedSig;
 
   async function handleSaveRule() {
     setSaving(true);
@@ -655,7 +748,7 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
             </Button>
           </div>
           <Note>
-            工作原理：每条帖文点击链接下方「随机改帖」或开启新帖自动生效后，软件按「先密后疏」路线到点打开帖文（遇到新版 /post/edit/ 编辑 Reels 页也能自动填写保存，必要时由 Muse 多步自主操作）：先读实时「{metricLabel} / 互动」，未达标时无正文自动组合「文案 + 表情」、已有正文则保留原文追加/微调表情；达到 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} 立刻追加带链接引导语{draft.stopAfterThreshold !== false ? '并自动停止后续轮次' : ''}。
+            工作原理：每条帖文点击链接下方「随机改帖」或开启新帖自动生效后，软件按「先密后疏」路线到点打开帖文（支持普通帖、/post/edit/ 编辑 Reels、Meta Business Suite 与 Muse 多步自主操作）：先读实时「{metricLabel} / 互动」，若触发爆款跑量保护则先跳过不改；否则未达标时按「文案+表情组合 / 原正文追加表情」执行；达到 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} 自动追加带链接引导语{draft.stopAfterThreshold === true ? '并停止后续轮次' : '，且后续轮次依然可继续追加/微调表情'}。
           </Note>
         </div>
       )}

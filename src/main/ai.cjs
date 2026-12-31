@@ -294,7 +294,20 @@ class AIService{
     throw Error('AI 界面定位暂不可用（'+(errors.join('；')||'请先登录 Muse 账号池或配置 Gemini/Groq Key')+'）');
   }
   async generate(provider,prompt,options={}){
-    if(!['gemini','groq'].includes(provider))throw Error('请选择 Gemini 或 Groq');
+    if(!['gemini','groq','muse'].includes(provider))throw Error('请选择 Muse、Gemini 或 Groq');
+    if(provider==='muse'){
+      if(!this.musePool||typeof this.musePool.ask!=='function')throw Error('Muse 免费账号池尚未初始化。');
+      if(typeof this.musePool.isEnabled==='function'&&!this.musePool.isEnabled())throw Error('请先在「Muse 免费账号池」打开总开关，并至少登录一个可用 Muse 账号。');
+      if(typeof this.musePool.hasAvailableAccount==='function'&&!this.musePool.hasAvailableAccount())throw Error('当前没有已登录且有剩余额度的 Muse 账号，请前往「Muse 免费账号池」完成登录。');
+      const mResp=await this.musePool.ask({
+        prompt:String(prompt||''),
+        purpose:options?.purpose||'AI 内容增长分析',
+        expectJson:Boolean(options?.expectJson),
+        timeoutMs:Number(options?.timeoutMs)||95000,
+      });
+      if(!mResp?.text)throw Error('Muse 未返回分析文字结果，请稍后重试。');
+      return {model:mResp.accountName||'Muse 免费账号池',text:mResp.text};
+    }
     const keys=this.vault.getKeys(),settings=this.store.read().settings;
     const geminiMaxTokens=Number(options?.maxTokens)>0?Math.min(8192,Math.round(Number(options.maxTokens))):6500;
     const groqMaxTokens=Number(options?.maxTokens)>0?Math.min(4096,Math.round(Number(options.maxTokens))):2400;
@@ -537,14 +550,14 @@ class AIService{
       if(sampleRows.length)parts.push(`明细样本（最新 ${sampleRows.length} 条精简记录，共 ${rows.length} 条）：`+JSON.stringify(sampleRows));
       return parts.join('\n');
     };
-    const primaryTier=provider==='groq'?'compact':'full';
+    const primaryTier=(provider==='groq'||provider==='muse')?'compact':'full';
     const primaryMaxTokens=provider==='groq'?2400:6500;
     let result;
     try{
-      result=await this.generate(provider,buildPrompt(primaryTier),{maxTokens:primaryMaxTokens});
+      result=await this.generate(provider,buildPrompt(primaryTier),{maxTokens:primaryMaxTokens,purpose:'AI 内容增长作战分析',expectJson:false,timeoutMs:95000});
     }catch(err){
       if(!isRequestTooLargeError(err))throw err;
-      result=await this.generate(provider,buildPrompt('minimal'),{maxTokens:1600});
+      result=await this.generate(provider,buildPrompt('minimal'),{maxTokens:1600,purpose:'AI 内容增长作战分析',expectJson:false,timeoutMs:95000});
     }
     let cleanText=String(result.text||'');
     let extractedProfile=null;
@@ -618,11 +631,19 @@ class AIService{
     ].join('\n');
 
     const keys=this.vault.getKeys();
-    const order=provider&&['gemini','groq'].includes(provider)?[provider,provider==='gemini'?'groq':'gemini']:[geminiKeyList(keys).length?'gemini':'groq',geminiKeyList(keys).length?'groq':'gemini'];
+    const museReady=Boolean(this.musePool&&typeof this.musePool.hasAvailableAccount==='function'&&this.musePool.hasAvailableAccount());
+    const defaultOrder=[
+      ...(museReady?['muse']:[]),
+      ...(geminiKeyList(keys).length?['gemini']:[]),
+      ...(groqKeyList(keys).length?['groq']:[]),
+    ];
+    const order=provider&&['gemini','groq','muse'].includes(provider)
+      ?[provider,...defaultOrder.filter(x=>x!==provider)]
+      :(defaultOrder.length?defaultOrder:['gemini','groq']);
     let result=null,usedProvider='',lastErr=null;
     for(const prov of [...new Set(order)]){
       try{
-        result=await this.generate(prov,prompt,{maxTokens:prov==='groq'?1800:4000});
+        result=await this.generate(prov,prompt,{maxTokens:prov==='groq'?1800:4000,purpose:'AI 一键排帖方向规划',expectJson:prov==='muse',timeoutMs:60000});
         usedProvider=prov;
         break;
       }catch(e){
@@ -639,7 +660,7 @@ class AIService{
               '{"strategySummary":"2句策略","preferredPairs":[{"pageId":"专页ID","targetId":"小组ID或@page","weight":3.2,"reason":"简短理由"}],"avoidPairs":[{"pageId":"专页ID","targetId":"小组ID或@page","reason":"理由"}],"preferredHours":[8,12,19],"winningTopics":["话题"],"winningElements":["元素"],"postAssignments":{"帖文ID":[{"pageId":"专页ID","targetId":"小组ID或@page","weight":4.8,"reason":"理由"}]}}',
               '数据：'+JSON.stringify(slimPayload),
             ].join('\n');
-            result=await this.generate(prov,slimPrompt,{maxTokens:1400});
+            result=await this.generate(prov,slimPrompt,{maxTokens:1400,purpose:'AI 一键排帖方向规划',expectJson:prov==='muse',timeoutMs:60000});
             usedProvider=prov;
             break;
           }catch(e2){lastErr=e2;continue;}
@@ -647,7 +668,7 @@ class AIService{
         lastErr=e;
       }
     }
-    if(!result)throw lastErr||Error('请先在配置中心保存可用的 Gemini 或 Groq API Key');
+    if(!result)throw lastErr||Error('请先登录 Muse 账号池或在配置中心保存可用的 Gemini / Groq API Key');
 
     const rawText=String(result.text||'').trim();
     const fenced=rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
