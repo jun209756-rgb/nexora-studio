@@ -201,6 +201,18 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
   const autoCollectEnabled=state.settings.autoCollectEnabled===true;
   const autoCollectIntervalMinutes=Number(state.settings.autoCollectIntervalMinutes)||60;
   const autoCollectDays=Number(state.settings.autoCollectDays)||7;
+  const AUTO_COLLECT_PRESETS=[15,30,60,120,240,360,720,1440];
+  const[autoIvInput,setAutoIvInput]=useState(()=>String(autoCollectIntervalMinutes));
+  useEffect(()=>{setAutoIvInput(String(autoCollectIntervalMinutes));},[autoCollectIntervalMinutes]);
+  const saveAutoCollectMinutes=raw=>{
+    const n=Math.round(Number(raw));
+    if(!Number.isFinite(n)||n<5){setAutoIvInput(String(autoCollectIntervalMinutes));return;}
+    const clamped=Math.min(1440,Math.max(5,n));
+    setAutoIvInput(String(clamped));
+    if(clamped!==autoCollectIntervalMinutes){
+      run('settings:save',{patch:{autoCollectIntervalMinutes:clamped}},`自动采集频率已设为每 ${clamped} 分钟`);
+    }
+  };
 
   const pageRecords=state.records.filter(r=>isPageRecord(r,state));
   const rows=sortRows(pageRecords.filter(r=>!page||r.page===page).filter(r=>inPeriod(r.published,period,state.settings.timezone)).filter(r=>[r.link,recordCaption(r),state.pages.find(p=>p.id===r.page)?.name,state.groups.find(g=>g.id===r.target)?.name].join(' ').toLowerCase().includes(query.toLowerCase())),(a,b)=>compareRecords(a,b,sort));const stats=summarize(rows);const selected=scope==='all'?pageRecords:scope==='pending'?pageRecords.filter(r=>!['likes','comments','shares'].every(k=>known(r[k]))):rows;
@@ -286,7 +298,9 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
       </label>
       <div className="row wrap" style={{gap:6,alignItems:'center'}}>
         <small className="muted">频率</small>
-        <select aria-label="自动采集频率" style={{width:116}} value={String(autoCollectIntervalMinutes)} onChange={e=>run('settings:save',{patch:{autoCollectIntervalMinutes:Number(e.target.value)||60}})}>
+        <select aria-label="自动采集频率" style={{width:128}} value={String(autoCollectIntervalMinutes)} onChange={e=>saveAutoCollectMinutes(Number(e.target.value)||60)}>
+          {!AUTO_COLLECT_PRESETS.includes(autoCollectIntervalMinutes)&&<option value={String(autoCollectIntervalMinutes)}>自定义（每 {autoCollectIntervalMinutes} 分钟）</option>}
+          <option value="15">每 15 分钟</option>
           <option value="30">每 30 分钟</option>
           <option value="60">每 1 小时</option>
           <option value="120">每 2 小时</option>
@@ -295,6 +309,22 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
           <option value="720">每 12 小时</option>
           <option value="1440">每 24 小时</option>
         </select>
+        <span className="collect-freq-custom">
+          <small className="muted">或手输每</small>
+          <input
+            type="number"
+            min={5}
+            max={1440}
+            step={1}
+            aria-label="自定义自动采集间隔（分钟）"
+            className="collect-freq-input"
+            value={autoIvInput}
+            onChange={e=>setAutoIvInput(e.target.value)}
+            onBlur={()=>saveAutoCollectMinutes(autoIvInput)}
+            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveAutoCollectMinutes(autoIvInput);}}}
+          />
+          <small className="muted">分钟</small>
+        </span>
         <small className="muted">自动采集最近</small>
         <select aria-label="自动采集天数范围" style={{width:116}} value={String(autoCollectDays)} onChange={e=>run('settings:save',{patch:{autoCollectDays:Number(e.target.value)||7}})}>
           <option value="1">今天（1 天）</option>

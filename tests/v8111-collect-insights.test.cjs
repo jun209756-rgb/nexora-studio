@@ -35,17 +35,17 @@ test('V8.1.11 insights: clicking a thumbnail opens the full original image / vid
   assert.ok(SRC.includes('打开实际帖子（查看原图 / 播放视频）'), 'detail must link the real post for full image / video');
 });
 
-test('V8.1.12 / V8.1.80 insights: legacy Python env & standalone single-post test block removed cleanly', () => {
+test('V8.1.12 / V8.1.81 insights: legacy Python env & standalone single-post test block removed cleanly', () => {
   assert.ok(!SRC.includes("perform('collect:env-check'"), 'env-check IPC is deleted');
   assert.ok(!SRC.includes('检测 Python 环境'), 'Python env detection button is deleted');
   assert.ok(!SRC.includes('Python 进程退出状态'), 'Python exit status must not be shown');
-  assert.ok(!SRC.includes('独立采集测试'), 'V8.1.80 removed standalone single-post test block as requested');
+  assert.ok(!SRC.includes('独立采集测试'), 'V8.1.81 removed standalone single-post test block as requested');
 });
 
-test('V8.1.12 / V8.1.80 insights: batch collect is account-browser only, supports multi-account avatars and requires an account', () => {
+test('V8.1.12 / V8.1.81 insights: batch collect is account-browser only, supports multi-account avatars and requires an account', () => {
   assert.ok(SRC.includes('账号浏览器采集'), 'console must say account-browser collect');
   assert.ok(SRC.includes('选择采集账号'), 'account picker must be shown');
-  assert.ok(SRC.includes('collect-acc-chip'), 'V8.1.80 renders multi-select account chips with avatars');
+  assert.ok(SRC.includes('collect-acc-chip'), 'V8.1.81 renders multi-select account chips with avatars');
   assert.ok(!SRC.includes('后台匿名'), 'no background-anonymous copy may remain');
   assert.ok(!SRC.includes('BACKGROUND FIRST'), 'no background-first eyebrow may remain');
   assert.ok(!SRC.includes('backgroundCollect'), 'Insights must not read backgroundCollect');

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useMuse, Modal, Button, Badge, Field, Note, Avatar, DateTimePicker, Icon, number } from './ui.jsx';
 import { displayDateTime } from './time.mjs';
 import { EDIT_STATUS_LABELS, computeEditMetricsDelta, formatDeltaSigned } from './post-edits.mjs';
@@ -366,6 +366,20 @@ function DeltaPill({ label, value }) {
   return <span className={`pe-delta ${cls}`}>{label} {formatDeltaSigned(num)}</span>;
 }
 
+function formatEditCountdown(scheduledAt, nowMs) {
+  const targetMs = Date.parse(String(scheduledAt || ''));
+  if (!Number.isFinite(targetMs)) return '';
+  const diffSec = Math.floor((targetMs - nowMs) / 1000);
+  if (diffSec <= 0) return '即将执行';
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  const pad = n => String(n).padStart(2, '0');
+  if (days > 0) return `${days}天 ${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+  return `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+}
+
 export function RecordEditHistoryList({ record, edits = [], onCollectOne, compact = false, defaultHidden = false }) {
   const { state, run, perform, notify } = useMuse();
   const tz = state.settings?.timezone || 'Europe/Athens';
@@ -376,6 +390,19 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
   const [editTime, setEditTime] = useState('');
   const [editCountdown, setEditCountdown] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  const hasScheduledEdits = useMemo(
+    () => !hidden && edits.some(e => e && e.status === 'scheduled' && e.scheduledAt),
+    [hidden, edits],
+  );
+
+  useEffect(() => {
+    if (!hasScheduledEdits) return undefined;
+    setNowTick(Date.now());
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasScheduledEdits]);
 
   if (!edits.length) return null;
   const visible = compact && !expanded ? edits.slice(0, 3) : edits;
@@ -407,6 +434,9 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
 
   function actionBadge(edit) {
     if (edit.editKind !== 'auto_rule' && !edit.triggeredAction) return null;
+    if (edit.triggeredAction === 'growth_defer') {
+      return <Badge tone="orange">⏩ 增长推迟{edit.deferCount > 0 ? ` (${edit.deferCount}次)` : ''}</Badge>;
+    }
     if (edit.triggeredAction === 'hot_skip') return <Badge tone="orange">🔥 跑量暂不改</Badge>;
     if (edit.triggeredAction === 'promo_cta') return <Badge tone="green">🚀 达标加引导语</Badge>;
     if (edit.triggeredAction === 'promo_emoji_adjust') {
@@ -458,6 +488,9 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
               <Badge tone={tone}>{EDIT_STATUS_LABELS[edit.status] || edit.status}</Badge>
               {actionBadge(edit)}
               <span className="pe-time">{timeLabel}</span>
+              {edit.status === 'scheduled' && edit.scheduledAt && (
+                <span className="pe-countdown-badge">⏳ 倒计时 {formatEditCountdown(edit.scheduledAt, nowTick)}</span>
+              )}
               {edit.accountName && <small className="muted">账号：{edit.accountName}</small>}
               <span className="pe-caption-snippet" title={edit.newCaption || edit.triggerSummary}>
                 {edit.newCaption ? `改为：${edit.newCaption}` : (edit.triggerSummary || '到期时按实时数据自动决定改帖文案')}

@@ -1335,3 +1335,12 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .pe-countdown-custom{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .pe-cd-input{width:68px!important;padding:4px 7px!important;border:1px solid #cbd5e1!important;border-radius:7px!important;background:#fff;font-size:12.5px;text-align:center}
 .pe-cd-unit{width:auto!important;padding:4px 8px!important;border:1px solid #cbd5e1!important;border-radius:7px!important;background:#fff;font-size:12.5px}
+
+/* V8.1.81: 改帖倒计时标签、增长推迟与路线预览、自定义采集频率 */
+.pe-countdown-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#fef3c7;border:1px solid #fcd34d;color:#92400e;font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ae-route-preview{margin-top:4px;background:#fff;border:1px solid #dbeafe}
+.ae-preview-scroll{max-height:260px;overflow-y:auto;padding-right:4px}
+.ae-defer-box{padding:11px 13px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa}
+.ae-promo-box{padding:11px 13px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0}
+.collect-freq-custom{display:inline-flex;align-items:center;gap:5px}
+.collect-freq-input{width:64px!important;padding:4px 6px!important;border:1px solid #cbd5e1!important;border-radius:7px!important;background:#fff;font-size:12.5px;text-align:center}

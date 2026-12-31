@@ -36,11 +36,12 @@ function normalizePostEdit(raw = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const status = EDIT_STATUSES.includes(r.status) ? r.status : 'scheduled';
   const editKind = r.editKind === 'auto_rule' ? 'auto_rule' : 'manual';
-  const triggeredAction = ['emoji_adjust', 'caption_emoji_combo', 'promo_cta', 'promo_emoji_adjust', 'hot_skip'].includes(r.triggeredAction) ? r.triggeredAction : '';
+  const triggeredAction = ['emoji_adjust', 'caption_emoji_combo', 'promo_cta', 'promo_emoji_adjust', 'hot_skip', 'growth_defer'].includes(r.triggeredAction) ? r.triggeredAction : '';
   const rawRound = Number(r.roundIndex);
   const rawTotal = Number(r.totalRounds);
   const rawOffset = Number(r.offsetMinutes);
   const rawEmojiDelta = Number(r.emojiDelta);
+  const rawDeferCount = Number(r.deferCount);
   return {
     id: String(r.id || '').trim(),
     recordId: String(r.recordId || '').trim(),
@@ -67,6 +68,8 @@ function normalizePostEdit(raw = {}) {
     triggeredAction,
     triggerSummary: typeof r.triggerSummary === 'string' ? r.triggerSummary : '',
     emojiDelta: Number.isFinite(rawEmojiDelta) ? Math.trunc(rawEmojiDelta) : 0,
+    deferCount: Number.isFinite(rawDeferCount) && rawDeferCount >= 0 ? Math.trunc(rawDeferCount) : 0,
+    lastCheckMetrics: r.lastCheckMetrics && typeof r.lastCheckMetrics === 'object' ? normalizeMetricsSnapshot(r.lastCheckMetrics) : null,
     error: typeof r.error === 'string' ? r.error : '',
     batchId: typeof r.batchId === 'string' ? r.batchId : '',
   };

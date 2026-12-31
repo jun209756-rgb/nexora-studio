@@ -9355,6 +9355,25 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             const prevMetrics = prevHistory
               ? { likes: prevHistory.likes ?? null, comments: prevHistory.comments ?? null, shares: prevHistory.shares ?? null, views: prevHistory.views ?? null, capturedAt: prevHistory.time || prevHistory.captured || '' }
               : (liveRec.captured ? { likes: liveRec.likes ?? null, comments: liveRec.comments ?? null, shares: liveRec.shares ?? null, views: liveRec.views ?? null, capturedAt: liveRec.captured } : null);
+            // V8.1.81: 计算「距上次改帖/上次检查」的对比基线数据：
+            // 优先取本条任务上次推迟检查时保存的 lastCheckMetrics；否则取同帖文最近一次已成功改帖的基线；再否则默认为 0（从发布起算增长）。
+            const liveRow = (latestState.postEdits || []).find(e => e.id === editRow.id) || editRow;
+            let lastBaselineMetrics = null;
+            if (liveRow?.lastCheckMetrics && (liveRow.lastCheckMetrics.likes != null || liveRow.lastCheckMetrics.views != null || liveRow.lastCheckMetrics.comments != null || liveRow.lastCheckMetrics.shares != null)) {
+              lastBaselineMetrics = liveRow.lastCheckMetrics;
+            } else {
+              const priorEdits = (latestState.postEdits || [])
+                .filter(e => e && e.id !== editRow.id && e.recordId === editRow.recordId && (e.status === 'succeeded' || e.lastCheckMetrics))
+                .sort((x, y) => (Date.parse(y.executedAt || y.lastCheckMetrics?.capturedAt || '') || 0) - (Date.parse(x.executedAt || x.lastCheckMetrics?.capturedAt || '') || 0));
+              const latestPrior = priorEdits[0] || null;
+              if (latestPrior?.lastCheckMetrics && (latestPrior.lastCheckMetrics.likes != null || latestPrior.lastCheckMetrics.views != null)) {
+                lastBaselineMetrics = latestPrior.lastCheckMetrics;
+              } else if (latestPrior?.beforeMetrics && (latestPrior.beforeMetrics.likes != null || latestPrior.beforeMetrics.views != null)) {
+                lastBaselineMetrics = latestPrior.beforeMetrics;
+              } else {
+                lastBaselineMetrics = { likes: 0, comments: 0, shares: 0, views: 0 };
+              }
+            }
             const decision = evaluateAutoEditDecision({
               rule,
               liveMetrics: mergedMetrics,
@@ -9363,6 +9382,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               publishedAt: liveRec.published || '',
               nowMs: clock(),
               prevMetrics,
+              lastBaselineMetrics,
             });
             return { nextCaption: decision.nextCaption, decision };
           } : null;
@@ -9414,17 +9434,48 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                 source: live ? '改帖前现场采集' : fallbackSnap.source,
               });
               if (row) {
-                row.status = res.skipped ? 'skipped' : 'succeeded';
-                row.executedAt = executedAt;
-                if (!res.skipped) row.newCaption = finalCaption;
-                row.beforeMetrics = mergedBefore;
-                row.error = '';
-                row.accountId = a.id;
-                row.accountName = a.name || a.email || a.id;
-                if (decision) {
-                  row.triggeredAction = decision.action || '';
-                  row.triggerSummary = decision.summary || row.triggerSummary || '';
-                  row.emojiDelta = Number.isFinite(Number(decision.emojiDelta)) ? Math.trunc(Number(decision.emojiDelta)) : 0;
+                if (decision?.deferEdit) {
+                  // V8.1.81: 改前采数增长达标 -> 本次先不改，保持 scheduled 状态并自动往后推迟用户设定的时长，同时更新基线并顺延碰撞的后续轮次
+                  const delayMin = Math.max(5, Math.min(10080, Math.round(Number(decision.deferDelayMinutes) || 60)));
+                  const delayMs = delayMin * 60000;
+                  const nextScheduledMs = clock() + delayMs;
+                  const nextScheduledIso = new Date(nextScheduledMs).toISOString();
+                  row.status = 'scheduled';
+                  row.mode = 'scheduled';
+                  row.scheduledAt = nextScheduledIso;
+                  row.deferCount = (Number(row.deferCount) || 0) + 1;
+                  row.lastCheckMetrics = mergedBefore;
+                  row.beforeMetrics = mergedBefore;
+                  row.error = '';
+                  row.accountId = a.id;
+                  row.accountName = a.name || a.email || a.id;
+                  row.triggeredAction = 'growth_defer';
+                  row.triggerSummary = `${decision.summary || '增长良好，已自动推迟'}（累计推迟 ${row.deferCount} 次）`;
+                  // 顺延同帖文后续尚未执行的自动改帖轮次，避免与刚推迟的本轮重叠撞车
+                  const laterPending = (s.postEdits || [])
+                    .filter(other => other && other.id !== editRow.id && other.recordId === editRow.recordId && other.editKind === 'auto_rule' && other.status === 'scheduled')
+                    .sort((x, y) => (Date.parse(x.scheduledAt || '') || 0) - (Date.parse(y.scheduledAt || '') || 0));
+                  let minNextMs = nextScheduledMs + 5 * 60000;
+                  for (const other of laterPending) {
+                    const origMs = Date.parse(other.scheduledAt || '') || 0;
+                    const shiftedMs = Math.max(origMs + delayMs, minNextMs);
+                    other.scheduledAt = new Date(shiftedMs).toISOString();
+                    minNextMs = shiftedMs + 5 * 60000;
+                  }
+                } else {
+                  row.status = res.skipped ? 'skipped' : 'succeeded';
+                  row.executedAt = executedAt;
+                  if (!res.skipped) row.newCaption = finalCaption;
+                  row.beforeMetrics = mergedBefore;
+                  row.lastCheckMetrics = mergedBefore;
+                  row.error = '';
+                  row.accountId = a.id;
+                  row.accountName = a.name || a.email || a.id;
+                  if (decision) {
+                    row.triggeredAction = decision.action || '';
+                    row.triggerSummary = decision.summary || row.triggerSummary || '';
+                    row.emojiDelta = Number.isFinite(Number(decision.emojiDelta)) ? Math.trunc(Number(decision.emojiDelta)) : 0;
+                  }
                 }
               }
               if (decision?.reachedThreshold && decision?.stopRemaining) {

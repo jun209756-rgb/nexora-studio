@@ -2,9 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMuse, Button, Badge, Field, Note, Icon } from './ui.jsx';
 import {
   THRESHOLD_METRICS,
-  PROMO_POSITIONS,
-  ROUTE_PACES,
-  CAPTION_STRATEGIES,
   PRESET_OFFSETS_MINUTES,
   DEFAULT_EMOJI_TABLE,
   parseEmojiPaste,
@@ -14,6 +11,18 @@ import {
   formatOffsetLabel,
   previewAutoEditSequence,
 } from './auto-edit-rules.mjs';
+
+const QUICK_ROUTE_ROUNDS = [5, 10, 15, 20, 30, 50];
+const DEFER_DELAY_PRESETS = [
+  { minutes: 30, label: '30 分钟' },
+  { minutes: 60, label: '1 小时' },
+  { minutes: 120, label: '2 小时' },
+  { minutes: 180, label: '3 小时' },
+  { minutes: 240, label: '4 小时' },
+  { minutes: 360, label: '6 小时' },
+  { minutes: 720, label: '12 小时' },
+  { minutes: 1440, label: '24 小时' },
+];
 
 export function AutoEditRuleEditor({
   config,
@@ -31,20 +40,32 @@ export function AutoEditRuleEditor({
   const [batchCaptionText, setBatchCaptionText] = useState('');
   const [emojiInput, setEmojiInput] = useState('');
   const [emojiLabel, setEmojiLabel] = useState('');
-  const [previewSteps, setPreviewSteps] = useState(null);
   const [sampleCaption, setSampleCaption] = useState(initialSampleCaption);
+  const [previewOpen, setPreviewOpen] = useState(true);
+  const [previewSeed, setPreviewSeed] = useState(0);
 
   const patch = next => onChange(normalizeAutoEditConfig({ ...cfg, ...next }));
 
-  function applyRoutePreset({ rounds = cfg.routeRounds, pace = cfg.routePace, totalHours = cfg.routeTotalHours } = {}) {
-    const nextOffsets = generateFrontLoadedRoute({ rounds, pace, totalHours, jitter: true });
+  function applyRoutePreset({ rounds = cfg.routeRounds, totalHours = cfg.routeTotalHours } = {}) {
+    const safeRounds = Math.max(1, Math.min(60, Math.round(Number(rounds) || 10)));
+    const nextOffsets = generateFrontLoadedRoute({ rounds: safeRounds, pace: 'balanced', totalHours, jitter: true });
     patch({
-      routeRounds: rounds,
-      routePace: pace,
+      routeRounds: safeRounds,
+      routePace: 'balanced',
       routeTotalHours: totalHours,
       offsetsMinutes: nextOffsets,
     });
   }
+
+  const routePreviewSteps = useMemo(() => {
+    if (!previewOpen) return [];
+    void previewSeed;
+    return previewAutoEditSequence({
+      rule: cfg,
+      sampleCaption,
+      rounds: cfg.offsetsMinutes.length,
+    });
+  }, [cfg, sampleCaption, previewOpen, previewSeed]);
 
   function toggleOffset(min) {
     const exists = cfg.offsetsMinutes.includes(min);
@@ -199,7 +220,7 @@ export function AutoEditRuleEditor({
         </div>
       )}
 
-      {/* 1. 先密后疏随机改帖路线生成器 + 手动微调 */}
+      {/* 1. 先密后疏随机改帖路线生成器 + 手动微调 + 紧跟其下的改帖路线预览 */}
       <div className="ae-section">
         <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
           <strong>① 随机改帖路线（前期频繁、后期逐步拉长间隔，支持自由修改）</strong>
@@ -208,9 +229,9 @@ export function AutoEditRuleEditor({
 
         <div className="ae-route-builder">
           <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
-            <Field label="改帖次数">
-              <div className="row wrap" style={{ gap: 6 }}>
-                {[3, 5, 6, 8, 10].map(n => (
+            <Field label="改帖次数（最多 60 次，点选或自填后自动生成路线）">
+              <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
+                {QUICK_ROUTE_ROUNDS.map(n => (
                   <button
                     key={n}
                     type="button"
@@ -221,34 +242,28 @@ export function AutoEditRuleEditor({
                 <input
                   type="number"
                   min={1}
-                  max={20}
-                  style={{ width: 64 }}
+                  max={60}
+                  style={{ width: 68 }}
+                  aria-label="自定义改帖次数"
                   value={cfg.routeRounds || cfg.offsetsMinutes.length}
-                  onChange={e => applyRoutePreset({ rounds: Math.max(1, Math.min(20, Number(e.target.value) || 6)) })}
+                  onChange={e => applyRoutePreset({ rounds: Math.max(1, Math.min(60, Number(e.target.value) || 10)) })}
                 />
+                <small className="muted">次</small>
               </div>
             </Field>
-            <Field label="节奏曲线">
-              <select
-                value={cfg.routePace || 'balanced'}
-                onChange={e => {
-                  const nextPace = e.target.value;
-                  applyRoutePreset({ pace: nextPace, totalHours: ROUTE_PACES[nextPace]?.defaultTotalHours || 24 });
-                }}
-              >
-                {Object.entries(ROUTE_PACES).map(([k, v]) => (
-                  <option key={k} value={k}>{v.label}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="总跨度（小时）">
+            <Field label="总跨度">
               <select
                 value={String(cfg.routeTotalHours || 24)}
                 onChange={e => applyRoutePreset({ totalHours: Number(e.target.value) || 24 })}
               >
-                {[6, 12, 18, 24, 36, 48, 72].map(h => (
-                  <option key={h} value={String(h)}>{h} 小时内</option>
-                ))}
+                <option value="6">6 小时内</option>
+                <option value="12">12 小时内</option>
+                <option value="24">24 小时内</option>
+                <option value="48">48 小时内（2 天）</option>
+                <option value="72">72 小时内（3 天）</option>
+                <option value="168">7 天内</option>
+                <option value="360">15 天内</option>
+                <option value="720">30 天内</option>
               </select>
             </Field>
             <Button variant="small primary" icon="spark" onClick={() => applyRoutePreset({})}>
@@ -307,28 +322,160 @@ export function AutoEditRuleEditor({
             </div>
           </div>
         </details>
+
+        {/* V8.1.81: 紧跟「手动点选或添加自定义时间点」下方直接展示改帖路线预览 */}
+        <div className="ae-preview-box ae-route-preview">
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <strong style={{ fontSize: 13 }}>🗺️ 改帖路线预览（共 {cfg.offsetsMinutes.length} 轮{cfg.promoCtaText.trim() ? ' + 达标挂引导语' : ''}）</strong>
+            <input
+              style={{ flex: '1 1 200px' }}
+              value={sampleCaption}
+              onChange={e => setSampleCaption(e.target.value)}
+              placeholder="留空 = 模拟空白帖（文案+表情）；填文字 = 模拟已有正文（保留原文+表情）"
+            />
+            <Button variant="small" icon="spark" onClick={() => { setPreviewOpen(true); setPreviewSeed(s => s + 1); }}>
+              刷新预览
+            </Button>
+            <Button variant="small ghost" onClick={() => setPreviewOpen(v => !v)}>
+              {previewOpen ? '收起预览' : '展开预览'}
+            </Button>
+          </div>
+          {previewOpen && (
+            <div className="ae-preview-list ae-preview-scroll">
+              {routePreviewSteps.map(st => (
+                <div key={st.round} className={`ae-preview-step ${st.reachedThreshold ? 'hit' : ''}`}>
+                  <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+                    <Badge tone={st.reachedThreshold ? 'green' : st.action === 'caption_emoji_combo' ? 'purple' : 'blue'}>
+                      {st.isPostThresholdEmojiDemo
+                        ? '达标后继续微调表情'
+                        : st.isThresholdDemo
+                          ? '🚀 达标自动加引导语'
+                          : `第 ${st.round}/${cfg.offsetsMinutes.length} 次 · ${formatOffsetLabel(st.offsetMinutes || cfg.offsetsMinutes[st.round - 1] || 60)}`}
+                    </Badge>
+                    <small className="muted">{st.summary}</small>
+                  </div>
+                  <div className="ae-preview-caption">{st.nextCaption}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* 2. 文案池表格（文案 + 符号组合；如果原帖已有文案则保留正文仅追加符号） */}
+      {/* 2. 改前采数判定（极简核心）：增长达标就推迟 + 点赞/互动达标自动加引导语 */}
       <div className="ae-section">
-        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-          <strong>② 随机改帖文案库（文案 + 表情符号组合）</strong>
-          <Badge tone="blue">已启用 {enabledCaptionCount} / {(cfg.captionTable || []).length} 条文案</Badge>
-          <span className="spacer" />
-          <select
-            style={{ maxWidth: 360 }}
-            value={cfg.captionStrategy || 'smart'}
-            onChange={e => patch({ captionStrategy: e.target.value })}
-          >
-            {Object.entries(CAPTION_STRATEGIES).map(([k, label]) => (
-              <option key={k} value={k}>{label}</option>
-            ))}
-          </select>
+        <strong>② 改前采数判定（增长好先推迟 · 达标自动加引导语）</strong>
+
+        <div className="ae-defer-box">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={cfg.deferOnGrowthEnabled === true}
+              onChange={e => patch({ deferOnGrowthEnabled: e.target.checked })}
+            />
+            <span><strong>⏩ 增长良好先不改，自动往后推迟</strong></span>
+          </label>
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
+            <small className="muted">改前采数对比上次改帖/检查，若新增</small>
+            <select
+              style={{ width: 96 }}
+              value={cfg.deferGrowthMetric || 'likes'}
+              onChange={e => patch({ deferGrowthMetric: e.target.value })}
+            >
+              {Object.entries(THRESHOLD_METRICS).map(([k, label]) => (
+                <option key={k} value={k}>{label}</option>
+              ))}
+            </select>
+            <small className="muted">≥</small>
+            <input
+              type="number"
+              min={1}
+              max={100000000}
+              style={{ width: 80 }}
+              aria-label="增长推迟阈值"
+              value={cfg.deferGrowthDelta ?? 20}
+              onChange={e => patch({ deferGrowthDelta: Math.max(1, Number(e.target.value) || 20) })}
+            />
+            <small className="muted">→ 本次先不改，往后推迟</small>
+            <select
+              style={{ width: 112 }}
+              aria-label="推迟时长预设"
+              value={String(cfg.deferDelayMinutes ?? 60)}
+              onChange={e => patch({ deferDelayMinutes: Math.max(5, Number(e.target.value) || 60) })}
+            >
+              {!DEFER_DELAY_PRESETS.some(p => p.minutes === (cfg.deferDelayMinutes ?? 60)) && (
+                <option value={String(cfg.deferDelayMinutes ?? 60)}>自定义（{cfg.deferDelayMinutes ?? 60} 分钟）</option>
+              )}
+              {DEFER_DELAY_PRESETS.map(p => (
+                <option key={p.minutes} value={String(p.minutes)}>{p.label}</option>
+              ))}
+            </select>
+            <small className="muted">或手输</small>
+            <input
+              type="number"
+              min={5}
+              max={10080}
+              style={{ width: 72 }}
+              aria-label="自定义推迟分钟数"
+              value={cfg.deferDelayMinutes ?? 60}
+              onChange={e => patch({ deferDelayMinutes: Math.max(5, Math.min(10080, Number(e.target.value) || 60)) })}
+            />
+            <small className="muted">分钟</small>
+          </div>
+          <small className="muted" style={{ display: 'block', marginTop: 6 }}>
+            推迟后会自动刷新对比基线，并顺延该帖后续轮次；若总数据已达到下方引导语阈值，则会优先加上带链接引导语。
+          </small>
         </div>
 
-        <small className="muted">
-          智能规则：若帖文当前没有正文（如空白 Reels 描述），每轮自动从下方文案库随机抽取一条文案 + 3–5 个表情符号组合；<strong>若帖文已经自带正文文案，则严格保留原正文，只在原正文上追加/微调表情符号</strong>。
-        </small>
+        <div className="ae-promo-box">
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <strong>🚀 达标自动加引导语：</strong>
+            <small className="muted">当总</small>
+            <select
+              style={{ width: 100 }}
+              value={cfg.thresholdMetric}
+              onChange={e => patch({ thresholdMetric: e.target.value })}
+            >
+              {Object.entries(THRESHOLD_METRICS).map(([k, label]) => (
+                <option key={k} value={k}>{label}</option>
+              ))}
+            </select>
+            <small className="muted">达到</small>
+            <input
+              type="number"
+              min={1}
+              max={1000000000}
+              style={{ width: 108 }}
+              aria-label="引导语达标数值"
+              value={cfg.thresholdValue}
+              onChange={e => patch({ thresholdValue: Math.max(0, Number(e.target.value) || 0) })}
+            />
+            <small className="muted">时，自动追加下方我指定的引导语</small>
+          </div>
+          <textarea
+            rows={3}
+            style={{ marginTop: 8 }}
+            value={cfg.promoCtaText}
+            onChange={e => patch({ promoCtaText: e.target.value })}
+            placeholder="输入达标后自动追加的带链接引导语，例如：👉 更多精彩与完整链接请点击：https://example.com/..."
+          />
+          <label className="check" style={{ marginTop: 8 }}>
+            <input
+              type="checkbox"
+              checked={cfg.stopAfterThreshold !== true}
+              onChange={e => patch({ stopAfterThreshold: !e.target.checked })}
+            />
+            <small>达标加上引导语后，后续轮次继续追加/微调表情符号（保留正文与引导语）</small>
+          </label>
+        </div>
+      </div>
+
+      {/* 3. 文案池表格（文案 + 符号组合；如果原帖已有文案则保留正文仅追加符号） */}
+      <div className="ae-section">
+        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+          <strong>③ 随机改帖文案库（无正文抽文案+表情；已有正文保留正文只追加表情）</strong>
+          <Badge tone="blue">已启用 {enabledCaptionCount} / {(cfg.captionTable || []).length} 条文案</Badge>
+        </div>
 
         <div className="row wrap" style={{ gap: 8 }}>
           <input
@@ -411,10 +558,10 @@ export function AutoEditRuleEditor({
         )}
       </div>
 
-      {/* 3. 表情符号表格（达标前每次加减 3-5 个） */}
+      {/* 4. 表情符号表格（达标前每次加减 3-5 个） */}
       <div className="ae-section">
         <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-          <strong>③ 表情符号池表格（达标前每轮自动加减/追加表情）</strong>
+          <strong>④ 表情符号池（每轮自动加减/追加表情）</strong>
           <Badge tone="purple">已启用 {enabledEmojiCount} / {cfg.emojiTable.length} 个表情</Badge>
           <span className="spacer" />
           <small className="muted">每轮加减个数：</small>
@@ -490,146 +637,6 @@ export function AutoEditRuleEditor({
               ))}
             </tbody>
           </table>
-        </div>
-      </div>
-
-      {/* 4. 达标阈值 + 用户提供的带链接引导语 */}
-      <div className="ae-section">
-        <strong>④ 达标阈值与带链接引导语（到时间点先采集真实数据再决定动作）</strong>
-        <div className="ae-threshold-grid">
-          <Field label="考核指标">
-            <select value={cfg.thresholdMetric} onChange={e => patch({ thresholdMetric: e.target.value })}>
-              {Object.entries(THRESHOLD_METRICS).map(([k, label]) => (
-                <option key={k} value={k}>{label}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="达到目标值（例如 10000）">
-            <input
-              type="number"
-              min={1}
-              max={1000000000}
-              value={cfg.thresholdValue}
-              onChange={e => patch({ thresholdValue: Math.max(0, Number(e.target.value) || 0) })}
-            />
-          </Field>
-          <Field label="达标后文案拼接方式">
-            <select value={cfg.promoCtaPosition} onChange={e => patch({ promoCtaPosition: e.target.value })}>
-              {Object.entries(PROMO_POSITIONS).map(([k, label]) => (
-                <option key={k} value={k}>{label}</option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <Field
-          label={`达到 ${Number(cfg.thresholdValue || 0).toLocaleString('zh-CN')} ${THRESHOLD_METRICS[cfg.thresholdMetric] || '观看量'} 后，自动添加的带链接引导语`}
-          hint="由你填写带链接的转化/引流引导语；未达到阈值前绝不提前放链接，只执行上方的文案+表情随机改帖。"
-        >
-          <textarea
-            rows={3}
-            value={cfg.promoCtaText}
-            onChange={e => patch({ promoCtaText: e.target.value })}
-            placeholder="例如：👉 完整高清版与更多精彩请点击：https://example.com/..."
-          />
-        </Field>
-        {/* 🔥 爆款跑量保护：起量很快的帖文先不改 */}
-        <div className="ae-hotguard-box">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={cfg.hotGuardEnabled === true}
-              onChange={e => patch({ hotGuardEnabled: e.target.checked })}
-            />
-            <span><strong>🔥 爆款跑量保护（帖文跑得很快时暂不改帖，保护自然推荐流量）</strong></span>
-          </label>
-          <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
-            <small className="muted">如果发布后</small>
-            <input
-              type="number"
-              min={0.5}
-              max={72}
-              step={0.5}
-              style={{ width: 68 }}
-              value={cfg.hotGuardWindowHours ?? 1}
-              onChange={e => patch({ hotGuardWindowHours: Math.max(0.25, Number(e.target.value) || 1) })}
-            />
-            <small className="muted">小时内，</small>
-            <select
-              style={{ width: 100 }}
-              value={cfg.hotGuardMetric || 'likes'}
-              onChange={e => patch({ hotGuardMetric: e.target.value })}
-            >
-              {Object.entries(THRESHOLD_METRICS).map(([k, label]) => (
-                <option key={k} value={k}>{label}</option>
-              ))}
-            </select>
-            <small className="muted">≥</small>
-            <input
-              type="number"
-              min={1}
-              max={100000000}
-              style={{ width: 88 }}
-              value={cfg.hotGuardThreshold ?? 50}
-              onChange={e => patch({ hotGuardThreshold: Math.max(0, Number(e.target.value) || 0) })}
-            />
-            <small className="muted">→ 说明起量很快，本轮跳过先不改；未达到则按路线正常改帖。</small>
-          </div>
-          <label className="check" style={{ marginTop: 6 }}>
-            <input
-              type="checkbox"
-              checked={cfg.hotGuardCheckRate !== false}
-              onChange={e => patch({ hotGuardCheckRate: e.target.checked })}
-            />
-            <small className="muted">超过首窗口后，若近期每 {cfg.hotGuardWindowHours ?? 1} 小时新增仍 ≥ {cfg.hotGuardThreshold ?? 50} 也继续保护不改（注：一旦达到下方引流阈值仍会正常挂上带链接引导语）</small>
-          </label>
-        </div>
-
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={cfg.stopAfterThreshold !== true}
-            onChange={e => patch({ stopAfterThreshold: !e.target.checked })}
-          />
-          <span><strong>达标并加上带链接引导语后，后续轮次依然继续追加/微调表情符号改帖（保留正文与链接）</strong></span>
-        </label>
-
-        {/* 一键模拟预览（支持空正文 Reels 与已有正文对比测试） */}
-        <div className="ae-preview-box">
-          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-            <input
-              style={{ flex: '1 1 220px' }}
-              value={sampleCaption}
-              onChange={e => setSampleCaption(e.target.value)}
-              placeholder="留空 = 模拟空白 Reels（文案+符号组合）；填文字 = 模拟已有正文（保留原文+追加符号）"
-            />
-            <Button
-              variant="small"
-              icon="spark"
-              onClick={() => setPreviewSteps(previewAutoEditSequence({ rule: cfg, sampleCaption, rounds: Math.min(4, cfg.offsetsMinutes.length) }))}
-            >
-              模拟预览整条改帖路线
-            </Button>
-            {previewSteps && <Button variant="small ghost" onClick={() => setPreviewSteps(null)}>收起预览</Button>}
-          </div>
-          {previewSteps && (
-            <div className="ae-preview-list">
-              {previewSteps.map(st => (
-                <div key={st.round} className={`ae-preview-step ${st.reachedThreshold ? 'hit' : ''}`}>
-                  <div className="row wrap" style={{ gap: 8 }}>
-                    <Badge tone={st.reachedThreshold ? 'green' : st.action === 'caption_emoji_combo' ? 'purple' : 'blue'}>
-                      {st.isPostThresholdEmojiDemo
-                        ? '达标后续表情轮'
-                        : st.isThresholdDemo
-                          ? '达标挂链接轮'
-                          : `第 ${st.round} 次（${formatOffsetLabel(cfg.offsetsMinutes[st.round - 1] || 60)}）`}
-                    </Badge>
-                    <small className="muted">{st.summary}</small>
-                  </div>
-                  <div className="ae-preview-caption">{st.nextCaption}</div>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -748,7 +755,7 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
             </Button>
           </div>
           <Note>
-            工作原理：每条帖文点击链接下方「随机改帖」或开启新帖自动生效后，软件按「先密后疏」路线到点打开帖文（支持普通帖、/post/edit/ 编辑 Reels、Meta Business Suite 与 Muse 多步自主操作）：先读实时「{metricLabel} / 互动」，若触发爆款跑量保护则先跳过不改；否则未达标时按「文案+表情组合 / 原正文追加表情」执行；达到 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} 自动追加带链接引导语{draft.stopAfterThreshold === true ? '并停止后续轮次' : '，且后续轮次依然可继续追加/微调表情'}。
+            工作原理：到点自动打开帖文先采集实时数据；若开启「增长推迟」且距上次改帖/检查增量达标，本次先不改并自动往后推迟设定时长；若总数据达到 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} 则自动加上你的带链接引导语；其余情况按路线自动执行文案/表情改帖。
           </Note>
         </div>
       )}

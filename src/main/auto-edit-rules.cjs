@@ -139,21 +139,23 @@ function parseCaptionLines(input) {
 
 // 先密后疏（指数衰减）随机改帖路线生成器：
 // 一开始改帖更频繁，随后间隔逐步拉长，并附带轻微自然抖动避免机械规律。
+// V8.1.81: 支持 1~60 次路线，并严格保证生成次数与所选次数一致（不因去重丢轮次）。
 function generateFrontLoadedRoute({
-  rounds = 6,
+  rounds = 10,
   pace = 'balanced',
   totalHours = null,
   jitter = true,
   rng = Math.random,
 } = {}) {
-  const count = Math.max(1, Math.min(20, Math.round(Number(rounds) || 6)));
+  const count = Math.max(1, Math.min(60, Math.round(Number(rounds) || 10)));
   const preset = ROUTE_PACES[pace] || ROUTE_PACES.balanced;
   const hoursRaw = Number(totalHours);
   const effectiveHours = Number.isFinite(hoursRaw) && hoursRaw >= 1
     ? Math.min(720, Math.max(1, hoursRaw))
     : preset.defaultTotalHours;
-  const totalMin = Math.round(effectiveHours * 60);
-  const firstMin = Math.min(preset.firstMin, Math.max(5, Math.floor(totalMin / Math.max(2, count))));
+  const firstMin = Math.min(preset.firstMin, Math.max(5, Math.floor((effectiveHours * 60) / Math.max(2, count))));
+  const minStep = count >= 30 ? 5 : (count >= 15 ? 8 : 10);
+  const totalMin = Math.min(43200, Math.max(Math.round(effectiveHours * 60), firstMin + (count - 1) * minStep));
   if (count === 1) {
     const j = jitter ? Math.round((rng() * 0.2 - 0.1) * firstMin) : 0;
     return [Math.max(5, firstMin + j)];
@@ -162,21 +164,23 @@ function generateFrontLoadedRoute({
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);
     const ideal = firstMin + (totalMin - firstMin) * Math.pow(t, preset.exponent);
-    const jitterFactor = jitter && i > 0 && i < count - 1 ? (1 + (rng() * 0.14 - 0.07)) : 1;
+    const jitterFactor = jitter && i > 0 && i < count - 1 ? (1 + (rng() * 0.12 - 0.06)) : 1;
     let m = Math.round(ideal * jitterFactor);
-    if (m >= 60) m = Math.round(m / 5) * 5;
+    if (m >= 120 && count <= 20) m = Math.round(m / 5) * 5;
     raw.push(Math.max(5, Math.min(43200, m)));
   }
-  // 严格保证递增且后段间隔总体不小于前段（维持真正的“先密后疏”）
+  // 严格保证递增且精准保留 count 个唯一时间点（先密后疏）
   const out = [raw[0]];
-  let prevGap = Math.max(10, Math.round(firstMin * 0.8));
-  for (let i = 1; i < raw.length; i++) {
-    const minNext = out[i - 1] + Math.max(10, Math.round(prevGap * 0.9));
-    const val = Math.max(raw[i], minNext);
-    prevGap = Math.max(prevGap, val - out[i - 1]);
-    out.push(Math.min(43200, val));
+  for (let i = 1; i < count; i++) {
+    const remainingSlots = count - 1 - i;
+    const maxAllowed = 43200 - remainingSlots;
+    const prev = out[i - 1];
+    const desiredStep = i === 1 ? minStep : Math.max(minStep, Math.min(Math.round((out[i - 1] - (out[i - 2] ?? 0)) * 0.85), Math.floor((maxAllowed - prev) / Math.max(1, remainingSlots + 1))));
+    const floorVal = prev + Math.max(1, Math.min(desiredStep, maxAllowed - prev));
+    const val = Math.min(maxAllowed, Math.max(raw[i], floorVal));
+    out.push(val);
   }
-  return [...new Set(out)].sort((a, b) => a - b);
+  return out;
 }
 
 function normalizeOffsetsMinutes(raw) {
@@ -188,7 +192,7 @@ function normalizeOffsetsMinutes(raw) {
     nums.push(n);
   }
   const unique = [...new Set(nums)].sort((a, b) => a - b);
-  return unique.length ? unique.slice(0, 24) : [60, 180, 360];
+  return unique.length ? unique.slice(0, 60) : [60, 180, 360];
 }
 
 function defaultAutoEditConfig() {
@@ -205,6 +209,11 @@ function defaultAutoEditConfig() {
     promoCtaText: '',
     promoCtaPosition: 'append',
     stopAfterThreshold: false,
+    // V8.1.81: 改前采数增长推迟（距上次改帖/检查增量 >= 设定值，本次先不改并往后推迟 N 分钟）
+    deferOnGrowthEnabled: false,
+    deferGrowthMetric: 'likes',
+    deferGrowthDelta: 20,
+    deferDelayMinutes: 60,
     hotGuardEnabled: false,
     hotGuardWindowHours: 1,
     hotGuardMetric: 'likes',
@@ -225,13 +234,18 @@ function normalizeAutoEditConfig(raw = {}) {
   const position = Object.hasOwn(PROMO_POSITIONS, raw.promoCtaPosition) ? raw.promoCtaPosition : base.promoCtaPosition;
   const routePace = Object.hasOwn(ROUTE_PACES, raw.routePace) ? raw.routePace : base.routePace;
   const captionStrategy = Object.hasOwn(CAPTION_STRATEGIES, raw.captionStrategy) ? raw.captionStrategy : base.captionStrategy;
+  const deferGrowthMetric = Object.hasOwn(THRESHOLD_METRICS, raw.deferGrowthMetric) ? raw.deferGrowthMetric : base.deferGrowthMetric;
+  const rawDeferDelta = Number(raw.deferGrowthDelta);
+  const deferGrowthDelta = Number.isFinite(rawDeferDelta) && rawDeferDelta >= 1 ? Math.min(1e9, Math.round(rawDeferDelta)) : base.deferGrowthDelta;
+  const rawDeferDelay = Number(raw.deferDelayMinutes);
+  const deferDelayMinutes = Number.isFinite(rawDeferDelay) && rawDeferDelay >= 5 ? Math.min(10080, Math.round(rawDeferDelay)) : base.deferDelayMinutes;
   const hotGuardMetric = Object.hasOwn(THRESHOLD_METRICS, raw.hotGuardMetric) ? raw.hotGuardMetric : base.hotGuardMetric;
   const rawHotWin = Number(raw.hotGuardWindowHours);
   const hotGuardWindowHours = Number.isFinite(rawHotWin) && rawHotWin >= 0.25 ? Math.min(72, Math.round(rawHotWin * 4) / 4) : base.hotGuardWindowHours;
   const rawHotThresh = Number(raw.hotGuardThreshold);
   const hotGuardThreshold = Number.isFinite(rawHotThresh) && rawHotThresh >= 0 ? Math.min(1e9, Math.round(rawHotThresh)) : base.hotGuardThreshold;
   const rawRounds = Number(raw.routeRounds);
-  const routeRounds = Number.isFinite(rawRounds) && rawRounds >= 1 ? Math.min(20, Math.round(rawRounds)) : base.routeRounds;
+  const routeRounds = Number.isFinite(rawRounds) && rawRounds >= 1 ? Math.min(60, Math.round(rawRounds)) : base.routeRounds;
   const rawHours = Number(raw.routeTotalHours);
   const routeTotalHours = Number.isFinite(rawHours) && rawHours >= 1 ? Math.min(720, Math.round(rawHours)) : base.routeTotalHours;
   const rawThreshold = Number(raw.thresholdValue);
@@ -285,6 +299,10 @@ function normalizeAutoEditConfig(raw = {}) {
     promoCtaText: String(raw.promoCtaText || '').slice(0, 4000),
     promoCtaPosition: position,
     stopAfterThreshold: raw.stopAfterThreshold === true,
+    deferOnGrowthEnabled: raw.deferOnGrowthEnabled === true,
+    deferGrowthMetric,
+    deferGrowthDelta,
+    deferDelayMinutes,
     hotGuardEnabled: raw.hotGuardEnabled === true,
     hotGuardWindowHours,
     hotGuardMetric,
@@ -626,10 +644,40 @@ function checkHotPostVelocity(rule = {}, { liveMetrics = null, publishedAt = '',
   return { isHot: false, reason: '' };
 }
 
+// V8.1.81: 改前采数增量推迟判定：
+// 若「当前实时数据 - 上次改帖/上次检查数据」大于等于用户设定的增量阈值，说明帖文正在起量，本次先不改并自动往后推迟 N 分钟。
+function checkGrowthDefer(cfg, { liveMetrics = null, lastBaselineMetrics = null } = {}) {
+  if (!cfg || cfg.deferOnGrowthEnabled !== true || !cfg.deferGrowthDelta || cfg.deferGrowthDelta <= 0) {
+    return { shouldDefer: false, reason: '' };
+  }
+  const key = cfg.deferGrowthMetric || 'likes';
+  const label = THRESHOLD_METRICS[key] || key;
+  const liveVal = metricNum(liveMetrics?.[key]);
+  if (liveVal == null) return { shouldDefer: false, reason: '' };
+  const baseVal = metricNum(lastBaselineMetrics?.[key]) ?? 0;
+  const delta = liveVal - baseVal;
+  if (delta >= cfg.deferGrowthDelta) {
+    const delayMinutes = Math.max(5, Number(cfg.deferDelayMinutes) || 60);
+    return {
+      shouldDefer: true,
+      metricKey: key,
+      metricLabel: label,
+      liveVal,
+      baseVal,
+      delta,
+      threshold: cfg.deferGrowthDelta,
+      delayMinutes,
+      reason: `⏩ 距上次新增 +${delta.toLocaleString('en-US')} ${label}（${baseVal.toLocaleString('en-US')} → ${liveVal.toLocaleString('en-US')}，≥ ${cfg.deferGrowthDelta.toLocaleString('en-US')}），本次先不改，自动往后推迟 ${formatOffsetLabel(delayMinutes).replace(/后$/, '')}`,
+    };
+  }
+  return { shouldDefer: false, delta, liveVal, baseVal, reason: '' };
+}
+
 // 自动改帖实时决策：
-// 1. 若已达引流阈值（如 10,000 观看量）：首次达标立刻加带链接引导语；若已含引导语且允许达标后继续表情改帖，则保留正文与引导语并继续微调 3-5 个表情！
-// 2. 若未达引流阈值但触发「爆款跑量保护」（如 1 小时内点赞超过阈值）：本轮自动跳过不改帖，保护起量流量！
-// 3. 否则正常按路线执行「文案+表情组合 / 已有文案追加表情」。
+// 1. 若已达引流阈值（如点赞 >= 500 或观看量 >= 10,000）：首次达标立刻加带链接引导语；若已含引导语且允许达标后继续表情改帖，则保留正文与引导语并继续微调 3-5 个表情！
+// 2. 若开启「增长达标自动推迟」且距上次改帖/检查的新增量 >= 设定值：本次先不改，自动往后推迟用户设定的时长并刷新基线！
+// 3. 若未达引流阈值但触发旧版「爆款跑量保护」：本轮跳过不改帖！
+// 4. 否则正常按路线执行「文案+表情组合 / 已有文案追加表情」。
 function evaluateAutoEditDecision({
   rule = {},
   liveMetrics = null,
@@ -638,6 +686,7 @@ function evaluateAutoEditDecision({
   publishedAt = '',
   nowMs = Date.now(),
   prevMetrics = null,
+  lastBaselineMetrics = null,
   rng = Math.random,
 } = {}) {
   const cfg = normalizeAutoEditConfig(rule);
@@ -698,7 +747,29 @@ function evaluateAutoEditDecision({
     };
   }
 
-  // 爆款跑量保护检查：跑得太快的帖文先不改帖
+  // V8.1.81: 距上次改帖/检查新增互动达标 -> 本次不改，自动往后推迟用户设定的时长
+  const defer = checkGrowthDefer(cfg, { liveMetrics, lastBaselineMetrics: lastBaselineMetrics || prevMetrics });
+  if (defer.shouldDefer) {
+    return {
+      action: 'growth_defer',
+      skipEdit: true,
+      deferEdit: true,
+      deferDelayMinutes: defer.delayMinutes,
+      reachedThreshold: false,
+      metricKey: defer.metricKey,
+      metricLabel: defer.metricLabel,
+      metricValue: defer.liveVal,
+      baseValue: defer.baseVal,
+      growthDelta: defer.delta,
+      thresholdValue: defer.threshold,
+      emojiDelta: 0,
+      nextCaption: '',
+      stopRemaining: false,
+      summary: defer.reason,
+    };
+  }
+
+  // 兼容旧版爆款跑量保护检查：跑得太快的帖文先不改帖
   const hot = checkHotPostVelocity(cfg, { liveMetrics, publishedAt, nowMs, prevMetrics });
   if (hot.isHot) {
     return {
@@ -743,26 +814,27 @@ function evaluateAutoEditDecision({
   };
 }
 
-// 供前端预览：模拟多轮文案+表情组合 / 已有文案追加表情 + 达标挂链接（及达标后继续追加表情）效果
-function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = 3 } = {}) {
+// 供前端预览：模拟整条改帖路线（支持最高 60 轮 + 达标挂链接效果预览）
+function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = null } = {}) {
   const cfg = normalizeAutoEditConfig(rule);
   let cur = String(sampleCaption ?? '').trim();
   const base = cur;
   const steps = [];
-  const count = Math.max(1, Math.min(8, Math.round(Number(rounds) || 3)));
+  const defaultRounds = Array.isArray(cfg.offsetsMinutes) && cfg.offsetsMinutes.length ? cfg.offsetsMinutes.length : 6;
+  const count = Math.max(1, Math.min(60, Math.round(Number(rounds ?? defaultRounds) || defaultRounds)));
   for (let i = 0; i < count; i++) {
     const res = evaluateAutoEditDecision({
-      rule: { ...cfg, hotGuardEnabled: false },
+      rule: { ...cfg, hotGuardEnabled: false, deferOnGrowthEnabled: false },
       liveMetrics: { [cfg.thresholdMetric]: Math.max(0, Math.round(cfg.thresholdValue * ((i + 1) / (count + 2)))) },
       baseCaption: base,
       currentCaption: cur,
     });
-    steps.push({ round: i + 1, ...res });
+    steps.push({ round: i + 1, offsetMinutes: cfg.offsetsMinutes[i] || 60, ...res });
     cur = res.nextCaption;
   }
   if (cfg.promoCtaText.trim()) {
     const hit = evaluateAutoEditDecision({
-      rule: cfg,
+      rule: { ...cfg, deferOnGrowthEnabled: false },
       liveMetrics: { [cfg.thresholdMetric]: Math.max(cfg.thresholdValue, 1) },
       baseCaption: base,
       currentCaption: cur,
@@ -771,7 +843,7 @@ function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = 3 } =
     cur = hit.nextCaption;
     if (!cfg.stopAfterThreshold) {
       const afterHit = evaluateAutoEditDecision({
-        rule: cfg,
+        rule: { ...cfg, deferOnGrowthEnabled: false },
         liveMetrics: { [cfg.thresholdMetric]: Math.max(cfg.thresholdValue, 1) + 2500 },
         baseCaption: base,
         currentCaption: cur,
@@ -803,6 +875,7 @@ module.exports = {
   buildEmojiAdjustedCaption,
   buildSmartRandomCaption,
   buildThresholdPromoCaption,
+  checkGrowthDefer,
   checkHotPostVelocity,
   evaluateAutoEditDecision,
   previewAutoEditSequence,

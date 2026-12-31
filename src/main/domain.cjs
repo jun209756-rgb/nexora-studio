@@ -1460,7 +1460,7 @@ function createDomain(store) {
       }
       if(s.settings.autoCollectIntervalMinutes===undefined||patch.autoCollectIntervalMinutes!==undefined){
         const iv=Number(s.settings.autoCollectIntervalMinutes);
-        s.settings.autoCollectIntervalMinutes=Number.isFinite(iv)&&iv>=10?Math.min(1440,Math.round(iv)):60;
+        s.settings.autoCollectIntervalMinutes=Number.isFinite(iv)&&iv>=5?Math.min(1440,Math.round(iv)):60;
       }
       if(s.settings.autoCollectDays===undefined||patch.autoCollectDays!==undefined){
         const days=Number(s.settings.autoCollectDays);
