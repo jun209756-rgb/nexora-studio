@@ -1,6 +1,6 @@
 'use strict';
 
-// V8.1.73: 改帖功能（单条/多选批量/立即/定时/改前改后互动增量对比/浏览器自动改帖+自动关闭）
+// V8.1.74: 改帖功能（单条/多选批量/立即/定时/改前改后互动增量对比/浏览器自动改帖+自动关闭）
 //        + 帖文库置顶留言（紧贴帖文类型右侧 J 列，K 备注，L 导入日志；发完帖后自动发表留言并置顶）。
 
 const test = require('node:test');
@@ -42,9 +42,9 @@ async function makeTempWorkspace(t) {
   return { dir, store, domain };
 }
 
-test('V8.1.73: 版本号、IPC 白名单与前后端改帖/置顶留言接线完整', () => {
+test('V8.1.74: 版本号、IPC 白名单与前后端改帖/置顶留言接线完整', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.73');
+  assert.equal(pkg.version, '8.1.74');
 
   const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.cjs'), 'utf8');
   for (const ch of [
@@ -79,7 +79,7 @@ test('V8.1.73: 版本号、IPC 白名单与前后端改帖/置顶留言接线完
   assert.ok(pubSrc.includes('<th>帖文类型</th><th>置顶留言</th><th>备注</th>'));
 });
 
-test('V8.1.73: 帖文库 12 列导入表头（I=帖文类型, J=置顶留言, K=备注, L=导入日志）且兼容旧 11 列表格', async t => {
+test('V8.1.74: 帖文库 12 列导入表头（I=帖文类型, J=置顶留言, K=备注, L=导入日志）且兼容旧 11 列表格', async t => {
   assert.equal(templates.posts.headers.length, 12);
   assert.equal(columnLetter(templates.posts.headers.indexOf('帖文类型（可选）')), 'I');
   assert.equal(columnLetter(templates.posts.headers.indexOf('置顶留言（可选）')), 'J');
@@ -135,7 +135,7 @@ test('V8.1.73: 帖文库 12 列导入表头（I=帖文类型, J=置顶留言, K=
   assert.equal(store.read().posts[0].pinnedComment, '');
 });
 
-test('V8.1.73: 改帖前后点赞/评论/分享增量计算与多条记录倒序展示', () => {
+test('V8.1.74: 改帖前后点赞/评论/分享增量计算与多条记录倒序展示', () => {
   const rec = {
     id: 'rec_1',
     likes: 120,
@@ -184,7 +184,7 @@ test('V8.1.73: 改帖前后点赞/评论/分享增量计算与多条记录倒序
   assert.equal(EDIT_STATUS_LABELS.succeeded, '已改帖');
 });
 
-test('V8.1.73: 改帖调度器支持单条/多选批量统一文案、立即改帖、定时到期触发、取消/立即执行与中断恢复', async t => {
+test('V8.1.74: 改帖调度器支持单条/多选批量统一文案、立即改帖、定时到期触发、取消/立即执行与中断恢复', async t => {
   const { store, domain } = await makeTempWorkspace(t);
   domain.saveEntity('accounts', { id: 'acc_1', name: '健康号1', status: 'verified' });
   domain.saveEntity('accounts', { id: 'acc_2', name: '健康号2', status: 'verified' });
@@ -271,7 +271,7 @@ test('V8.1.73: 改帖调度器支持单条/多选批量统一文案、立即改�
   assert.equal(store.read().postEdits.some(e => e.id === 'pedit_stale'), false);
 });
 
-test('V8.1.73: 浏览器自动发表置顶留言（含小组无置顶选项时的平滑降级）', async () => {
+test('V8.1.74: 浏览器自动发表置顶留言（含小组无置顶选项时的平滑降级）', async () => {
   assert.equal(
     sameFacebookPostUrl('https://www.facebook.com/groups/123/posts/999/?foo=1', 'https://www.facebook.com/groups/123/posts/999/'),
     true
@@ -364,7 +364,7 @@ test('V8.1.73: 浏览器自动发表置顶留言（含小组无置顶选项时�
   assert.match(r2.message, /小组/);
 });
 
-test('V8.1.73: 浏览器自动改帖（切换专页身份 -> 读改前数据 -> 编辑帖子 -> 逐字核对保存 -> 关闭弹窗）及 BrowserService 自动关窗', async t => {
+test('V8.1.74: 浏览器自动改帖（切换专页身份 -> 读改前数据 -> 编辑帖子 -> 逐字核对保存 -> 关闭弹窗）及 BrowserService 自动关窗', async t => {
   const { dir, store, domain } = await makeTempWorkspace(t);
   domain.saveEntity('accounts', { id: 'acc_1', name: '改帖号', status: 'verified', fbUserId: '100001' });
   domain.saveEntity('pages', { id: '61500000000099', name: '测试专页' });

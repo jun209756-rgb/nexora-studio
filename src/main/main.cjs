@@ -1243,6 +1243,7 @@ async function shutdown(code=0){
 }
 async function fatal(error){
   logger.error('startup/runtime',error);
+  if(error&&error.cause)logger.error('startup/runtime:cause',error.cause);
   if(smoke){try{atomicWriteFile(smokeReport,Buffer.from(JSON.stringify({ok:false,token:smokeToken,error:safeMessage(error),version:app.getVersion(),platform:process.platform,arch:process.arch})));}catch{}await shutdown(1);return;}
   if(fatalShowing)return;fatalShowing=true;
   try{await dialog.showMessageBox({type:'error',title:'Nexora Studio 启动或运行失败',message:safeMessage(error),detail:'已保存的数据不会被清空。请把以下日志文件发来排查：\n'+logger.filename,buttons:['关闭软件']});}finally{await shutdown(1);}

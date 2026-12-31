@@ -314,8 +314,10 @@ function validateState(s) {
   s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);
   if (!Number.isSafeInteger(s.revision) || s.revision < 0) throw new Error('工作区版本号无效。');
   const sets = {};
-  // V8.1.68: 旧库没有“批量发帖批次”列表，读入时补空数组（无损迁移）。
+  // V8.1.68 / V8.1.74: 旧库没有“批量发帖批次”或“改帖记录”列表，读入时必须在 LISTS 校验前补空数组（无损迁移）。
   if (!Array.isArray(s.batches)) s.batches = [];
+  if (!Array.isArray(s.postEdits)) s.postEdits = [];
+  else s.postEdits = s.postEdits.filter(e => e && typeof e === 'object' && e.id).map(normalizePostEdit);
   for (const kind of LISTS) {
     if (!Array.isArray(s[kind]) || s[kind].length > 100000) throw new Error('工作区列表格式无效：'+kind);
     if (s[kind].some(row=>!object(row))) throw new Error('工作区条目格式无效：'+kind);
@@ -416,8 +418,6 @@ function validateState(s) {
   for(const row of s.media) if(!HASH.test(row.id)||!/^[-A-Za-z0-9_.]+$/.test(row.file||'')||row.file==='.'||row.file==='..'||!Number.isSafeInteger(row.size)||row.size<0)throw new Error('本地媒体索引无效。');
   s.nurture = normalizeNurtureState(s.nurture, {accountIds: s.accounts.map(a => a.id), groupIds: s.groups.map(g => g.id)});
   s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
-  if (!Array.isArray(s.postEdits)) s.postEdits = [];
-  else s.postEdits = s.postEdits.filter(e => e && typeof e === 'object' && e.id).map(normalizePostEdit);
   try { new Intl.DateTimeFormat('en',{timeZone:s.settings.timezone}); } catch { throw new Error('时区无效，请使用 Europe/Athens 等时区名称。'); }
   return s;
 }
