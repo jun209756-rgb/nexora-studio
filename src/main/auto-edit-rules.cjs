@@ -143,31 +143,38 @@ function parseCaptionLines(input) {
 function generateFrontLoadedRoute({
   rounds = 10,
   pace = 'balanced',
+  totalMinutes = null,
   totalHours = null,
   jitter = true,
   rng = Math.random,
 } = {}) {
   const count = Math.max(1, Math.min(60, Math.round(Number(rounds) || 10)));
   const preset = ROUTE_PACES[pace] || ROUTE_PACES.balanced;
+  const minsRaw = Number(totalMinutes);
   const hoursRaw = Number(totalHours);
-  const effectiveHours = Number.isFinite(hoursRaw) && hoursRaw >= 1
-    ? Math.min(720, Math.max(1, hoursRaw))
-    : preset.defaultTotalHours;
-  const firstMin = Math.min(preset.firstMin, Math.max(5, Math.floor((effectiveHours * 60) / Math.max(2, count))));
-  const minStep = count >= 30 ? 5 : (count >= 15 ? 8 : 10);
-  const totalMin = Math.min(43200, Math.max(Math.round(effectiveHours * 60), firstMin + (count - 1) * minStep));
+  const requestedMin = Number.isFinite(minsRaw) && minsRaw >= 5
+    ? Math.min(43200, Math.max(5, Math.round(minsRaw)))
+    : (Number.isFinite(hoursRaw) && hoursRaw >= 0.1
+      ? Math.min(43200, Math.max(5, Math.round(hoursRaw * 60)))
+      : Math.round(preset.defaultTotalHours * 60));
+  const avgStep = Math.floor(requestedMin / Math.max(1, count));
+  const defaultMinStep = count >= 30 ? 5 : (count >= 15 ? 8 : 10);
+  const minStep = Math.max(1, Math.min(defaultMinStep, Math.floor(avgStep * 0.65) || 1));
+  const firstMin = Math.max(1, Math.min(preset.firstMin, Math.max(minStep, Math.floor(requestedMin / Math.max(2, count * 1.6)))));
+  const totalMin = Math.min(43200, Math.max(requestedMin, firstMin + (count - 1) * minStep));
   if (count === 1) {
-    const j = jitter ? Math.round((rng() * 0.2 - 0.1) * firstMin) : 0;
-    return [Math.max(5, firstMin + j)];
+    const j = jitter ? Math.round((rng() * 0.3 - 0.15) * firstMin) : 0;
+    return [Math.max(1, Math.min(43200, firstMin + j))];
   }
   const raw = [];
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);
     const ideal = firstMin + (totalMin - firstMin) * Math.pow(t, preset.exponent);
-    const jitterFactor = jitter && i > 0 && i < count - 1 ? (1 + (rng() * 0.12 - 0.06)) : 1;
+    // V8.1.82: 更自然的随机时间抖动（±16%），避免机械等差感
+    const jitterFactor = jitter && i > 0 && i < count - 1 ? (1 + (rng() * 0.32 - 0.16)) : 1;
     let m = Math.round(ideal * jitterFactor);
-    if (m >= 120 && count <= 20) m = Math.round(m / 5) * 5;
-    raw.push(Math.max(5, Math.min(43200, m)));
+    if (m >= 180 && count <= 20) m = Math.round(m / 5) * 5;
+    raw.push(Math.max(1, Math.min(43200, m)));
   }
   // 严格保证递增且精准保留 count 个唯一时间点（先密后疏）
   const out = [raw[0]];
@@ -203,6 +210,7 @@ function defaultAutoEditConfig() {
     offsetsMinutes: [15, 55, 180, 480, 960, 1440],
     routePace: 'balanced',
     routeRounds: 6,
+    routeTotalMinutes: 1440,
     routeTotalHours: 24,
     thresholdMetric: 'views',
     thresholdValue: 10000,
@@ -246,8 +254,14 @@ function normalizeAutoEditConfig(raw = {}) {
   const hotGuardThreshold = Number.isFinite(rawHotThresh) && rawHotThresh >= 0 ? Math.min(1e9, Math.round(rawHotThresh)) : base.hotGuardThreshold;
   const rawRounds = Number(raw.routeRounds);
   const routeRounds = Number.isFinite(rawRounds) && rawRounds >= 1 ? Math.min(60, Math.round(rawRounds)) : base.routeRounds;
+  const rawTotalMins = Number(raw.routeTotalMinutes);
   const rawHours = Number(raw.routeTotalHours);
-  const routeTotalHours = Number.isFinite(rawHours) && rawHours >= 1 ? Math.min(720, Math.round(rawHours)) : base.routeTotalHours;
+  const routeTotalMinutes = Number.isFinite(rawTotalMins) && rawTotalMins >= 5
+    ? Math.min(43200, Math.round(rawTotalMins))
+    : (Number.isFinite(rawHours) && rawHours >= 0.1
+      ? Math.min(43200, Math.max(5, Math.round(rawHours * 60)))
+      : base.routeTotalMinutes);
+  const routeTotalHours = Math.max(1, Math.min(720, Math.round(routeTotalMinutes / 60)));
   const rawThreshold = Number(raw.thresholdValue);
   const thresholdValue = Number.isFinite(rawThreshold) && rawThreshold >= 0 ? Math.min(1e9, Math.round(rawThreshold)) : base.thresholdValue;
   const rawMin = Number(raw.emojiMinCount);
@@ -293,6 +307,7 @@ function normalizeAutoEditConfig(raw = {}) {
     offsetsMinutes: normalizeOffsetsMinutes(raw.offsetsMinutes),
     routePace,
     routeRounds,
+    routeTotalMinutes,
     routeTotalHours,
     thresholdMetric: metric,
     thresholdValue,
@@ -369,27 +384,63 @@ function extractTrailingPoolEmojis(currentCaption, baseCaption, poolEmojis) {
   return { core: core || base, tail: tailRev.reverse() };
 }
 
-function pickRandomDistinct(pool, count, avoid = new Set(), rng = Math.random) {
-  const preferred = pool.filter(e => !avoid.has(e));
-  const result = [];
-  const takeFrom = src => {
-    const copy = src.slice();
-    while (copy.length && result.length < count) {
-      const idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * copy.length);
-      result.push(copy.splice(idx, 1)[0]);
-    }
-  };
-  takeFrom(preferred);
-  if (result.length < count) takeFrom(pool.filter(e => !result.includes(e)));
-  // 如果表情池本身个数少于 count，允许重复补足
-  while (result.length < count && pool.length) {
-    const idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * pool.length);
-    result.push(pool[idx]);
+function fisherYatesShuffle(arr, rng = Math.random) {
+  const out = arr.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.max(0, Math.min(0.999999, rng())) * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
   }
-  return result;
+  return out;
 }
 
-// 达标前：在原正文基础上自动「加或减」minCount~maxCount（默认 3~5）个表情符号
+// 生产环境默认使用真随机源（Node crypto / Web Crypto），测试传入自定义 rng 时保持完全确定性
+function resolveRng(rng) {
+  if (typeof rng === 'function' && rng !== Math.random) return rng;
+  return () => {
+    try {
+      if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+        const buf = new Uint32Array(1);
+        globalThis.crypto.getRandomValues(buf);
+        return buf[0] / 0x100000000;
+      }
+    } catch {}
+    try {
+      const nodeCrypto = require('node:crypto');
+      return nodeCrypto.randomBytes(4).readUInt32BE(0) / 0x100000000;
+    } catch {}
+    return Math.random();
+  };
+}
+
+function pickRandomDistinct(pool, count, avoid = new Set(), rng = Math.random) {
+  const r = resolveRng(rng);
+  const preferred = fisherYatesShuffle(pool.filter(e => !avoid.has(e)), r);
+  const result = preferred.slice(0, count);
+  if (result.length < count) {
+    const rest = fisherYatesShuffle(pool.filter(e => !result.includes(e)), r);
+    for (const item of rest) {
+      if (result.length >= count) break;
+      result.push(item);
+    }
+  }
+  while (result.length < count && pool.length) {
+    const idx = Math.floor(Math.max(0, Math.min(0.999999, r())) * pool.length);
+    result.push(pool[idx]);
+  }
+  return fisherYatesShuffle(result, r);
+}
+
+// 随机排版表情串（无固定机械格式：偶尔在表情间自然分组留空或紧邻排列）
+function formatRandomEmojiTail(emojis, rng) {
+  if (!emojis.length) return '';
+  if (emojis.length >= 3 && rng() < 0.32) {
+    const splitAt = 1 + Math.floor(Math.max(0, Math.min(0.999999, rng())) * (emojis.length - 1));
+    return `${emojis.slice(0, splitAt).join('')} ${emojis.slice(splitAt).join('')}`;
+  }
+  return emojis.join('');
+}
+
+// 达标前：在原正文基础上无规律真随机「加 / 减 / 整批换新并打乱顺序」minCount~maxCount（默认 3~5）个表情符号
 function buildEmojiAdjustedCaption({
   baseCaption = '',
   currentCaption = '',
@@ -398,6 +449,7 @@ function buildEmojiAdjustedCaption({
   maxCount = 5,
   rng = Math.random,
 } = {}) {
+  const r = resolveRng(rng);
   const enabledPool = (Array.isArray(emojiTable) ? emojiTable : DEFAULT_EMOJI_TABLE)
     .filter(x => x && x.enabled !== false && String(x.emoji || '').trim())
     .map(x => String(x.emoji).trim());
@@ -405,20 +457,25 @@ function buildEmojiAdjustedCaption({
 
   const lo = Math.max(1, Math.min(15, Math.round(Number(minCount) || 3)));
   const hi = Math.max(lo, Math.min(15, Math.round(Number(maxCount) || 5)));
-  const stepCount = lo + Math.floor(Math.max(0, Math.min(0.999999, rng())) * (hi - lo + 1));
+  const stepCount = lo + Math.floor(Math.max(0, Math.min(0.999999, r())) * (hi - lo + 1));
 
   const cleanBase = String(baseCaption || '').replace(/\r\n/g, '\n').trim();
   const cleanCur = String(currentCaption || '').replace(/\r\n/g, '\n').trim();
   const { core, tail } = extractTrailingPoolEmojis(cleanCur || cleanBase, cleanBase, pool);
 
-  // 决定加还是减：
-  // - 当前尾部表情不足 lo（或为 0）时：加 3~5 个
-  // - 当前尾部表情已达到 hi + 2（>=7）时：减 3~5 个（防止无限堆叠）
-  // - 中间态：50% 加 3~5 个，50% 减 3~5 个（若减完为空且正文也为空，则改为重新抽一组 3~5 个）
+  // V8.1.82: 打破机械“只加尾部/只删尾部”规律：
+  // - 尾部表情过多（>= hi + 2）：随机抽取若干位置移除并打乱剩余顺序
+  // - 中间态：在「整批换新表情」「随机抽删打乱」「随机新增并打乱混合」三种方式之间真随机切换
   let direction = 'add';
   const canRemove = tail.length >= lo && (core.length > 0 || tail.length > lo);
-  if (tail.length >= hi + 2 && canRemove) direction = 'remove';
-  else if (canRemove && rng() < 0.5) direction = 'remove';
+  if (tail.length >= hi + 2 && canRemove) {
+    direction = 'remove';
+  } else if (tail.length >= lo) {
+    const roll = r();
+    if (canRemove && roll < 0.34) direction = 'remove';
+    else if (roll < 0.68) direction = 'replace';
+    else direction = 'add';
+  }
 
   let nextTail = [];
   let deltaCount = stepCount;
@@ -428,22 +485,29 @@ function buildEmojiAdjustedCaption({
     const maxRemovable = core.length > 0 ? tail.length : Math.max(1, tail.length - 1);
     const actualRemove = Math.min(stepCount, maxRemovable);
     deltaCount = actualRemove;
-    changedEmojis = tail.slice(tail.length - actualRemove);
-    nextTail = tail.slice(0, tail.length - actualRemove);
+    const indices = fisherYatesShuffle(tail.map((_, idx) => idx), r);
+    const removeSet = new Set(indices.slice(0, actualRemove));
+    changedEmojis = tail.filter((_, idx) => removeSet.has(idx));
+    nextTail = fisherYatesShuffle(tail.filter((_, idx) => !removeSet.has(idx)), r);
+  } else if (direction === 'replace') {
+    const fresh = pickRandomDistinct(pool, stepCount, new Set(tail), r);
+    deltaCount = fresh.length;
+    changedEmojis = fresh;
+    nextTail = fresh;
   } else {
-    const added = pickRandomDistinct(pool, stepCount, new Set(tail), rng);
+    const added = pickRandomDistinct(pool, stepCount, new Set(tail), r);
     deltaCount = added.length;
     changedEmojis = added;
-    nextTail = [...tail, ...added];
+    nextTail = fisherYatesShuffle([...tail, ...added], r);
   }
 
-  const tailStr = nextTail.join('');
-  const joiner = core && tailStr ? (core.includes('\n') ? '\n' : ' ') : '';
+  const tailStr = formatRandomEmojiTail(nextTail, r);
+  const joiner = core && tailStr ? (core.includes('\n') || r() < 0.25 ? '\n' : ' ') : '';
   let nextCaption = (core + joiner + tailStr).trim();
 
-  // 兜底：若恰好与当前文案相同，强制换一组新的表情
+  // 兜底：若恰好与当前文案相同，强制换一组全新随机表情
   if (!nextCaption || nextCaption === cleanCur) {
-    const fresh = pickRandomDistinct(pool, stepCount, new Set(tail), rng);
+    const fresh = pickRandomDistinct(pool, stepCount, new Set(tail), r);
     direction = 'add';
     deltaCount = fresh.length;
     changedEmojis = fresh;
@@ -456,12 +520,14 @@ function buildEmojiAdjustedCaption({
     nextCaption,
     direction,
     deltaCount,
-    emojiDelta: direction === 'add' ? deltaCount : -deltaCount,
+    emojiDelta: direction === 'remove' ? -deltaCount : deltaCount,
     changedEmojis,
     activeEmojis: nextTail,
-    summary: direction === 'add'
-      ? `增加 ${deltaCount} 个表情（${changedEmojis.join('')}）`
-      : `减少 ${deltaCount} 个表情（移除 ${changedEmojis.join('')}）`,
+    summary: direction === 'remove'
+      ? `随机减少 ${deltaCount} 个表情（移除 ${changedEmojis.join('')}）`
+      : direction === 'replace'
+        ? `随机换新 ${deltaCount} 个表情（${changedEmojis.join('')}）`
+        : `随机增加并打乱 ${deltaCount} 个表情（${changedEmojis.join('')}）`,
   };
 }
 
@@ -551,28 +617,30 @@ function buildSmartRandomCaption({
     };
   }
 
-  // 原帖无正文（或当前正文来自文案池）：采用「文案 + 符号组合」！
+  // 原帖无正文（或当前正文来自文案池）：真随机打乱抽取「文案 + 表情符号组合」，无固定规律！
+  const r = resolveRng(rng);
   const lo = Math.max(1, Math.min(15, Math.round(Number(minCount) || 3)));
   const hi = Math.max(lo, Math.min(15, Math.round(Number(maxCount) || 5)));
-  const emojiCount = lo + Math.floor(Math.max(0, Math.min(0.999999, rng())) * (hi - lo + 1));
+  const emojiCount = lo + Math.floor(Math.max(0, Math.min(0.999999, r())) * (hi - lo + 1));
 
-  // 如果当前已经选过文案池文案，smart 模式下 65% 换新文案+符号，35% 保留当前文案仅微调符号
-  if (captionStrategy === 'smart' && curCore && captionSet.has(curCore) && rng() < 0.35) {
-    const adj = buildEmojiAdjustedCaption({ baseCaption: curCore, currentCaption: cleanCur, emojiTable, minCount, maxCount, rng });
+  // 若已有文案池文案，偶发（22%）保留文案只换全新表情，绝大多数（78%）随机打乱换新文案+全新随机表情
+  if (captionStrategy === 'smart' && curCore && captionSet.has(curCore) && r() < 0.22) {
+    const adj = buildEmojiAdjustedCaption({ baseCaption: curCore, currentCaption: cleanCur, emojiTable, minCount, maxCount, rng: r });
     return {
       ...adj,
       action: 'emoji_adjust',
       usedCaptionFromPool: false,
-      summary: `保留当前文案并${adj.summary}`,
+      summary: `随机保留当前文案并${adj.summary}`,
     };
   }
 
   const otherCaptions = enabledCaptions.filter(c => c !== curCore);
-  const pickPool = otherCaptions.length ? otherCaptions : enabledCaptions;
-  const chosenCaption = pickPool[Math.floor(Math.max(0, Math.min(0.999999, rng())) * pickPool.length)];
-  const emojis = pickRandomDistinct(pool, emojiCount, new Set(), rng);
-  const joiner = chosenCaption.includes('\n') ? '\n' : ' ';
-  const nextCaption = `${chosenCaption}${joiner}${emojis.join('')}`.trim();
+  const shuffledCaptions = fisherYatesShuffle(otherCaptions.length ? otherCaptions : enabledCaptions, r);
+  const chosenCaption = shuffledCaptions[0];
+  const emojis = pickRandomDistinct(pool, emojiCount, new Set(), r);
+  const tailStr = formatRandomEmojiTail(emojis, r);
+  const joiner = chosenCaption.includes('\n') || r() < 0.3 ? '\n' : ' ';
+  const nextCaption = `${chosenCaption}${joiner}${tailStr}`.trim();
 
   return {
     nextCaption,
@@ -584,7 +652,7 @@ function buildSmartRandomCaption({
     activeEmojis: emojis,
     usedCaptionFromPool: true,
     chosenCaption,
-    summary: `文案 + ${emojis.length} 个表情组合（${emojis.join('')}）`,
+    summary: `随机文案 + ${emojis.length} 个随机表情（${emojis.join('')}）`,
   };
 }
 

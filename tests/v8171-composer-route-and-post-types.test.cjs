@@ -10,11 +10,11 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const { isComposerRoute, onPublishTarget, onPublishTargetOrComposer } = require('../src/main/browser-identity.cjs');
 const { planOwnPostsBatch, postTypeKey, POST_TYPE_KEYS } = require('../src/main/batch-post.cjs');
 
-test('V8.1.81 version bumped', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '8.1.81');
+test('V8.1.82 version bumped', () => {
+  assert.equal(JSON.parse(read('package.json')).version, '8.1.82');
 });
 
-test('V8.1.81 Facebook /post/create composer route is accepted as the composer location (not "left the target")', () => {
+test('V8.1.82 Facebook /post/create composer route is accepted as the composer location (not "left the target")', () => {
   const page = { id: '106030242480926', url: 'https://www.facebook.com/Saintvasilije02' };
   const job = { target: '@page' };
   const url = 'https://www.facebook.com/post/create';
@@ -61,7 +61,7 @@ const run = (postTypes, extra = {}) => planOwnPostsBatch(synth(), {
   startAtMs: Date.parse('2026-12-28T08:00:00Z'), random: false, ...(postTypes ? { postTypes } : {}), ...extra,
 });
 
-test('V8.1.81 batch post type filter only draws posts of the chosen types', () => {
+test('V8.1.82 batch post type filter only draws posts of the chosen types', () => {
   assert.deepEqual(POST_TYPE_KEYS.sort(), ['bg_text', 'local_composite', 'reels', 'text', 'text_image', 'video']);
   const posts = synth().posts;
   assert.deepEqual(posts.map(postTypeKey), ['reels', 'video', 'reels', 'text']);
@@ -77,7 +77,7 @@ test('V8.1.81 batch post type filter only draws posts of the chosen types', () =
   assert.ok(none.skippedPages[0].reason.includes('所选帖文类型'));
 });
 
-test('V8.1.81 wizard UI wiring: post-type chips + fixed time-mode layout', () => {
+test('V8.1.82 wizard UI wiring: post-type chips + fixed time-mode layout', () => {
   const bp = read('src/renderer/BatchPost.jsx');
   for (const s of ['postTypes: typeSel', 'bp-types', '发什么类型的帖子', 'typeCounts']) assert.ok(bp.includes(s), s);
   const css = read('src/renderer/styles.css');

@@ -124,6 +124,63 @@ function formatDeltaSigned(n) {
   return v > 0 ? `+${v}` : String(v);
 }
 
+// V8.1.82: 汇总单条帖文「首次改前基线 → 当前最新数据」的累计改后增长与状态，供「改帖总览」页面使用。
+function summarizeRecordEditGrowth(record, edits = []) {
+  const list = Array.isArray(edits) ? edits.filter(Boolean) : [];
+  const succeeded = list
+    .filter(e => e.status === 'succeeded')
+    .sort((a, b) => (Date.parse(a.executedAt || a.createdAt || '') || 0) - (Date.parse(b.executedAt || b.createdAt || '') || 0));
+  const scheduled = list
+    .filter(e => e.status === 'scheduled' && e.scheduledAt)
+    .sort((a, b) => (Date.parse(a.scheduledAt || '') || 0) - (Date.parse(b.scheduledAt || '') || 0));
+  const failedCount = list.filter(e => e.status === 'failed').length;
+  const runningCount = list.filter(e => ['running', 'queued'].includes(e.status)).length;
+  const deferTotalCount = list.reduce((sum, e) => sum + (Number(e.deferCount) || 0), 0);
+
+  const firstSucceeded = succeeded[0] || null;
+  const latestSucceeded = succeeded[succeeded.length - 1] || null;
+  const fallbackFirst = list.slice().sort((a, b) => (Date.parse(a.createdAt || '') || 0) - (Date.parse(b.createdAt || '') || 0))[0] || null;
+  const baselineEdit = firstSucceeded || fallbackFirst;
+
+  const firstBefore = normalizeMetricsSnapshot(baselineEdit?.beforeMetrics);
+  const current = {
+    likes: metricNum(record?.likes),
+    comments: metricNum(record?.comments),
+    shares: metricNum(record?.shares),
+    views: metricNum(record?.views),
+    capturedAt: typeof record?.captured === 'string' ? record.captured : '',
+  };
+  const totalDelta = { likes: null, comments: null, shares: null, views: null };
+  for (const k of ['likes', 'comments', 'shares', 'views']) {
+    if (firstBefore[k] != null && current[k] != null) totalDelta[k] = current[k] - firstBefore[k];
+  }
+  const latestDiff = latestSucceeded ? computeEditMetricsDelta(latestSucceeded, record) : null;
+  const lastExecutedAt = latestSucceeded?.executedAt || '';
+  const capturedMs = Date.parse(current.capturedAt || '');
+  const lastExecMs = Date.parse(lastExecutedAt || '');
+  const needsRecollect = Boolean(
+    latestSucceeded && Number.isFinite(lastExecMs) && (!Number.isFinite(capturedMs) || capturedMs <= lastExecMs + 2000)
+  );
+  const hasPositiveGrowth = ['views', 'likes', 'comments', 'shares'].some(k => totalDelta[k] != null && totalDelta[k] > 0);
+
+  return {
+    totalEdits: list.length,
+    succeededCount: succeeded.length,
+    scheduledCount: scheduled.length,
+    failedCount,
+    runningCount,
+    deferTotalCount,
+    nextScheduledAt: scheduled[0]?.scheduledAt || '',
+    lastExecutedAt,
+    firstBefore,
+    current,
+    totalDelta,
+    latestDelta: latestDiff?.delta || { likes: null, comments: null, shares: null, views: null },
+    needsRecollect,
+    hasPositiveGrowth,
+  };
+}
+
 module.exports = {
   EDIT_STATUS_LABELS,
   EDIT_STATUSES,
@@ -131,6 +188,7 @@ module.exports = {
   normalizeMetricsSnapshot,
   normalizePostEdit,
   computeEditMetricsDelta,
+  summarizeRecordEditGrowth,
   editsForRecord,
   formatDeltaSigned,
 };

@@ -201,7 +201,6 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
   const autoCollectEnabled=state.settings.autoCollectEnabled===true;
   const autoCollectIntervalMinutes=Number(state.settings.autoCollectIntervalMinutes)||60;
   const autoCollectDays=Number(state.settings.autoCollectDays)||7;
-  const AUTO_COLLECT_PRESETS=[15,30,60,120,240,360,720,1440];
   const[autoIvInput,setAutoIvInput]=useState(()=>String(autoCollectIntervalMinutes));
   useEffect(()=>{setAutoIvInput(String(autoCollectIntervalMinutes));},[autoCollectIntervalMinutes]);
   const saveAutoCollectMinutes=raw=>{
@@ -285,11 +284,11 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
         :<small className="muted">还没有可用 Facebook 账号，请先到「账号管理」添加并登录。</small>}
     </div>
 
-    {/* ② 静默无弹窗 + 自动定时采集最近 N 天 */}
+    {/* ② 静默无弹窗（仅采集生效） + 自动定时采集最近 N 天 */}
     <div className="collect-auto-bar">
-      <label className="check">
-        <input type="checkbox" checked={collectSilent} onChange={e=>run('settings:save',{patch:{collectSilent:e.target.checked}},e.target.checked?'已开启静默采集：采集时不弹出浏览器窗口':'已关闭静默采集：采集时显示浏览器窗口')}/>
-        <span><strong>🔇 静默采集（不弹浏览器窗口）</strong></span>
+      <label className="check" title="仅对互动采集生效，不影响改帖和发帖的浏览器窗口设置">
+        <input type="checkbox" checked={collectSilent} onChange={e=>run('settings:save',{patch:{collectSilent:e.target.checked}},e.target.checked?'已开启静默采集：仅采集时不弹出浏览器窗口（不影响改帖和发帖）':'已关闭静默采集：采集时显示浏览器窗口')}/>
+        <span><strong>🔇 静默采集（仅对采集生效，不弹窗口）</strong></span>
       </label>
       <span className="collect-divider"/>
       <label className="check">
@@ -297,35 +296,20 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
         <span><strong>⏰ 自动定时采集</strong></span>
       </label>
       <div className="row wrap" style={{gap:6,alignItems:'center'}}>
-        <small className="muted">频率</small>
-        <select aria-label="自动采集频率" style={{width:128}} value={String(autoCollectIntervalMinutes)} onChange={e=>saveAutoCollectMinutes(Number(e.target.value)||60)}>
-          {!AUTO_COLLECT_PRESETS.includes(autoCollectIntervalMinutes)&&<option value={String(autoCollectIntervalMinutes)}>自定义（每 {autoCollectIntervalMinutes} 分钟）</option>}
-          <option value="15">每 15 分钟</option>
-          <option value="30">每 30 分钟</option>
-          <option value="60">每 1 小时</option>
-          <option value="120">每 2 小时</option>
-          <option value="240">每 4 小时</option>
-          <option value="360">每 6 小时</option>
-          <option value="720">每 12 小时</option>
-          <option value="1440">每 24 小时</option>
-        </select>
-        <span className="collect-freq-custom">
-          <small className="muted">或手输每</small>
-          <input
-            type="number"
-            min={5}
-            max={1440}
-            step={1}
-            aria-label="自定义自动采集间隔（分钟）"
-            className="collect-freq-input"
-            value={autoIvInput}
-            onChange={e=>setAutoIvInput(e.target.value)}
-            onBlur={()=>saveAutoCollectMinutes(autoIvInput)}
-            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveAutoCollectMinutes(autoIvInput);}}}
-          />
-          <small className="muted">分钟</small>
-        </span>
-        <small className="muted">自动采集最近</small>
+        <small className="muted">频率：每</small>
+        <input
+          type="number"
+          min={5}
+          max={1440}
+          step={1}
+          aria-label="自动采集间隔（分钟）"
+          className="collect-freq-input"
+          value={autoIvInput}
+          onChange={e=>setAutoIvInput(e.target.value)}
+          onBlur={()=>saveAutoCollectMinutes(autoIvInput)}
+          onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveAutoCollectMinutes(autoIvInput);}}}
+        />
+        <small className="muted">分钟 · 自动采集最近</small>
         <select aria-label="自动采集天数范围" style={{width:116}} value={String(autoCollectDays)} onChange={e=>run('settings:save',{patch:{autoCollectDays:Number(e.target.value)||7}})}>
           <option value="1">今天（1 天）</option>
           <option value="3">最近 3 天</option>
@@ -345,7 +329,7 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
       {activeEditTasks.length>0&&<span>✏️ 正在改帖（{activeEditTasks.length} 条）：{activeEditTasks[0]?.currentStep||activeEditTasks[0]?.message||'执行中…'}</span>}
     </div>}
   </section>
-  <AutoEditConsoleCard selectedRecords={checkedRows}/>
+  <AutoEditConsoleCard selectedRecords={checkedRows} onOpenOverview={()=>navigate('edit-overview')}/>
   <div className="kpi-grid small-kpis"><div className="mini-kpi"><span>当前列表</span><strong>{stats.count}<small>条链接</small></strong></div><div className="mini-kpi"><span>三项完整</span><strong>{stats.complete}<small>条</small></strong></div><div className="mini-kpi"><span>待补数据</span><strong>{stats.count-stats.complete}<small>条</small></strong></div><div className="mini-kpi"><span>完整覆盖率</span><strong>{stats.count?stats.coverage+'%':'—'}</strong></div></div><Card><div className="toolbar pad"><select aria-label="筛选发布记录专页" value={page} onChange={e=>setPage(e.target.value)}><option value="">全部专页</option>{state.pages.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select><select aria-label="筛选发布时间" value={period} onChange={e=>setPeriod(e.target.value)}><option value="all">所有发布时间</option><option value="today">今天</option><option value="7">最近 7 天</option><option value="15">最近 15 天</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option></select><select aria-label="排序" value={sort} onChange={e=>setSort(e.target.value)}><option value="published-desc">发布时间最新在前</option><option value="published-asc">发布时间最早在前</option><option value="likes-desc">点赞多在前</option><option value="likes-asc">点赞少在前</option><option value="comments-desc">评论多在前</option><option value="comments-asc">评论少在前</option><option value="shares-desc">分享多在前</option><option value="shares-asc">分享少在前</option><option value="total-desc">总互动多在前</option><option value="total-asc">总互动少在前</option><option value="captured-desc">数据更新最新在前</option><option value="captured-asc">数据更新最早在前</option></select><span className="spacer"/><Button variant="small ghost" onClick={()=>setHideAllEditHistory(v=>!v)}>{hideAllEditHistory?'显示改帖记录':'隐藏改帖记录'}</Button><Button icon="copy" variant="small" disabled={!rows.length} title="复制：帖文缩略图(=IMAGE)、引导语、专页头像(=IMAGE)、专页名字、发布时间、点赞、评论、分享、帖文链接" onClick={()=>copyRecordsResult(false)}>复制表格 ({rows.length})</Button><Button icon="copy" variant="small ghost" disabled={!rows.some(r=>['likes','comments','shares'].some(k=>known(r[k])))} onClick={()=>copyRecordsResult(true)}>仅复制已采集</Button><span className="row nowrap"><small>缩略图尺寸</small>{[['small','小'],['medium','中'],['large','大']].map(([v,label])=><Button key={v} variant={thumbSize===v?'small':'small ghost'} onClick={()=>setThumbSize(v)}>{label}</Button>)}</span></div>
   {rows.length>0&&<div className="row wrap pe-batch-bar">
     <label className="check"><input type="checkbox" checked={allRowsChecked} onChange={e=>toggleAllRows(e.target.checked)}/>全选当前列表</label>

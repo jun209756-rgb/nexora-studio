@@ -13,16 +13,13 @@ import {
 } from './auto-edit-rules.mjs';
 
 const QUICK_ROUTE_ROUNDS = [5, 10, 15, 20, 30, 50];
-const DEFER_DELAY_PRESETS = [
-  { minutes: 30, label: '30 分钟' },
-  { minutes: 60, label: '1 小时' },
-  { minutes: 120, label: '2 小时' },
-  { minutes: 180, label: '3 小时' },
-  { minutes: 240, label: '4 小时' },
-  { minutes: 360, label: '6 小时' },
-  { minutes: 720, label: '12 小时' },
-  { minutes: 1440, label: '24 小时' },
-];
+
+function splitSpanMinutes(totalMinutes) {
+  const m = Math.max(5, Math.min(43200, Math.round(Number(totalMinutes) || 1440)));
+  if (m >= 1440 && m % 1440 === 0) return { val: String(m / 1440), unit: 'day' };
+  if (m >= 60 && m % 60 === 0) return { val: String(m / 60), unit: 'hour' };
+  return { val: String(m), unit: 'min' };
+}
 
 export function AutoEditRuleEditor({
   config,
@@ -33,6 +30,9 @@ export function AutoEditRuleEditor({
   initialSampleCaption = '',
 }) {
   const cfg = useMemo(() => normalizeAutoEditConfig(config), [config]);
+  const initialSpan = useMemo(() => splitSpanMinutes(cfg.routeTotalMinutes || (cfg.routeTotalHours || 24) * 60), []);
+  const [spanVal, setSpanVal] = useState(initialSpan.val);
+  const [spanUnit, setSpanUnit] = useState(initialSpan.unit); // 'min' | 'hour' | 'day'
   const [customVal, setCustomVal] = useState('4');
   const [customUnit, setCustomUnit] = useState('hour'); // 'min' | 'hour'
   const [captionInput, setCaptionInput] = useState('');
@@ -46,15 +46,27 @@ export function AutoEditRuleEditor({
 
   const patch = next => onChange(normalizeAutoEditConfig({ ...cfg, ...next }));
 
-  function applyRoutePreset({ rounds = cfg.routeRounds, totalHours = cfg.routeTotalHours } = {}) {
+  function applyRoutePreset({ rounds = cfg.routeRounds, totalMinutes = cfg.routeTotalMinutes } = {}) {
     const safeRounds = Math.max(1, Math.min(60, Math.round(Number(rounds) || 10)));
-    const nextOffsets = generateFrontLoadedRoute({ rounds: safeRounds, pace: 'balanced', totalHours, jitter: true });
+    const safeMins = Math.max(5, Math.min(43200, Math.round(Number(totalMinutes) || 1440)));
+    const nextOffsets = generateFrontLoadedRoute({ rounds: safeRounds, pace: 'balanced', totalMinutes: safeMins, jitter: true });
     patch({
       routeRounds: safeRounds,
       routePace: 'balanced',
-      routeTotalHours: totalHours,
+      routeTotalMinutes: safeMins,
+      routeTotalHours: Math.max(1, Math.round(safeMins / 60)),
       offsetsMinutes: nextOffsets,
     });
+  }
+
+  function applySpanInput(nextVal, nextUnit) {
+    setSpanVal(nextVal);
+    setSpanUnit(nextUnit);
+    const n = Number(nextVal);
+    if (!Number.isFinite(n) || n <= 0) return;
+    const mult = nextUnit === 'day' ? 1440 : (nextUnit === 'hour' ? 60 : 1);
+    const mins = Math.max(5, Math.min(43200, Math.round(n * mult)));
+    applyRoutePreset({ totalMinutes: mins });
   }
 
   const routePreviewSteps = useMemo(() => {
@@ -251,20 +263,28 @@ export function AutoEditRuleEditor({
                 <small className="muted">次</small>
               </div>
             </Field>
-            <Field label="总跨度">
-              <select
-                value={String(cfg.routeTotalHours || 24)}
-                onChange={e => applyRoutePreset({ totalHours: Number(e.target.value) || 24 })}
-              >
-                <option value="6">6 小时内</option>
-                <option value="12">12 小时内</option>
-                <option value="24">24 小时内</option>
-                <option value="48">48 小时内（2 天）</option>
-                <option value="72">72 小时内（3 天）</option>
-                <option value="168">7 天内</option>
-                <option value="360">15 天内</option>
-                <option value="720">30 天内</option>
-              </select>
+            <Field label="总跨度（自填数字 + 选单位）">
+              <div className="row nowrap" style={{ gap: 6, alignItems: 'center' }}>
+                <input
+                  type="number"
+                  min={1}
+                  max={43200}
+                  style={{ width: 76 }}
+                  aria-label="总跨度数值"
+                  value={spanVal}
+                  onChange={e => applySpanInput(e.target.value, spanUnit)}
+                />
+                <select
+                  style={{ width: 92 }}
+                  aria-label="总跨度单位"
+                  value={spanUnit}
+                  onChange={e => applySpanInput(spanVal, e.target.value)}
+                >
+                  <option value="min">分钟内</option>
+                  <option value="hour">小时内</option>
+                  <option value="day">天内</option>
+                </select>
+              </div>
             </Field>
             <Button variant="small primary" icon="spark" onClick={() => applyRoutePreset({})}>
               🎲 重新随机生成路线
@@ -397,26 +417,12 @@ export function AutoEditRuleEditor({
               onChange={e => patch({ deferGrowthDelta: Math.max(1, Number(e.target.value) || 20) })}
             />
             <small className="muted">→ 本次先不改，往后推迟</small>
-            <select
-              style={{ width: 112 }}
-              aria-label="推迟时长预设"
-              value={String(cfg.deferDelayMinutes ?? 60)}
-              onChange={e => patch({ deferDelayMinutes: Math.max(5, Number(e.target.value) || 60) })}
-            >
-              {!DEFER_DELAY_PRESETS.some(p => p.minutes === (cfg.deferDelayMinutes ?? 60)) && (
-                <option value={String(cfg.deferDelayMinutes ?? 60)}>自定义（{cfg.deferDelayMinutes ?? 60} 分钟）</option>
-              )}
-              {DEFER_DELAY_PRESETS.map(p => (
-                <option key={p.minutes} value={String(p.minutes)}>{p.label}</option>
-              ))}
-            </select>
-            <small className="muted">或手输</small>
             <input
               type="number"
               min={5}
               max={10080}
-              style={{ width: 72 }}
-              aria-label="自定义推迟分钟数"
+              style={{ width: 76 }}
+              aria-label="推迟时长（分钟）"
               value={cfg.deferDelayMinutes ?? 60}
               onChange={e => patch({ deferDelayMinutes: Math.max(5, Math.min(10080, Number(e.target.value) || 60)) })}
             />
@@ -643,8 +649,9 @@ export function AutoEditRuleEditor({
   );
 }
 
-export function AutoEditConsoleCard({ selectedRecords = [] }) {
-  const { state, perform, notify } = useMuse();
+export function AutoEditConsoleCard({ selectedRecords = [], onOpenOverview = null }) {
+  const { state, run, perform, notify } = useMuse();
+  const editPostSilent = state.settings?.editPostSilent === true;
   const savedConfig = useMemo(() => normalizeAutoEditConfig(state.autoEditConfig), [state.autoEditConfig]);
   const savedSig = useMemo(() => JSON.stringify(savedConfig), [savedConfig]);
   const lastSavedSigRef = useRef(savedSig);
@@ -715,7 +722,20 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
             路线：{draft.offsetsMinutes.length} 次（{draft.offsetsMinutes.slice(0, 5).map(formatOffsetLabel).join(' → ')}{draft.offsetsMinutes.length > 5 ? ' …' : ''}） · 文案表 {enabledCaptions} 条 + 表情表 {enabledEmojis} 个 · 达 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} {draft.promoCtaText.trim() ? '挂带链接引导语' : '（未填引导语）'}
           </small>
         </div>
-        <div className="row wrap" style={{ gap: 8 }}>
+        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+          <label className={`eo-silent-pill ${editPostSilent ? 'on' : ''}`} title="仅控制改帖时是否静默不弹窗口，完全不影响采集与发帖">
+            <input
+              type="checkbox"
+              checked={editPostSilent}
+              onChange={e => run('settings:save', { patch: { editPostSilent: e.target.checked } }, e.target.checked ? '已开启静默改帖：仅改帖时不弹浏览器窗口（不影响发帖和采集）' : '已关闭静默改帖：改帖时正常显示浏览器窗口')}
+            />
+            <span>🔇 静默改帖</span>
+          </label>
+          {onOpenOverview && (
+            <Button variant="small ghost" icon="chart" onClick={onOpenOverview}>
+              改帖总览
+            </Button>
+          )}
           {selectedRecords.length > 0 && (
             <Button variant="small primary" icon="spark" disabled={scheduling} onClick={handleApplyToSelected}>
               {scheduling ? '排程中…' : `给已选 ${selectedRecords.length} 条启动随机改帖`}

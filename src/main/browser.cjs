@@ -2063,17 +2063,18 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if (!wantHeadless) { try { await context.pages()[0]?.bringToFront?.(); } catch {} }
     return context;
   }
-  async function openAccountPage(accountId, {allowDraft = true, fresh = false, taskId = '', jobId = '', kind = ''} = {}) {
+  async function openAccountPage(accountId, {allowDraft = true, fresh = false, taskId = '', jobId = '', kind = '', silent = false} = {}) {
     cancelDelayedAutoClose(accountId, 'open-account-page');
+    const headlessOverride = silent ? true : null;
     try {
-      const context = await contextFor(accountId, {allowDraft});
-      const page = await getPage(context, {fresh, taskId, jobId, accountId, kind});
+      const context = await contextFor(accountId, {allowDraft, headlessOverride});
+      const page = await getPage(context, {fresh, taskId, jobId, accountId, kind, silent});
       return {context, page};
     } catch (error) {
       if (error instanceof BrowserClosedError || isTargetClosedError(error)) {
         try { contexts.delete(accountId); purgeRegistryForAccount(accountId); } catch {}
-        const context = await contextFor(accountId, {allowDraft});
-        const page = await getPage(context, {fresh: true, taskId, jobId, accountId, kind});
+        const context = await contextFor(accountId, {allowDraft, headlessOverride});
+        const page = await getPage(context, {fresh: true, taskId, jobId, accountId, kind, silent});
         return {context, page};
       }
       throw error;
@@ -2117,7 +2118,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     checkCanceled(task); const a = account(id);
     const credentials = await vault.getAccount(id);
     const preserveDraft = hasDraft(id);
-    const silentMode = task?.collectOptions?.silent === true;
+    // V8.1.82: 静默开关严格隔离：静默采集仅对 collect 生效，静默改帖仅对 edit-post 生效，发帖始终沿用原有显示设置
+    const silentMode = task?.type === 'collect'
+      ? (task?.collectOptions?.silent === true)
+      : (task?.type === 'edit-post' ? (task?.editSilent === true) : false);
     let context = await contextFor(id, {allowDraft: true, bypassCap: task?.immediate === true, headlessOverride: silentMode ? true : null});
     let page = await getPage(context, {fresh: preserveDraft, taskId: task.id, jobId: task.jobId, accountId: id, kind: 'login', silent: silentMode});
     // V8.1.7: 页面在登录过程中被关闭时重建一次 (只重建核查用的页
@@ -2371,7 +2375,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     // contextFor/getPage 在已关闭的 context 上可能直接抛已关闭错误：
     // 删掉过期登记后重建一次；重建仍失败就如实抛给调用方。
-    const silentMode = task?.collectOptions?.silent === true;
+    // V8.1.82: 静默开关严格隔离：静默采集仅对 collect 生效，静默改帖仅对 edit-post 生效，发帖始终沿用原有显示设置
+    const silentMode = task?.type === 'collect'
+      ? (task?.collectOptions?.silent === true)
+      : (task?.type === 'edit-post' ? (task?.editSilent === true) : false);
     let context, page;
     try {
       context = await contextFor(a.id, {allowDraft: true, headlessOverride: silentMode ? true : null});
@@ -9334,7 +9341,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           change(task, { status: 'needs_user', completed: 1, message: msg });
         } else {
           const a = account(task.accountId);
-          const { context, page } = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'edit-post' });
+          const { context, page } = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'edit-post', silent: task.editSilent === true });
           let editOk = false;
           const isAutoRule = editRow.editKind === 'auto_rule';
           const resolveCaption = isAutoRule ? ({ liveMetrics, liveEditorText }) => {
@@ -9731,7 +9738,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       const createJobId = String(spec?.createJobId || '').trim() || ('pgcreate_' + crypto.randomUUID());
       return submit('create-page', id, { createJobId, pageSpec: { name: String(spec?.name || '').trim(), category: String(spec?.category || '').trim(), bio: String(spec?.bio || '').trim(), avatarUrl: String(spec?.avatarUrl || '').trim(), coverUrl: String(spec?.coverUrl || '').trim() } });
     },
-    editPost(editId, { accountId = '' } = {}) {
+    editPost(editId, { accountId = '', silent = undefined } = {}) {
       const s = state();
       const row = (s.postEdits || []).find(e => e.id === editId);
       if (!row) throw new UserActionError('改帖记录不存在。');
@@ -9740,7 +9747,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       if (a.cooldown === true || a.status === 'account_restricted' || a.status === 'disabled' || a.status === 'banned') {
         throw new UserActionError(`账号“${a.name || a.id}”处于受限冷却期，不会自动改帖；请先恢复账号或改选其他账号。`);
       }
-      return submit('edit-post', aid, { editId: row.id, recordId: row.recordId, pageId: row.pageId, link: row.link });
+      const editSilent = typeof silent === 'boolean' ? silent : (s.settings?.editPostSilent === true);
+      return submit('edit-post', aid, { editId: row.id, recordId: row.recordId, pageId: row.pageId, link: row.link, editSilent });
     },
     // V8.1.30 / V8.1.32: 个人号养号中心专用浏览器任务入口（自动跳过受限冷却期账号）
     nurtureAccount(id, options = {}) {

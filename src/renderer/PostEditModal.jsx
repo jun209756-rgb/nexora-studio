@@ -104,8 +104,9 @@ function currentCaptionOf(record) {
 }
 
 export function PostEditModal({ records = [], initialTab = 'manual', onClose }) {
-  const { state, perform, notify } = useMuse();
+  const { state, run, perform, notify } = useMuse();
   const tz = state.settings?.timezone || 'Europe/Athens';
+  const editPostSilent = state.settings?.editPostSilent === true;
   const list = Array.isArray(records) ? records.filter(Boolean) : [];
   const isBatch = list.length > 1;
   const single = list.length === 1 ? list[0] : null;
@@ -200,13 +201,23 @@ export function PostEditModal({ records = [], initialTab = 'manual', onClose }) 
       }
     >
       <div className="stack" style={{ gap: 14 }}>
-        <div className="segmented" style={{ alignSelf: 'flex-start' }}>
-          <button type="button" className={tab === 'manual' ? 'active' : ''} onClick={() => setTab('manual')}>
-            手动改帖（立即 / 单次定时）
-          </button>
-          <button type="button" className={tab === 'auto' ? 'active' : ''} onClick={() => setTab('auto')}>
-            🎲 随机改帖（先密后疏路线 + 文案/符号组合 + 达标挂链接）
-          </button>
+        <div className="row wrap" style={{ gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
+          <div className="segmented">
+            <button type="button" className={tab === 'manual' ? 'active' : ''} onClick={() => setTab('manual')}>
+              手动改帖（立即 / 单次定时）
+            </button>
+            <button type="button" className={tab === 'auto' ? 'active' : ''} onClick={() => setTab('auto')}>
+              🎲 随机改帖（先密后疏路线 + 文案/符号组合 + 达标挂链接）
+            </button>
+          </div>
+          <label className={`eo-silent-pill ${editPostSilent ? 'on' : ''}`} title="仅控制改帖任务是否静默执行（不弹浏览器窗口），不影响采集与发帖">
+            <input
+              type="checkbox"
+              checked={editPostSilent}
+              onChange={e => run('settings:save', { patch: { editPostSilent: e.target.checked } }, e.target.checked ? '已开启静默改帖：改帖时不弹浏览器窗口' : '已关闭静默改帖：改帖时显示浏览器窗口')}
+            />
+            <span>🔇 静默改帖（不弹窗口）</span>
+          </label>
         </div>
 
         {single ? (
