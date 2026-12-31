@@ -15,6 +15,86 @@ const EDIT_STATUS_TONE = {
   canceled: '',
 };
 
+const QUICK_COUNTDOWN_PRESETS = [
+  { minutes: 10, label: '10分钟后' },
+  { minutes: 20, label: '20分钟后' },
+  { minutes: 30, label: '30分钟后' },
+  { minutes: 60, label: '1小时后' },
+  { minutes: 120, label: '2小时后' },
+  { minutes: 180, label: '3小时后' },
+  { minutes: 240, label: '4小时后' },
+  { minutes: 360, label: '6小时后' },
+  { minutes: 720, label: '12小时后' },
+  { minutes: 1440, label: '24小时后' },
+];
+
+const INLINE_COUNTDOWN_PRESETS = [
+  { minutes: 10, label: '10分后' },
+  { minutes: 20, label: '20分后' },
+  { minutes: 30, label: '30分后' },
+  { minutes: 60, label: '1小时后' },
+  { minutes: 120, label: '2小时后' },
+  { minutes: 180, label: '3小时后' },
+  { minutes: 240, label: '4小时后' },
+];
+
+function QuickCountdownPicker({ activeMinutes, onPick, compact = false }) {
+  const [customVal, setCustomVal] = useState('45');
+  const [customUnit, setCustomUnit] = useState('m'); // 'm' | 'h' | 'd'
+  const presets = compact ? INLINE_COUNTDOWN_PRESETS : QUICK_COUNTDOWN_PRESETS;
+
+  function pickMinutes(mins) {
+    const n = Math.min(43200, Math.max(1, Math.round(Number(mins) || 0)));
+    if (!Number.isFinite(n) || n < 1) return;
+    const iso = new Date(Date.now() + n * 60000).toISOString();
+    onPick(iso, n);
+  }
+
+  function applyCustom() {
+    const raw = Number(customVal);
+    if (!Number.isFinite(raw) || raw <= 0) return;
+    const mult = customUnit === 'd' ? 1440 : (customUnit === 'h' ? 60 : 1);
+    pickMinutes(raw * mult);
+  }
+
+  return (
+    <div className={`pe-countdown-wrap ${compact ? 'compact' : ''}`}>
+      <div className="pe-countdown-chips">
+        {presets.map(p => (
+          <button
+            key={p.minutes}
+            type="button"
+            className={`pe-cd-chip ${activeMinutes === p.minutes ? 'on' : ''}`}
+            onClick={() => pickMinutes(p.minutes)}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <div className="pe-countdown-custom">
+        <small className="muted">自定义倒计时：</small>
+        <input
+          type="number"
+          min={1}
+          max={43200}
+          step={1}
+          value={customVal}
+          onChange={e => setCustomVal(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyCustom(); } }}
+          className="pe-cd-input"
+          aria-label="自定义倒计时数值"
+        />
+        <select value={customUnit} onChange={e => setCustomUnit(e.target.value)} className="pe-cd-unit" aria-label="自定义倒计时单位">
+          <option value="m">分钟后</option>
+          <option value="h">小时后</option>
+          <option value="d">天后</option>
+        </select>
+        <Button variant="small" onClick={applyCustom}>应用</Button>
+      </div>
+    </div>
+  );
+}
+
 function currentCaptionOf(record) {
   if (!record) return '';
   if (typeof record.currentCaption === 'string') return record.currentCaption;
@@ -34,6 +114,7 @@ export function PostEditModal({ records = [], initialTab = 'manual', onClose }) 
   const [newCaption, setNewCaption] = useState(() => (single ? currentCaptionOf(single) : ''));
   const [mode, setMode] = useState('now'); // 'now' | 'scheduled'
   const [scheduledAt, setScheduledAt] = useState('');
+  const [countdownMinutes, setCountdownMinutes] = useState(null);
   const [accountId, setAccountId] = useState('');
   const [autoDraft, setAutoDraft] = useState(() => normalizeAutoEditConfig(state.autoEditConfig));
   const [baseTimeMode, setBaseTimeMode] = useState('now'); // 'now' | 'publish'
@@ -211,7 +292,7 @@ export function PostEditModal({ records = [], initialTab = 'manual', onClose }) 
 
             <div className="pe-timing-box">
               <strong>改帖时机</strong>
-              <div className="bp-timemodes">
+              <div className="bp-timemodes pe-timemodes">
                 <label className={`bp-timemode ${mode === 'now' ? 'on' : ''}`}>
                   <input type="radio" name="pe-mode" checked={mode === 'now'} onChange={() => setMode('now')} />
                   <span>
@@ -219,22 +300,40 @@ export function PostEditModal({ records = [], initialTab = 'manual', onClose }) 
                     <small className="muted">点击确定后立刻打开账号浏览器改帖，改完自动关闭窗口。</small>
                   </span>
                 </label>
-                <label className={`bp-timemode ${mode === 'scheduled' ? 'on' : ''}`}>
-                  <input type="radio" name="pe-mode" checked={mode === 'scheduled'} onChange={() => setMode('scheduled')} />
-                  <span>
-                    <strong>定时改帖</strong>
-                    <span className="bp-timepick">
-                      <DateTimePicker
-                        value={scheduledAt}
-                        onChange={iso => { setScheduledAt(iso); setMode('scheduled'); }}
-                        timezone={tz}
-                        showShortcuts
-                        allowClear
-                      />
-                    </span>
-                    {mode === 'scheduled' && !scheduledAt && <small className="bp-short">请选择一个定时改帖时间</small>}
-                  </span>
-                </label>
+                <div className={`bp-timemode pe-sched-card ${mode === 'scheduled' ? 'on' : ''}`}>
+                  <label className="pe-sched-head">
+                    <input type="radio" name="pe-mode" checked={mode === 'scheduled'} onChange={() => setMode('scheduled')} />
+                    <strong>定时改帖（快速倒计时 / 指定日期时间）</strong>
+                  </label>
+                  <div className="pe-sched-body">
+                    <QuickCountdownPicker
+                      activeMinutes={mode === 'scheduled' ? countdownMinutes : null}
+                      onPick={(iso, mins) => {
+                        setScheduledAt(iso);
+                        setCountdownMinutes(mins);
+                        setMode('scheduled');
+                      }}
+                    />
+                    <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+                      <small className="muted">精确时间：</small>
+                      <span className="bp-timepick">
+                        <DateTimePicker
+                          value={scheduledAt}
+                          onChange={iso => { setScheduledAt(iso); setCountdownMinutes(null); setMode('scheduled'); }}
+                          timezone={tz}
+                          showShortcuts
+                          allowClear
+                        />
+                      </span>
+                      {mode === 'scheduled' && scheduledAt && (
+                        <Badge tone="blue">
+                          ⏱️ {countdownMinutes ? `${formatOffsetLabel(countdownMinutes)} · ` : ''}{displayDateTime(scheduledAt, tz)}
+                        </Badge>
+                      )}
+                    </div>
+                    {mode === 'scheduled' && !scheduledAt && <small className="bp-short">请点击上方快捷倒计时，或选择一个定时改帖时间</small>}
+                  </div>
+                </div>
               </div>
             </div>
           </>
@@ -275,6 +374,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
   const [editingId, setEditingId] = useState('');
   const [editCaption, setEditCaption] = useState('');
   const [editTime, setEditTime] = useState('');
+  const [editCountdown, setEditCountdown] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
   if (!edits.length) return null;
@@ -284,6 +384,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
     setEditingId(edit.id);
     setEditCaption(edit.newCaption || '');
     setEditTime(edit.scheduledAt || '');
+    setEditCountdown(null);
   }
 
   async function saveInlineEdit(edit, runImmediately = false) {
@@ -393,11 +494,18 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                   onChange={e => setEditCaption(e.target.value)}
                   placeholder={edit.editKind === 'auto_rule' ? '留空表示按自动规则动态生成；填入固定文案则按此处文案修改…' : '输入修改后的改帖文案…'}
                 />
+                {edit.status !== 'succeeded' && (
+                  <QuickCountdownPicker
+                    compact
+                    activeMinutes={editCountdown}
+                    onPick={(iso, mins) => { setEditTime(iso); setEditCountdown(mins); }}
+                  />
+                )}
                 <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
                   {edit.status !== 'succeeded' && (
                     <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
                       <small className="muted">定时执行时间：</small>
-                      <DateTimePicker value={editTime} onChange={setEditTime} timezone={tz} showShortcuts allowClear />
+                      <DateTimePicker value={editTime} onChange={iso => { setEditTime(iso); setEditCountdown(null); }} timezone={tz} showShortcuts allowClear />
                     </div>
                   )}
                   <span className="spacer" />

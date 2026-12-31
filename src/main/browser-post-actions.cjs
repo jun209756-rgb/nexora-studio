@@ -23,8 +23,8 @@ const COMMENT_ONLY_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评
 const NAV_MENU_EXCLUDE_RE = /你的个人主页|你的帳號|your profile|account|菜单|menu|messenger|通知|notifications|搜索|search|快捷方式|shortcuts|切换|switch|关闭|close|静音|mute|音量|volume|全屏|full ?screen|播放|play|暂停|pause|字幕|caption|点赞|赞|like|评论|留言|comment|分享|share|转发|send|收藏|save/i;
 const EDIT_POST_MENU_RE = /^(?:编辑帖子|編輯貼文|编辑帖文|编辑视频|編輯影片|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑说明|编辑描述|编辑内容|编辑标题|編輯標題|edit post|edit video|edit reels?|edit description|edit caption)$/i;
 const EDIT_POST_LOOSE_RE = /编辑帖子|編輯貼文|编辑帖文|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|编辑视频|編輯影片|编辑说明|编辑描述|edit post|edit reels?|edit video|edit description|edit caption/i;
-const SAVE_EDIT_RE = /^(?:保存|儲存|保存更改|儲存變更|完成|save|save changes|done)$/i;
-const MBS_SAVE_EDIT_RE = /^(?:发布|發佈|保存|儲存|保存更改|儲存變更|完成|publish|save|save changes|done)$/i;
+const SAVE_EDIT_RE = /^(?:保存|儲存|保存更改|儲存變更|更新|完成|save|save changes|update|done)$/i;
+const MBS_SAVE_EDIT_RE = /^(?:发布|發佈|保存|儲存|保存更改|儲存變更|更新|完成|publish|save|save changes|update|done)$/i;
 const MBS_MANAGE_MENU_RE = /^(?:管理帖子|管理貼文|manage post)$/i;
 
 function actionError(message) {
@@ -116,23 +116,40 @@ async function clickVisibleButtonMatching(page, patternSources, { scopeSelector 
       const st = getComputedStyle(el);
       return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
     };
-    const root = scopeSelector ? (document.querySelector(scopeSelector) || document) : document;
-    const nodes = [...root.querySelectorAll('button, [role="button"], [role="menuitem"], input[type="submit"]')].filter(isVis);
-    for (const re of regexes) {
-      for (const el of nodes) {
-        if (excludeSelector && el.closest(excludeSelector)) continue;
-        if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') continue;
-        const txt = String(el.innerText || '').replace(/\s+/g, ' ').trim();
-        const aria = String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-        const label = (re.test(aria) ? aria : re.test(txt) ? txt : '');
-        if (!label || label.length > 100) continue;
-        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    let roots = [document];
+    if (scopeSelector) {
+      const matchedRoots = [...document.querySelectorAll(scopeSelector)].filter(el => {
         const r = el.getBoundingClientRect();
-        el.click();
-        return { clicked: true, text: label, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+        return r.width >= 30 && r.height >= 30;
+      }).reverse();
+      if (matchedRoots.length) roots = matchedRoots;
+    }
+    let disabledMatch = null;
+    for (const root of roots) {
+      const nodes = [...root.querySelectorAll('button, [role="button"], [role="menuitem"], input[type="submit"]')].filter(isVis);
+      for (const re of regexes) {
+        for (const el of nodes) {
+          if (excludeSelector && el.closest(excludeSelector)) continue;
+          const txt = String(el.innerText || '').replace(/\s+/g, ' ').trim();
+          const aria = String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          const label = (re.test(aria) ? aria : re.test(txt) ? txt : '');
+          if (!label || label.length > 100) continue;
+          const isDisabled = el.disabled === true || el.getAttribute('aria-disabled') === 'true';
+          if (isDisabled) {
+            if (!disabledMatch) {
+              const r = el.getBoundingClientRect();
+              disabledMatch = { text: label, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+            }
+            continue;
+          }
+          el.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const r = el.getBoundingClientRect();
+          el.click();
+          return { clicked: true, text: label, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+        }
       }
     }
-    return { clicked: false };
+    return disabledMatch ? { clicked: false, disabledMatch: true, text: disabledMatch.text, bx: disabledMatch.bx, by: disabledMatch.by } : { clicked: false };
   }, { patternSources, scopeSelector, excludeSelector, minY }).catch(() => ({ clicked: false }));
 }
 
@@ -660,7 +677,7 @@ async function editPostViaMetaBusinessSuite({
 
   const { editor } = found;
   const edPlaceholder = String((await editor.getAttribute?.('aria-placeholder').catch(() => '')) || (await editor.getAttribute?.('placeholder').catch(() => '')) || '');
-  const beforeText = cleanEditorText(String((await editor.innerText?.().catch(() => '')) || ''), edPlaceholder);
+  const beforeText = await readEditorText(editor, edPlaceholder);
 
   if (typeof resolveCaption === 'function') {
     const resolved = await resolveCaption({ liveMetrics, curUrl: page.url?.() || link, isReel: /\/reels?\//i.test(link), liveEditorText: beforeText });
@@ -675,22 +692,7 @@ async function editPostViaMetaBusinessSuite({
   }
 
   await step(task, page, '正在 Meta Business Suite 中修改帖文文字…');
-  await editor.click?.({ timeout: 5000 }).catch(() => {});
-  await sleep(250);
-  if (page.keyboard?.press) {
-    await page.keyboard.press('Control+a').catch(() => {});
-    await sleep(120);
-    await page.keyboard.press('Backspace').catch(() => {});
-    await sleep(180);
-  }
-  await typeMultilineText(page, currentCaptionTarget, editor);
-  await sleep(550);
-  let matched = captionsMatch(cleanEditorText(await editor.innerText?.().catch(() => ''), edPlaceholder), currentCaptionTarget);
-  if (!matched && typeof editor.fill === 'function') {
-    await editor.fill(currentCaptionTarget, { timeout: 20000 }).catch(() => {});
-    await sleep(450);
-    matched = captionsMatch(cleanEditorText(await editor.innerText?.().catch(() => ''), edPlaceholder), currentCaptionTarget);
-  }
+  const matched = await replaceEditorCaption(page, editor, currentCaptionTarget, edPlaceholder, { captionsMatch, sleep });
   if (!matched) return null;
 
   await step(task, page, '文案核对一致，正在点击 Meta Business Suite「发布 / 保存」…');
@@ -698,7 +700,12 @@ async function editPostViaMetaBusinessSuite({
   for (let w = 0; w < 6; w++) {
     saveClick = await clickVisibleButtonMatching(page, [MBS_SAVE_EDIT_RE.source]);
     if (saveClick.clicked) break;
-    await sleep(500);
+    if ((w === 0 && saveClick.disabledMatch) || w === 1) {
+      await nudgeEditorDirtyState(page, editor, currentCaptionTarget, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
+    } else if (w === 2) {
+      await nudgeEditorDirtyState(page, editor, currentCaptionTarget, edPlaceholder, { captionsMatch, sleep, fullRetype: true });
+    }
+    await sleep(450);
   }
   if (!saveClick.clicked) return null;
 
@@ -730,6 +737,171 @@ function cleanEditorText(raw, placeholder = '') {
 function defaultCaptionsMatch(actual, expected) {
   const norm = s => String(s || '').replace(/\r\n/g, '\n').replace(/\u200b/g, '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
   return norm(actual) === norm(expected);
+}
+
+// V8.1.80: 兼容 Facebook 对表情变体选择符 (\uFE0F) 的归一化（例如 ✝️ vs ✝），避免改短为纯表情时误判不一致
+function captionsMatchForEdit(actual, expected, matchFn = defaultCaptionsMatch) {
+  if (matchFn(actual, expected)) return true;
+  const stripVs = s => String(s || '').replace(/\uFE0F/g, '');
+  return matchFn(stripVs(actual), stripVs(expected));
+}
+
+// V8.1.80: 读取编辑框完整文本（含 Facebook Lexical 把表情渲染成 <img alt="✝️"> 的情况与 <textarea>.value）
+async function readEditorText(editor, placeholder = '') {
+  if (!editor) return '';
+  if (typeof editor.evaluate === 'function') {
+    const rich = await editor.evaluate(el => {
+      if (!el) return '';
+      const tag = String(el.tagName || '').toUpperCase();
+      if (tag === 'TEXTAREA' || tag === 'INPUT') return String(el.value || '');
+      const hasEmojiImg = Boolean(el.querySelector && el.querySelector('img[alt]'));
+      if (!hasEmojiImg) return String(el.innerText || el.textContent || '');
+      const parts = [];
+      const walk = node => {
+        if (!node) return;
+        if (node.nodeType === 3) { parts.push(node.nodeValue || ''); return; }
+        if (node.nodeType !== 1) return;
+        const t = String(node.tagName || '').toUpperCase();
+        if (t === 'IMG') {
+          const alt = String(node.getAttribute('alt') || '');
+          if (alt && alt.length <= 12) parts.push(alt);
+          return;
+        }
+        if (t === 'BR') { parts.push('\n'); return; }
+        const isBlock = t === 'P' || t === 'DIV' || t === 'LI';
+        if (isBlock && parts.length && !String(parts[parts.length - 1]).endsWith('\n')) parts.push('\n');
+        for (const child of node.childNodes) walk(child);
+        if (isBlock && parts.length && !String(parts[parts.length - 1]).endsWith('\n')) parts.push('\n');
+      };
+      walk(el);
+      return parts.join('');
+    }).catch(() => null);
+    if (typeof rich === 'string') return cleanEditorText(rich, placeholder);
+  }
+  const raw = String((await editor.innerText?.().catch(() => '')) || '');
+  return cleanEditorText(raw, placeholder);
+}
+
+// V8.1.80: 彻底清空编辑框（适配多行/表情/长文案改短文案场景）并以真实键盘优先写入，避免 Lexical fill() 不触发脏状态
+async function clearEditorThoroughly(page, editor, placeholder = '', sleep = defaultSleep) {
+  await editor.click?.({ timeout: 5000 }).catch(() => {});
+  await sleep(180);
+  for (let round = 0; round < 3; round++) {
+    if (page.keyboard?.press) {
+      await page.keyboard.press('Control+a').catch(() => {});
+      await sleep(90);
+      await page.keyboard.press('Backspace').catch(() => {});
+      await sleep(130);
+    }
+    const rem = await readEditorText(editor, placeholder);
+    if (!rem) return true;
+    if (page.keyboard?.press) {
+      await page.keyboard.press('Control+a').catch(() => {});
+      await sleep(80);
+      await page.keyboard.press('Delete').catch(() => {});
+      await sleep(120);
+    }
+    if (!(await readEditorText(editor, placeholder))) return true;
+  }
+  if (typeof editor.evaluate === 'function') {
+    await editor.evaluate(el => {
+      if (!el) return;
+      const tag = String(el.tagName || '').toUpperCase();
+      if (tag === 'TEXTAREA' || tag === 'INPUT') {
+        el.focus();
+        el.select?.();
+        try { document.execCommand('delete', false); } catch {}
+        return;
+      }
+      el.focus();
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('delete', false);
+      } catch {}
+    }).catch(() => {});
+    await sleep(150);
+  }
+  return !(await readEditorText(editor, placeholder));
+}
+
+async function replaceEditorCaption(page, editor, targetCaption, placeholder = '', { captionsMatch = defaultCaptionsMatch, sleep = defaultSleep } = {}) {
+  const isNativeTextarea = typeof editor.evaluate === 'function'
+    ? await editor.evaluate(el => ['TEXTAREA', 'INPUT'].includes(String(el?.tagName || '').toUpperCase())).catch(() => false)
+    : false;
+
+  // 原生 textarea 可直接 fill；Lexical contenteditable 优先真实键盘清空+输入，绝不先用 fill() 破坏 Lexical 脏状态！
+  if (isNativeTextarea && typeof editor.fill === 'function') {
+    await editor.fill(targetCaption, { timeout: 25000 }).catch(() => {});
+    await sleep(300);
+    if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) return true;
+  }
+
+  // 路径 1：真实键盘清空 + 逐行 insertText（支持改短文案、纯表情 ✝️✝️ 等所有场景）
+  if (page.keyboard?.insertText) {
+    await clearEditorThoroughly(page, editor, placeholder, sleep);
+    await typeMultilineText(page, targetCaption, editor);
+    await sleep(420);
+    if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) return true;
+  }
+
+  // 路径 2：兜底使用 editor.fill（兼容 mock 或特殊输入控件）
+  if (typeof editor.fill === 'function') {
+    await editor.click?.({ timeout: 4000 }).catch(() => {});
+    await editor.fill(targetCaption, { timeout: 25000 }).catch(() => {});
+    await sleep(400);
+    if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) return true;
+  }
+
+  // 路径 3：再次全选键盘输入兜底
+  await clearEditorThoroughly(page, editor, placeholder, sleep);
+  await typeMultilineText(page, targetCaption, editor);
+  await sleep(480);
+  return captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch);
+}
+
+// V8.1.80: 当「保存」按钮仍呈灰色禁用（常见于长文案改短文案、纯表情文案 ✝️✝️ 等 Lexical 编辑器）时，
+// 通过真实硬件键击（Space + Backspace 或清空后真实键击重填）强制激活 React/Lexical 脏状态，且保持目标文案一字不差。
+async function nudgeEditorDirtyState(page, editor, targetCaption, placeholder = '', { captionsMatch = defaultCaptionsMatch, sleep = defaultSleep, fullRetype = false } = {}) {
+  await editor.click?.({ timeout: 3000 }).catch(() => {});
+  await sleep(140);
+  if (fullRetype) {
+    await clearEditorThoroughly(page, editor, placeholder, sleep);
+    if (typeof page.keyboard?.type === 'function') {
+      await page.keyboard.type('a').catch(() => {});
+      await sleep(100);
+      await page.keyboard.press?.('Backspace').catch(() => {});
+      await sleep(120);
+    }
+    await typeMultilineText(page, targetCaption, editor);
+    await sleep(320);
+  }
+  if (typeof page.keyboard?.type === 'function' && typeof page.keyboard?.press === 'function') {
+    await page.keyboard.press('End').catch(() => {});
+    await sleep(80);
+    await page.keyboard.type(' ').catch(() => {});
+    await sleep(160);
+    await page.keyboard.press('Backspace').catch(() => {});
+    await sleep(280);
+  }
+  if (typeof editor.evaluate === 'function') {
+    await editor.evaluate(el => {
+      if (!el) return;
+      try { el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText' })); } catch {
+        try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
+      }
+    }).catch(() => {});
+  }
+  // 核对文案仍与目标一致；若 Space/Backspace 意外影响了光标位置，立刻无损恢复目标文案
+  const cur = await readEditorText(editor, placeholder);
+  if (!captionsMatchForEdit(cur, targetCaption, captionsMatch)) {
+    await clearEditorThoroughly(page, editor, placeholder, sleep);
+    await typeMultilineText(page, targetCaption, editor);
+    await sleep(320);
+  }
 }
 
 async function editFacebookPostInBrowser({
@@ -1027,8 +1199,7 @@ async function editFacebookPostInBrowser({
 
   const { dialog, editor, inline, fullPageEdit } = found;
   const edPlaceholder = String((await editor.getAttribute?.('aria-placeholder').catch(() => '')) || (await editor.getAttribute?.('placeholder').catch(() => '')) || '');
-  const rawBeforeText = String((await editor.innerText?.().catch(() => '')) || '');
-  const beforeText = cleanEditorText(rawBeforeText, edPlaceholder);
+  const beforeText = await readEditorText(editor, edPlaceholder);
 
   // 结合 Facebook 编辑框里的真实当前正文复算一次自动/随机改帖文案：
   // 无正文 -> 文案+表情组合；已有正文 -> 保留正文并追加/微调表情！
@@ -1039,62 +1210,37 @@ async function editFacebookPostInBrowser({
     }
   }
 
-  // 6. 清空旧文案并填入新文案（逐字核对）
+  // 6. 清空旧文案并填入新文案（支持改短文案、纯表情文案、长文案等任意内容，逐字核对）
   await step(task, page, '正在替换帖文文案…');
-  await editor.click?.({ timeout: 5000 }).catch(() => {});
-  await sleep(250);
-  if (page.keyboard?.press) {
-    await page.keyboard.press('Control+a').catch(() => {});
-    await sleep(120);
-    await page.keyboard.press('Backspace').catch(() => {});
-    await sleep(200);
-  }
-  let matched = false;
-  try {
-    if (typeof editor.fill === 'function') {
-      await editor.fill(targetCaption, { timeout: 25000 });
-      await sleep(400);
-      matched = captionsMatch(cleanEditorText(await editor.innerText?.().catch(() => ''), edPlaceholder), targetCaption);
-    }
-  } catch {}
-  if (!matched) {
-    await editor.click?.({ timeout: 4000 }).catch(() => {});
-    if (page.keyboard?.press) {
-      await page.keyboard.press('Control+a').catch(() => {});
-      await sleep(100);
-      await page.keyboard.press('Backspace').catch(() => {});
-      await sleep(200);
-    }
-    await typeMultilineText(page, targetCaption, editor);
-    await sleep(500);
-    matched = captionsMatch(cleanEditorText(await editor.innerText?.().catch(() => ''), edPlaceholder), targetCaption);
-  }
+  const matched = await replaceEditorCaption(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep });
   if (!matched) {
     throw actionError('填入编辑框的文案与目标内容不一致，已停止保存，请检查账号窗口。');
   }
 
-  // 7. 点击「保存 / Save」并等待弹窗关闭或 /post/edit/ 页面跳转离开（支持等保存按钮由灰变蓝；若 Lexical 未触发脏状态，自动以真实键盘事件重填激活保存按钮）
+  // 7. 点击「保存 / Save」并等待弹窗关闭或 /post/edit/ 页面跳转离开
+  // V8.1.80: 无论目标文案比原文更短、纯表情还是更长，只要「保存」按钮暂未激活（灰置），立刻用真实键击激活 Lexical 脏状态并重试点击。
   await step(task, page, '文案核对一致，正在点击保存…');
   let saveClick = { clicked: false };
   const saveScope = dialog ? '[role="dialog"]' : '';
   const savePattern = found.mbsEdit ? MBS_SAVE_EDIT_RE.source : SAVE_EDIT_RE.source;
-  for (let waitSave = 0; waitSave < 6; waitSave++) {
+  const alreadyUnchanged = captionsMatchForEdit(beforeText, targetCaption, captionsMatch);
+  for (let waitSave = 0; waitSave < 7; waitSave++) {
     saveClick = await clickVisibleButtonMatching(page, [savePattern], { scopeSelector: saveScope });
     if (saveClick.clicked) break;
-    if (waitSave === 1 && saveScope) {
+    if (saveScope && !saveClick.disabledMatch) {
       saveClick = await clickVisibleButtonMatching(page, [savePattern]);
       if (saveClick.clicked) break;
     }
-    // V8.1.79: 解决群帖/Lexical 编辑器经 fill() 填入后 React 脏状态未触发导致「保存」按钮一直灰掉的问题
-    if (waitSave === 2 && page.keyboard?.insertText && !captionsMatch(beforeText, targetCaption)) {
-      await editor.click?.({ timeout: 3000 }).catch(() => {});
-      await sleep(150);
-      await page.keyboard.press?.('Control+a').catch(() => {});
-      await sleep(100);
-      await page.keyboard.press?.('Backspace').catch(() => {});
-      await sleep(160);
-      await typeMultilineText(page, targetCaption, editor);
-      await sleep(450);
+    if (waitSave >= 3 && !saveClick.disabledMatch) {
+      saveClick = await clickVisibleButtonMatching(page, [MBS_SAVE_EDIT_RE.source]);
+      if (saveClick.clicked) break;
+    }
+    if (!alreadyUnchanged) {
+      if ((waitSave === 0 && saveClick.disabledMatch) || waitSave === 1) {
+        await nudgeEditorDirtyState(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
+      } else if (waitSave === 2) {
+        await nudgeEditorDirtyState(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep, fullRetype: true });
+      }
     }
     await sleep(450);
   }
@@ -1110,7 +1256,7 @@ async function editFacebookPostInBrowser({
     }
   }
   if (!saveClick.clicked) {
-    if (captionsMatch(beforeText, targetCaption)) {
+    if (alreadyUnchanged) {
       if (page.keyboard?.press) await page.keyboard.press('Escape').catch(() => {});
       return { ok: true, unchanged: true, resolvedCaption: targetCaption, autoDecision, beforeMetrics: liveMetrics, executedAt: new Date().toISOString(), message: '目标文案与原帖完全一致，无需改动。' };
     }
@@ -1118,7 +1264,10 @@ async function editFacebookPostInBrowser({
     if (mbsDone) return mbsDone;
     const museDone = await tryMuseAutonomousEdit('save-btn-not-found');
     if (museDone) return museDone;
-    throw actionError('未找到可点击的「保存」按钮（可能文案未变化或超过字数限制）。');
+    logger?.warn?.('改帖保存按钮未激活或未找到', JSON.stringify({ link, curUrl: page.url?.() || curUrl, disabledMatch: Boolean(saveClick.disabledMatch), beforeLen: beforeText.length, targetLen: targetCaption.length }));
+    throw actionError(saveClick.disabledMatch
+      ? '编辑框已填入新内容，但 Facebook「保存」按钮始终呈灰色不可点击（已尝试键盘激活与兜底，请确认该帖当前是否允许修改文案）。'
+      : '未找到可点击的「保存」按钮（已尝试键盘激活与 Meta Business Suite 兜底，请检查该帖编辑权限或页面结构）。');
   }
 
   if (dialog) {
@@ -1177,6 +1326,8 @@ module.exports = {
   MBS_SAVE_EDIT_RE,
   actionError,
   sameFacebookPostUrl,
+  captionsMatchForEdit,
+  readEditorText,
   commentAndPinOnPostInBrowser,
   editPostViaMetaBusinessSuite,
   editFacebookPostInBrowser,
