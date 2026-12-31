@@ -685,7 +685,7 @@ function createMusePoolService({
           .filter(t => t.length >= 8 && t.length <= 4000 && !t.includes('【严格隔离规则】'));
         let jsonMatch = '';
         for (let i = nodes.length - 1; i >= 0; i--) {
-          const m = nodes[i].match(/\\{[\\s\\S]*?"(?:found|status|ok)"[\\s\\S]*?\\}/);
+          const m = nodes[i].match(/\\{[\\s\\S]*?"(?:found|status|ok|action)"[\\s\\S]*?\\}/);
           if (m) { jsonMatch = m[0]; break; }
         }
         const tail = nodes.length ? nodes[nodes.length - 1] : '';

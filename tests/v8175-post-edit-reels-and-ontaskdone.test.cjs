@@ -1,6 +1,6 @@
 'use strict';
 
-// V8.1.77: 回归测试：
+// V8.1.78: 回归测试：
 //   1. main.cjs onTaskDone 回调对 postEditScheduler / sheetAutomation 同步函数用 Promise.resolve 包装，永不再报 Cannot read properties of undefined (reading 'catch')。
 //   2. Reels 帖文（facebook.com/reel/...）的「更多」菜单按钮不再被 COMMENT_ONLY_MENU_RE 误过滤，支持多候选菜单回退与「编辑 Reel」文案。
 //   3. 改帖失败原因保留真实中文提示（userMessage），不再被 safeError 统一掩盖为“浏览器操作未完成”。
@@ -27,9 +27,9 @@ const { SELECTORS } = require('../src/main/browser-selectors.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
-test('V8.1.77: onTaskDone 永不因同步回调返回 undefined 触发 .catch 崩溃，且版本号为 8.1.77', async t => {
+test('V8.1.78: onTaskDone 永不因同步回调返回 undefined 触发 .catch 崩溃，且版本号为 8.1.78', async t => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.77');
+  assert.equal(pkg.version, '8.1.78');
 
   const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main/main.cjs'), 'utf8');
   assert.ok(mainSrc.includes('Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch'), 'postEditScheduler onTaskDone must be wrapped with Promise.resolve');
@@ -48,7 +48,7 @@ test('V8.1.77: onTaskDone 永不因同步回调返回 undefined 触发 .catch �
   await ret;
 });
 
-test('V8.1.77: Reels 菜单正则不再把「更多 / More / 更多选项」当成评论菜单排除，并识别「编辑 Reel」与多候选菜单回退', async () => {
+test('V8.1.78: Reels 菜单正则不再把「更多 / More / 更多选项」当成评论菜单排除，并识别「编辑 Reel」与多候选菜单回退', async () => {
   for (const label of ['更多', '更多选项', 'More', 'More options', '此帖子的操作', '此 Reel 的操作']) {
     assert.equal(POST_MENU_RE.test(label), true, `POST_MENU_RE should match ${label}`);
     assert.equal(COMMENT_ONLY_MENU_RE.test(label), false, `COMMENT_ONLY_MENU_RE must NOT reject ${label}`);
@@ -121,7 +121,7 @@ test('V8.1.77: Reels 菜单正则不再把「更多 / More / 更多选项」当�
   assert.equal(editorText, '🤍🤍');
 });
 
-test('V8.1.77: 改帖失败时保留真实中文错误原因（不被 safeError 吞成“浏览器操作未完成”）且 onTaskDone 正常触发不崩溃', async t => {
+test('V8.1.78: 改帖失败时保留真实中文错误原因（不被 safeError 吞成“浏览器操作未完成”）且 onTaskDone 正常触发不崩溃', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8175-err-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });

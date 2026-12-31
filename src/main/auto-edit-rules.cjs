@@ -19,8 +19,20 @@ const PROMO_POSITIONS = Object.freeze({
   replace: '替换整条正文',
 });
 
+const ROUTE_PACES = Object.freeze({
+  aggressive: { label: '激进冲量（前期更密）', firstMin: 10, exponent: 2.4, defaultTotalHours: 18 },
+  balanced: { label: '先密后疏（推荐）', firstMin: 15, exponent: 2.2, defaultTotalHours: 24 },
+  gentle: { label: '温和长尾（跨度更长）', firstMin: 30, exponent: 2.0, defaultTotalHours: 48 },
+});
+
+const CAPTION_STRATEGIES = Object.freeze({
+  smart: '智能组合（无正文→文案+表情；已有正文→保留正文并追加/微调表情）',
+  emoji_only: '仅加减表情符号（不替换正文）',
+  rotate_combo: '每轮换新文案+表情组合（已有正文时仍优先保留原正文）',
+});
+
 const PRESET_OFFSETS_MINUTES = Object.freeze([
-  30, 60, 120, 180, 360, 720, 1440, 2880, 4320,
+  15, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320,
 ]);
 
 const DEFAULT_EMOJI_TABLE = Object.freeze([
@@ -93,6 +105,80 @@ function normalizeEmojiRow(row, index = 0) {
   };
 }
 
+function normalizeCaptionRow(row, index = 0) {
+  if (typeof row === 'string') {
+    const text = row.replace(/\r\n/g, '\n').trim().slice(0, 2000);
+    if (!text) return null;
+    return { id: `cap_${index + 1}`, text, label: '', enabled: true };
+  }
+  if (!row || typeof row !== 'object') return null;
+  const text = String(row.text ?? row.caption ?? '').replace(/\r\n/g, '\n').trim().slice(0, 2000);
+  if (!text) return null;
+  return {
+    id: String(row.id || `cap_${index + 1}`).trim().slice(0, 64),
+    text,
+    label: String(row.label || '').trim().slice(0, 40),
+    enabled: row.enabled !== false,
+  };
+}
+
+// 批量解析用户粘贴的多条改帖文案（每行一条，自动去重）
+function parseCaptionLines(input) {
+  const raw = String(input || '').replace(/\r\n/g, '\n');
+  if (!raw.trim()) return [];
+  const seen = new Set();
+  const out = [];
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t.slice(0, 2000));
+  }
+  return out;
+}
+
+// 先密后疏（指数衰减）随机改帖路线生成器：
+// 一开始改帖更频繁，随后间隔逐步拉长，并附带轻微自然抖动避免机械规律。
+function generateFrontLoadedRoute({
+  rounds = 6,
+  pace = 'balanced',
+  totalHours = null,
+  jitter = true,
+  rng = Math.random,
+} = {}) {
+  const count = Math.max(1, Math.min(20, Math.round(Number(rounds) || 6)));
+  const preset = ROUTE_PACES[pace] || ROUTE_PACES.balanced;
+  const hoursRaw = Number(totalHours);
+  const effectiveHours = Number.isFinite(hoursRaw) && hoursRaw >= 1
+    ? Math.min(720, Math.max(1, hoursRaw))
+    : preset.defaultTotalHours;
+  const totalMin = Math.round(effectiveHours * 60);
+  const firstMin = Math.min(preset.firstMin, Math.max(5, Math.floor(totalMin / Math.max(2, count))));
+  if (count === 1) {
+    const j = jitter ? Math.round((rng() * 0.2 - 0.1) * firstMin) : 0;
+    return [Math.max(5, firstMin + j)];
+  }
+  const raw = [];
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const ideal = firstMin + (totalMin - firstMin) * Math.pow(t, preset.exponent);
+    const jitterFactor = jitter && i > 0 && i < count - 1 ? (1 + (rng() * 0.14 - 0.07)) : 1;
+    let m = Math.round(ideal * jitterFactor);
+    if (m >= 60) m = Math.round(m / 5) * 5;
+    raw.push(Math.max(5, Math.min(43200, m)));
+  }
+  // 严格保证递增且后段间隔总体不小于前段（维持真正的“先密后疏”）
+  const out = [raw[0]];
+  let prevGap = Math.max(10, Math.round(firstMin * 0.8));
+  for (let i = 1; i < raw.length; i++) {
+    const minNext = out[i - 1] + Math.max(10, Math.round(prevGap * 0.9));
+    const val = Math.max(raw[i], minNext);
+    prevGap = Math.max(prevGap, val - out[i - 1]);
+    out.push(Math.min(43200, val));
+  }
+  return [...new Set(out)].sort((a, b) => a - b);
+}
+
 function normalizeOffsetsMinutes(raw) {
   const arr = Array.isArray(raw) ? raw : [];
   const nums = [];
@@ -110,14 +196,19 @@ function defaultAutoEditConfig() {
     enabled: false,
     applyToPages: [],
     applyToTargets: 'all', // 'all' | 'page_only' | 'group_only'
-    offsetsMinutes: [60, 180, 360, 720],
+    offsetsMinutes: [15, 55, 180, 480, 960, 1440],
+    routePace: 'balanced',
+    routeRounds: 6,
+    routeTotalHours: 24,
     thresholdMetric: 'views',
     thresholdValue: 10000,
     promoCtaText: '',
     promoCtaPosition: 'append',
     stopAfterThreshold: true,
+    captionStrategy: 'smart',
     emojiMinCount: 3,
     emojiMaxCount: 5,
+    captionTable: [],
     emojiTable: DEFAULT_EMOJI_TABLE.map(x => ({ ...x })),
   };
 }
@@ -127,6 +218,12 @@ function normalizeAutoEditConfig(raw = {}) {
   if (!raw || typeof raw !== 'object') return base;
   const metric = Object.hasOwn(THRESHOLD_METRICS, raw.thresholdMetric) ? raw.thresholdMetric : base.thresholdMetric;
   const position = Object.hasOwn(PROMO_POSITIONS, raw.promoCtaPosition) ? raw.promoCtaPosition : base.promoCtaPosition;
+  const routePace = Object.hasOwn(ROUTE_PACES, raw.routePace) ? raw.routePace : base.routePace;
+  const captionStrategy = Object.hasOwn(CAPTION_STRATEGIES, raw.captionStrategy) ? raw.captionStrategy : base.captionStrategy;
+  const rawRounds = Number(raw.routeRounds);
+  const routeRounds = Number.isFinite(rawRounds) && rawRounds >= 1 ? Math.min(20, Math.round(rawRounds)) : base.routeRounds;
+  const rawHours = Number(raw.routeTotalHours);
+  const routeTotalHours = Number.isFinite(rawHours) && rawHours >= 1 ? Math.min(720, Math.round(rawHours)) : base.routeTotalHours;
   const rawThreshold = Number(raw.thresholdValue);
   const thresholdValue = Number.isFinite(rawThreshold) && rawThreshold >= 0 ? Math.min(1e9, Math.round(rawThreshold)) : base.thresholdValue;
   const rawMin = Number(raw.emojiMinCount);
@@ -148,6 +245,18 @@ function normalizeAutoEditConfig(raw = {}) {
     emojiTable = cleaned.length ? cleaned.slice(0, 200) : base.emojiTable;
   }
 
+  let captionTable = [];
+  if (Array.isArray(raw.captionTable)) {
+    const seenCap = new Set();
+    raw.captionTable.forEach((item, idx) => {
+      const norm = normalizeCaptionRow(item, idx);
+      if (!norm || seenCap.has(norm.text)) return;
+      seenCap.add(norm.text);
+      captionTable.push(norm);
+    });
+    captionTable = captionTable.slice(0, 300);
+  }
+
   const applyToPages = Array.isArray(raw.applyToPages)
     ? [...new Set(raw.applyToPages.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 500)
     : [];
@@ -158,13 +267,18 @@ function normalizeAutoEditConfig(raw = {}) {
     applyToPages,
     applyToTargets,
     offsetsMinutes: normalizeOffsetsMinutes(raw.offsetsMinutes),
+    routePace,
+    routeRounds,
+    routeTotalHours,
     thresholdMetric: metric,
     thresholdValue,
     promoCtaText: String(raw.promoCtaText || '').slice(0, 4000),
     promoCtaPosition: position,
     stopAfterThreshold: raw.stopAfterThreshold !== false,
+    captionStrategy,
     emojiMinCount,
     emojiMaxCount,
+    captionTable,
     emojiTable,
   };
 }
@@ -352,7 +466,96 @@ function metricNum(v) {
   return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
 }
 
-// 自动改帖实时决策：根据现场采集到的观看量/点赞/评论/分享，决定「加减 3-5 表情」还是「达标加带链接引导语」
+// 判断一段正文是否包含真正的文字内容（排除纯表情符号与空白）
+function hasSubstantiveText(text, poolEmojis = []) {
+  const clean = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return false;
+  const poolSet = new Set(poolEmojis);
+  const rest = splitGraphemes(clean).filter(g => g.trim() && !poolSet.has(g)).join('').trim();
+  return /[\p{L}\p{N}]/u.test(rest);
+}
+
+// 组合「文案表 + 表情表」随机改帖：
+// 1) 如果原帖已经自带正文文案（且不是从文案表抽出来的），严格保留原正文，仅追加/加减 3–5 个表情符号！
+// 2) 如果原帖无正文（如空白文案 Reels/视频）或正文来自文案表，且文案表不为空：
+//    自动从文案表随机挑一条文案 + 从表情表随机挑 3–5 个表情符号组成「文案 + 符号组合」！
+function buildSmartRandomCaption({
+  baseCaption = '',
+  currentCaption = '',
+  captionTable = [],
+  emojiTable = DEFAULT_EMOJI_TABLE,
+  captionStrategy = 'smart',
+  minCount = 3,
+  maxCount = 5,
+  rng = Math.random,
+} = {}) {
+  const enabledPool = (Array.isArray(emojiTable) ? emojiTable : DEFAULT_EMOJI_TABLE)
+    .filter(x => x && x.enabled !== false && String(x.emoji || '').trim())
+    .map(x => String(x.emoji).trim());
+  const pool = enabledPool.length ? enabledPool : DEFAULT_EMOJI_TABLE.map(x => x.emoji);
+  const enabledCaptions = (Array.isArray(captionTable) ? captionTable : [])
+    .filter(x => x && x.enabled !== false && String(x.text || '').trim())
+    .map(x => String(x.text).trim());
+
+  const cleanBase = String(baseCaption || '').replace(/\r\n/g, '\n').trim();
+  const cleanCur = String(currentCaption || '').replace(/\r\n/g, '\n').trim();
+  const { core: curCore } = extractTrailingPoolEmojis(cleanCur || cleanBase, cleanBase, pool);
+  const { core: baseCore } = extractTrailingPoolEmojis(cleanBase, cleanBase, pool);
+
+  const captionSet = new Set(enabledCaptions);
+  const baseHasOwnText = hasSubstantiveText(baseCore, pool) && !captionSet.has(baseCore);
+  const curHasOwnText = hasSubstantiveText(curCore, pool) && !captionSet.has(curCore);
+  const alreadyHasOwnCaption = baseHasOwnText || curHasOwnText;
+
+  // 规则核心：如果已经是文案了 -> 保留原正文，仅追加/加减 3-5 个表情符号！
+  if (captionStrategy === 'emoji_only' || !enabledCaptions.length || alreadyHasOwnCaption) {
+    const adj = buildEmojiAdjustedCaption({ baseCaption: cleanBase, currentCaption: cleanCur, emojiTable, minCount, maxCount, rng });
+    return {
+      ...adj,
+      action: 'emoji_adjust',
+      usedCaptionFromPool: false,
+      summary: alreadyHasOwnCaption ? `已有正文，保留原内容并${adj.summary}` : adj.summary,
+    };
+  }
+
+  // 原帖无正文（或当前正文来自文案池）：采用「文案 + 符号组合」！
+  const lo = Math.max(1, Math.min(15, Math.round(Number(minCount) || 3)));
+  const hi = Math.max(lo, Math.min(15, Math.round(Number(maxCount) || 5)));
+  const emojiCount = lo + Math.floor(Math.max(0, Math.min(0.999999, rng())) * (hi - lo + 1));
+
+  // 如果当前已经选过文案池文案，smart 模式下 65% 换新文案+符号，35% 保留当前文案仅微调符号
+  if (captionStrategy === 'smart' && curCore && captionSet.has(curCore) && rng() < 0.35) {
+    const adj = buildEmojiAdjustedCaption({ baseCaption: curCore, currentCaption: cleanCur, emojiTable, minCount, maxCount, rng });
+    return {
+      ...adj,
+      action: 'emoji_adjust',
+      usedCaptionFromPool: false,
+      summary: `保留当前文案并${adj.summary}`,
+    };
+  }
+
+  const otherCaptions = enabledCaptions.filter(c => c !== curCore);
+  const pickPool = otherCaptions.length ? otherCaptions : enabledCaptions;
+  const chosenCaption = pickPool[Math.floor(Math.max(0, Math.min(0.999999, rng())) * pickPool.length)];
+  const emojis = pickRandomDistinct(pool, emojiCount, new Set(), rng);
+  const joiner = chosenCaption.includes('\n') ? '\n' : ' ';
+  const nextCaption = `${chosenCaption}${joiner}${emojis.join('')}`.trim();
+
+  return {
+    nextCaption,
+    action: 'caption_emoji_combo',
+    direction: 'add',
+    deltaCount: emojis.length,
+    emojiDelta: emojis.length,
+    changedEmojis: emojis,
+    activeEmojis: emojis,
+    usedCaptionFromPool: true,
+    chosenCaption,
+    summary: `文案 + ${emojis.length} 个表情组合（${emojis.join('')}）`,
+  };
+}
+
+// 自动改帖实时决策：根据现场采集到的观看量/点赞/评论/分享，决定「文案+表情组合 / 已有文案追加表情」还是「达标加带链接引导语」
 function evaluateAutoEditDecision({
   rule = {},
   liveMetrics = null,
@@ -393,17 +596,19 @@ function evaluateAutoEditDecision({
     };
   }
 
-  const adj = buildEmojiAdjustedCaption({
+  const adj = buildSmartRandomCaption({
     baseCaption,
     currentCaption,
+    captionTable: cfg.captionTable,
     emojiTable: cfg.emojiTable,
+    captionStrategy: cfg.captionStrategy,
     minCount: cfg.emojiMinCount,
     maxCount: cfg.emojiMaxCount,
     rng,
   });
   const valText = liveVal != null ? `${liveVal.toLocaleString('en-US')} / ${thresholdValue.toLocaleString('en-US')}` : `暂未读到 / 目标 ${thresholdValue.toLocaleString('en-US')}`;
   return {
-    action: 'emoji_adjust',
+    action: adj.action,
     reachedThreshold: false,
     metricKey,
     metricLabel,
@@ -417,13 +622,13 @@ function evaluateAutoEditDecision({
   };
 }
 
-// 供前端预览：模拟多轮表情加减 + 最后一轮达标挂链接的效果
-function previewAutoEditSequence({ rule = {}, sampleCaption = '愿今天的祝福带给你平安与好运', rounds = 3 } = {}) {
+// 供前端预览：模拟多轮文案+表情组合 / 已有文案追加表情 + 最后一轮达标挂链接的效果
+function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = 3 } = {}) {
   const cfg = normalizeAutoEditConfig(rule);
-  let cur = String(sampleCaption || '').trim();
+  let cur = String(sampleCaption ?? '').trim();
   const base = cur;
   const steps = [];
-  const count = Math.max(1, Math.min(6, Math.round(Number(rounds) || 3)));
+  const count = Math.max(1, Math.min(8, Math.round(Number(rounds) || 3)));
   for (let i = 0; i < count; i++) {
     const res = evaluateAutoEditDecision({
       rule: cfg,
@@ -449,17 +654,23 @@ function previewAutoEditSequence({ rule = {}, sampleCaption = '愿今天的祝�
 module.exports = {
   THRESHOLD_METRICS,
   PROMO_POSITIONS,
+  ROUTE_PACES,
+  CAPTION_STRATEGIES,
   PRESET_OFFSETS_MINUTES,
   DEFAULT_EMOJI_TABLE,
   splitGraphemes,
   parseEmojiPaste,
+  parseCaptionLines,
   normalizeEmojiRow,
+  normalizeCaptionRow,
   normalizeOffsetsMinutes,
+  generateFrontLoadedRoute,
   defaultAutoEditConfig,
   normalizeAutoEditConfig,
   formatOffsetLabel,
   ruleMatchesRecord,
   buildEmojiAdjustedCaption,
+  buildSmartRandomCaption,
   buildThresholdPromoCaption,
   evaluateAutoEditDecision,
   previewAutoEditSequence,

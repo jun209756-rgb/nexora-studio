@@ -5,6 +5,9 @@
 //   2. editFacebookPostInBrowser：打开已发布帖文链接 -> 读取改前互动 -> 打开编辑弹窗 -> 替换文案并保存。
 
 const { pageKnownIds } = require('./browser-identity.cjs');
+const { runMuseAgentLoop } = require('./browser-muse-agent.cjs');
+
+const EDITOR_PLACEHOLDER_RE = /^(?:描述一下你的\s*reels?\.{0,3}|描述你的\s*reels?\.{0,3}|分享新鲜事\.{0,3}|你在想什么\.{0,3}|describe your reels?\.{0,3}|what'?s on your mind\.{0,3}|write something\.{0,3})$/i;
 
 const COMMENT_BOX_RE = /写评论|发表评论|评论|留言|撰寫留言|留個言|以.*身份.*(?:评论|留言)|write a comment|comment as|write a public comment|public comment|write an answer/i;
 const COMMENT_TOGGLE_RE = /^(?:评论|留言|发表评论|撰写评论|comment|comments|leave a comment)$/i;
@@ -219,6 +222,9 @@ async function commentAndPinOnPostInBrowser({
   commentText,
   isGroup = false,
   initialDelayMs = 4500,
+  ai = null,
+  store = null,
+  settings = null,
   task = null,
   step = async () => {},
   logger = null,
@@ -251,6 +257,28 @@ async function commentAndPinOnPostInBrowser({
     box = await findVisibleCommentBox(page);
   }
   if (!box.found) {
+    if (ai && typeof ai.hasAssistKey === 'function' && ai.hasAssistKey()) {
+      await step(task, page, '🤖 常规路径未找到评论框，交由 Muse 智能自主发表并置顶留言…');
+      const agentPin = await runMuseAgentLoop({
+        page,
+        ai,
+        goal: '打开当前 Facebook 帖文或 Reels 的评论区，在评论输入框中填入 __TARGET_TEXT__ 并发送，然后找到刚发的这条评论，点击其「…」菜单并选择「置顶评论 / Pin comment」（如果菜单里有置顶选项）。',
+        purpose: 'Muse 自主发表并置顶留言',
+        targetText: cleanComment,
+        maxSteps: 6,
+        forbidNote: '严禁删除帖文或评论、速推帖子、举报或退出登录',
+        forbidRe: /删除|delete|trash|速推|boost|举报|report|退出|log\s*out/i,
+        store,
+        settings,
+        logger,
+        step,
+        task,
+        sleep,
+      });
+      if (agentPin?.ok) {
+        return { ok: true, commented: true, pinned: true, viaMuseAgent: true, message: 'Muse 智能自主发表并置顶留言完成' };
+      }
+    }
     return { ok: false, commented: false, pinned: false, error: '未在帖文页面找到评论输入框（可能该帖未开放评论或布局暂未加载）。' };
   }
 
@@ -457,6 +485,8 @@ async function clickEditInPostMenu(page) {
 }
 
 async function locateEditDialogEditor(page) {
+  const curUrl = String(page.url?.() || '');
+  const isPostEditPage = /\/post\/edit\b/i.test(curUrl);
   const dialogs = page.locator('[role="dialog"]');
   const dCount = await dialogs.count().catch(() => 0);
   for (let i = dCount - 1; i >= 0; i--) {
@@ -469,23 +499,36 @@ async function locateEditDialogEditor(page) {
       if (!(await ed.isVisible().catch(() => false))) continue;
       const aria = String((await ed.getAttribute('aria-label').catch(() => '')) || '');
       if (/搜索|search|写评论|发表评论|write a comment|comment/i.test(aria)) continue;
-      return { dialog, editor: ed, inline: false };
+      return { dialog, editor: ed, inline: false, fullPageEdit: false };
     }
   }
-  // 兜底：部分 Reels 编辑界面会以内嵌面板形式渲染编辑框（非 [role="dialog"]）
-  const inlineEditors = page.locator('[role="main"] [role="textbox"][contenteditable="true"], [role="main"] [data-lexical-editor="true"], [role="main"] textarea, form [role="textbox"][contenteditable="true"], form textarea');
+  // 兜底：Facebook 新版「编辑 Reels」会跳转到整页 /post/edit/?story_id=...，
+  // 编辑框「描述一下你的 Reels...」位于左侧栏，未必在 [role="dialog"] 或 [role="main"] 内。
+  const selectors = isPostEditPage
+    ? '[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea'
+    : '[role="main"] [role="textbox"][contenteditable="true"], [role="main"] [data-lexical-editor="true"], [role="main"] textarea, form [role="textbox"][contenteditable="true"], form textarea, [role="textbox"][contenteditable="true"], [data-lexical-editor="true"]';
+  const inlineEditors = page.locator(selectors);
   const iCount = await inlineEditors.count().catch(() => 0);
   for (let j = 0; j < iCount; j++) {
     const ed = inlineEditors.nth(j);
     if (!(await ed.isVisible().catch(() => false))) continue;
     const aria = String((await ed.getAttribute('aria-label').catch(() => '')) || '')
-      + ' ' + String((await ed.getAttribute('placeholder').catch(() => '')) || '');
+      + ' ' + String((await ed.getAttribute('placeholder').catch(() => '')) || '')
+      + ' ' + String((await ed.getAttribute('aria-placeholder').catch(() => '')) || '');
     if (/搜索|search|写评论|发表评论|留言|write a comment|comment/i.test(aria)) continue;
-    if (/描述|说明|正文|编辑|新鲜事|describe|caption|reel|post|mind/i.test(aria)) {
-      return { dialog: null, editor: ed, inline: true };
+    if (isPostEditPage || /描述|说明|正文|编辑|新鲜事|describe|caption|reels?|post|mind/i.test(aria)) {
+      return { dialog: null, editor: ed, inline: true, fullPageEdit: isPostEditPage };
     }
   }
   return null;
+}
+
+function cleanEditorText(raw, placeholder = '') {
+  const s = String(raw || '').replace(/\r\n/g, '\n').replace(/\u200b/g, '').trim();
+  if (!s) return '';
+  if (placeholder && s === String(placeholder).trim()) return '';
+  if (EDITOR_PLACEHOLDER_RE.test(s)) return '';
+  return s;
 }
 
 function defaultCaptionsMatch(actual, expected) {
@@ -577,10 +620,11 @@ async function editFacebookPostInBrowser({
     try { liveMetrics = await readLiveMetrics(page, link); } catch {}
   }
 
-  // 3.5 动态自动改帖决策：根据现场读取到的观看量/点赞/评论/分享，实时决定「加减 3-5 表情」还是「达标加引导语」
+  // 3.5 先做一次动态自动改帖预决策（打开编辑框读到实际文本后还会结合真实文本复算）
   let autoDecision = null;
-  if (typeof resolveCaption === 'function') {
-    const resolved = await resolveCaption({ liveMetrics, curUrl, isReel });
+  const runResolveCaption = async (liveEditorText = undefined) => {
+    if (typeof resolveCaption !== 'function') return;
+    const resolved = await resolveCaption({ liveMetrics, curUrl, isReel, liveEditorText });
     if (resolved && typeof resolved === 'object') {
       autoDecision = resolved.decision || resolved;
       const nextText = String(resolved.nextCaption ?? resolved.caption ?? '').replace(/\r\n/g, '\n');
@@ -588,11 +632,63 @@ async function editFacebookPostInBrowser({
     } else if (typeof resolved === 'string' && resolved.trim()) {
       targetCaption = resolved.replace(/\r\n/g, '\n');
     }
+  };
+  if (typeof resolveCaption === 'function') {
+    await runResolveCaption(undefined);
     if (!targetCaption.trim()) throw actionError('自动改帖生成的目标文案为空，已停止操作。');
     if (autoDecision?.summary) {
       await step(task, page, `自动改帖判定：${autoDecision.summary}`);
     }
   }
+
+  // Muse 多步自主接管兜底：当 Facebook 改版导致常规菜单/编辑页找不到时，
+  // 交由 Muse 代理按自然语言目标自主完成「打开菜单 -> 点编辑帖子 -> 填文案 -> 点保存」全流程。
+  const tryMuseAutonomousEdit = async (failReason) => {
+    if (!ai || typeof ai.hasAssistKey !== 'function' || !ai.hasAssistKey()) return null;
+    const assistDisabled = (() => { try { return store?.read?.()?.musePool?.enabled === true && store?.read?.()?.musePool?.assistEdit === false; } catch { return false; } })();
+    if (assistDisabled) return null;
+    await step(task, page, '🤖 常规路径未匹配，正在交给 Muse 智能自主理解页面并完成改帖保存…');
+    const agentRes = await runMuseAgentLoop({
+      page,
+      ai,
+      goal: '打开当前 Facebook 帖文或 Reels 的编辑界面（如点右上角「…」→「编辑帖子 / 编辑 Reel」进入编辑弹窗或 /post/edit/ 编辑 Reels 页面），在正文/描述框（「描述一下你的 Reels...」或正文文本框）填入 __TARGET_TEXT__，然后点击底部「保存 / Save」并确认保存完成。',
+      purpose: 'Muse 自主完成改帖并保存',
+      targetText: targetCaption,
+      maxSteps: 7,
+      forbidNote: '严禁点击移至垃圾箱、移至私密文件夹、删除、速推、广告、退出登录或关闭放弃',
+      forbidRe: /删除|垃圾箱|回收站|私密文件夹|delete|trash|archive|速推|boost|退出|log\s*out|放弃|discard/i,
+      verifyDone: async (p, hist) => {
+        const typed = hist.some(h => h.action === 'type');
+        const clickedAfterType = hist.some((h, idx) => h.action === 'click' && idx > hist.findIndex(x => x.action === 'type'));
+        if (!typed || !clickedAfterType) return false;
+        const u = String(p.url?.() || '');
+        if (/\/post\/edit\b/i.test(u)) return false;
+        const ed = await locateEditDialogEditor(p).catch(() => null);
+        return !ed;
+      },
+      store,
+      settings,
+      logger,
+      step,
+      task,
+      accountId: account?.id || '',
+      accountName: account?.name || '',
+      sleep,
+    });
+    if (agentRes?.ok) {
+      logger?.info?.('Muse 多步智能代理完成改帖', JSON.stringify({ link, steps: agentRes.steps?.length || 0, provider: agentRes.provider || '', failReason }));
+      return {
+        ok: true,
+        viaMuseAgent: true,
+        resolvedCaption: targetCaption,
+        autoDecision,
+        beforeMetrics: liveMetrics,
+        executedAt: new Date().toISOString(),
+        message: autoDecision?.summary ? `Muse 智能改帖成功（${autoDecision.summary}）` : 'Muse 智能自主改帖并保存成功',
+      };
+    }
+    return null;
+  };
 
   // 4. 打开帖文/Reels「…」操作菜单并点击「编辑帖子 / 编辑 Reel」（DOM 优先，未命中时自动调用 Muse / AI 视觉辅助）
   await step(task, page, isReel ? '正在打开 Reels「…」更多菜单，寻找「编辑 Reel / 编辑帖子」…' : '正在打开帖文操作菜单，寻找「编辑帖子」…');
@@ -621,6 +717,8 @@ async function editFacebookPostInBrowser({
   }
 
   if (!lastMenuClick.clicked) {
+    const museDone = await tryMuseAutonomousEdit('menu-not-found');
+    if (museDone) return museDone;
     logger?.warn?.('改帖未找到操作菜单按钮', JSON.stringify({ link, curUrl, isReel, sampleButtons: lastMenuClick.sampleButtons || [] }));
     throw actionError('未在帖文页面找到「…」操作菜单按钮（可能帖文已删除、无权限查看或该页面布局暂未识别）。');
   }
@@ -660,19 +758,23 @@ async function editFacebookPostInBrowser({
   }
 
   if (!editClick.menuOpen) {
+    const museDone = await tryMuseAutonomousEdit('menu-not-open');
+    if (museDone) return museDone;
     logger?.warn?.('改帖点击菜单后未展开', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [] }));
     throw actionError('点击「…」后操作菜单未展开，无法进入编辑。');
   }
   if (!editClick.clicked) {
+    const museDone = await tryMuseAutonomousEdit('edit-item-missing');
+    if (museDone) return museDone;
     logger?.warn?.('改帖菜单中未看到编辑选项', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [], menuItems: allSeenItems }));
     const itemsHint = allSeenItems.length ? `（菜单仅显示：${allSeenItems.slice(0, 6).join(' / ')}）` : '';
     throw actionError(`帖文菜单中没有「编辑帖子 / 编辑 Reel」选项${itemsHint}，可能当前账号无该专页编辑权限或 Facebook 限制了此帖编辑。`);
   }
 
-  // 5. 等待编辑弹窗或编辑输入框打开
-  await step(task, page, '已打开编辑窗口，正在替换帖文文案…');
+  // 5. 等待编辑弹窗或 /post/edit/ 整页编辑输入框打开
+  await step(task, page, '已打开编辑窗口，正在定位正文输入框…');
   let found = null;
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 20; i++) {
     await sleep(500);
     found = await locateEditDialogEditor(page);
     if (found) break;
@@ -681,14 +783,28 @@ async function editFacebookPostInBrowser({
     }
   }
   if (!found) {
-    logger?.warn?.('改帖未定位到编辑输入框', JSON.stringify({ link, curUrl, isReel, clickedEditText: editClick.text || '' }));
+    const museDone = await tryMuseAutonomousEdit('editor-not-found');
+    if (museDone) return museDone;
+    logger?.warn?.('改帖未定位到编辑输入框', JSON.stringify({ link, curUrl: page.url?.() || curUrl, isReel, clickedEditText: editClick.text || '' }));
     throw actionError('点击编辑选项后未能定位到正文输入框，请检查该帖是否支持在网页端编辑。');
   }
 
-  const { dialog, editor, inline } = found;
-  const beforeText = String((await editor.innerText?.().catch(() => '')) || '');
+  const { dialog, editor, inline, fullPageEdit } = found;
+  const edPlaceholder = String((await editor.getAttribute?.('aria-placeholder').catch(() => '')) || (await editor.getAttribute?.('placeholder').catch(() => '')) || '');
+  const rawBeforeText = String((await editor.innerText?.().catch(() => '')) || '');
+  const beforeText = cleanEditorText(rawBeforeText, edPlaceholder);
+
+  // 结合 Facebook 编辑框里的真实当前正文复算一次自动/随机改帖文案：
+  // 无正文 -> 文案+表情组合；已有正文 -> 保留正文并追加/微调表情！
+  if (typeof resolveCaption === 'function') {
+    await runResolveCaption(beforeText);
+    if (autoDecision?.summary) {
+      await step(task, page, `结合实时正文确认改帖方案：${autoDecision.summary}`);
+    }
+  }
 
   // 6. 清空旧文案并填入新文案（逐字核对）
+  await step(task, page, '正在替换帖文文案…');
   await editor.click?.({ timeout: 5000 }).catch(() => {});
   await sleep(250);
   if (page.keyboard?.press) {
@@ -702,7 +818,7 @@ async function editFacebookPostInBrowser({
     if (typeof editor.fill === 'function') {
       await editor.fill(targetCaption, { timeout: 25000 });
       await sleep(400);
-      matched = captionsMatch(await editor.innerText?.().catch(() => ''), targetCaption);
+      matched = captionsMatch(cleanEditorText(await editor.innerText?.().catch(() => ''), edPlaceholder), targetCaption);
     }
   } catch {}
   if (!matched) {
@@ -715,21 +831,28 @@ async function editFacebookPostInBrowser({
     }
     await typeMultilineText(page, targetCaption, editor);
     await sleep(500);
-    matched = captionsMatch(await editor.innerText?.().catch(() => ''), targetCaption);
+    matched = captionsMatch(cleanEditorText(await editor.innerText?.().catch(() => ''), edPlaceholder), targetCaption);
   }
   if (!matched) {
     throw actionError('填入编辑框的文案与目标内容不一致，已停止保存，请检查账号窗口。');
   }
 
-  // 7. 点击「保存 / Save」并等待弹窗或保存完成确认（DOM 未命中时由 Muse / AI 视觉辅助）
+  // 7. 点击「保存 / Save」并等待弹窗关闭或 /post/edit/ 页面跳转离开（支持等保存按钮由灰变蓝）
   await step(task, page, '文案核对一致，正在点击保存…');
-  let saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source], { scopeSelector: inline ? '[role="main"]' : '[role="dialog"]' });
-  if (!saveClick.clicked && inline) {
-    saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source]);
+  let saveClick = { clicked: false };
+  const saveScope = dialog ? '[role="dialog"]' : '';
+  for (let waitSave = 0; waitSave < 5; waitSave++) {
+    saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source], { scopeSelector: saveScope });
+    if (saveClick.clicked) break;
+    if (waitSave === 1 && saveScope) {
+      saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source]);
+      if (saveClick.clicked) break;
+    }
+    await sleep(450);
   }
   if (!saveClick.clicked) {
     const aiSave = await tryAiAssistClick({
-      goal: '找到并点击编辑帖文窗口底部的蓝色「保存 / Save / 完成 / Done」提交按钮',
+      goal: '找到并点击编辑帖文/编辑 Reels 界面底部的蓝色「保存 / Save / 完成 / Done」提交按钮',
       purpose: '改帖定位保存按钮',
       forbidNote: '严禁点击取消、关闭(X)、放弃编辑、删除或速推',
       forbidRe: /取消|放弃|discard|cancel|关闭|close|删除|delete|速推|boost/i,
@@ -743,6 +866,8 @@ async function editFacebookPostInBrowser({
       if (page.keyboard?.press) await page.keyboard.press('Escape').catch(() => {});
       return { ok: true, unchanged: true, resolvedCaption: targetCaption, autoDecision, beforeMetrics: liveMetrics, executedAt: new Date().toISOString(), message: '目标文案与原帖完全一致，无需改动。' };
     }
+    const museDone = await tryMuseAutonomousEdit('save-btn-not-found');
+    if (museDone) return museDone;
     throw actionError('未找到可点击的「保存」按钮（可能文案未变化或超过字数限制）。');
   }
 
@@ -762,6 +887,17 @@ async function editFacebookPostInBrowser({
     }
     if (!closed) {
       throw actionError('点击「保存」后编辑弹窗未关闭，未能确认改帖是否保存成功，请检查原帖。');
+    }
+  } else if (fullPageEdit) {
+    // 整页 /post/edit/：等待跳转离开编辑页或保存按钮消失
+    let leftEdit = false;
+    for (let i = 0; i < 24; i++) {
+      await sleep(600);
+      if (!/\/post\/edit\b/i.test(String(page.url?.() || ''))) { leftEdit = true; break; }
+    }
+    if (!leftEdit && page.mouse?.click && saveClick.bx > 0) {
+      await page.mouse.click(saveClick.bx, saveClick.by).catch(() => {});
+      await sleep(2200);
     }
   } else {
     // 内嵌编辑面板：等待保存提交

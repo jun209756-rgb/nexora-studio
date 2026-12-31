@@ -35,7 +35,7 @@ function normalizePostEdit(raw = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const status = EDIT_STATUSES.includes(r.status) ? r.status : 'scheduled';
   const editKind = r.editKind === 'auto_rule' ? 'auto_rule' : 'manual';
-  const triggeredAction = ['emoji_adjust', 'promo_cta'].includes(r.triggeredAction) ? r.triggeredAction : '';
+  const triggeredAction = ['emoji_adjust', 'caption_emoji_combo', 'promo_cta'].includes(r.triggeredAction) ? r.triggeredAction : '';
   const rawRound = Number(r.roundIndex);
   const rawTotal = Number(r.totalRounds);
   const rawOffset = Number(r.offsetMinutes);

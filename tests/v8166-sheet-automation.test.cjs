@@ -28,9 +28,9 @@ const {
   AUTO_POST_ALIASES,
 } = require('../src/main/sheet-automation.cjs');
 
-test('V8.1.77 version, IPC whitelist, and SheetAutomation UI wiring', () => {
+test('V8.1.78 version, IPC whitelist, and SheetAutomation UI wiring', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.77');
+  assert.equal(pkg.version, '8.1.78');
 
   const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.cjs'), 'utf8');
   for (const ch of [
@@ -53,7 +53,7 @@ test('V8.1.77 version, IPC whitelist, and SheetAutomation UI wiring', () => {
   assert.ok(fs.existsSync(path.join(ROOT, 'src/renderer/SheetAutomation.jsx')));
 });
 
-test('V8.1.77 google.writeSheetColumns creates missing columns and batch-updates multi-column cells', async () => {
+test('V8.1.78 google.writeSheetColumns creates missing columns and batch-updates multi-column cells', async () => {
   const requests = [];
   const fakeVault = {
     getKeys: () => ({ googleOAuthToken: JSON.stringify({ access_token: 'tok_test_123456', expiry_date: Date.now() + 3600000 }) }),
@@ -106,7 +106,7 @@ test('V8.1.77 google.writeSheetColumns creates missing columns and batch-updates
   assert.equal(map["'建专页'!E2"], '✅ 已创建');
 });
 
-test('V8.1.77 browser-page-create classifies rate limit/verification and extracts numeric Page ID cleanly', () => {
+test('V8.1.78 browser-page-create classifies rate limit/verification and extracts numeric Page ID cleanly', () => {
   const rl = classifyPageCreateFailureText('你最近创建的公共主页过多，请稍后再试。', 'https://www.facebook.com/pages/creation/');
   assert.equal(rl?.code, 'too-many-pages');
   assert.equal(rl?.rateLimited, true);
@@ -134,7 +134,7 @@ test('V8.1.77 browser-page-create classifies rate limit/verification and extract
   );
 });
 
-test('V8.1.77 createFacebookPageInBrowser switches to personal profile, creates page, uploads avatar/cover, skips WhatsApp, and extracts new ID', async () => {
+test('V8.1.78 createFacebookPageInBrowser switches to personal profile, creates page, uploads avatar/cover, skips WhatsApp, and extracts new ID', async () => {
   let currentCookie = '61500000000001'; // 初始停在某个旧专页身份上
   const personalId = '10000000000001';
   let switchedToPersonal = false;
@@ -269,7 +269,7 @@ test('V8.1.77 createFacebookPageInBrowser switches to personal profile, creates 
   assert.deepEqual(uploadedFiles, ['C:\\fake\\avatar.png', 'C:\\fake\\cover.png']);
 });
 
-test('V8.1.77 end-to-end Sheet Automation: Sheet 1 page create -> auto bind permission -> Sheet 2 waiting Reels auto-schedule -> link writeback & rate-limit pause', async () => {
+test('V8.1.78 end-to-end Sheet Automation: Sheet 1 page create -> auto bind permission -> Sheet 2 waiting Reels auto-schedule -> link writeback & rate-limit pause', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8166-'));
   const store = await openStore({ dataDir: tmp });
   const domain = createDomain(store);
@@ -448,7 +448,7 @@ test('V8.1.77 end-to-end Sheet Automation: Sheet 1 page create -> auto bind perm
       },
     });
     const statePaused = store.read();
-    // V8.1.77: 被限制的账号会被暂停，任务自动换到另一个可用账号（Alpha Mom）继续建
+    // V8.1.78: 被限制的账号会被暂停，任务自动换到另一个可用账号（Alpha Mom）继续建
     assert.ok(statePaused.sheetAutomation.pausedAccounts[acc2.id]);
     assert.equal(statePaused.sheetAutomation.pausedAccounts[acc1.id], undefined);
     const betaJob = statePaused.sheetAutomation.pageCreateJobs.find(j => j.id === betaTask.spec.createJobId);

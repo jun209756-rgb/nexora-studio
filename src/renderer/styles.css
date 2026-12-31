@@ -1292,3 +1292,12 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .ae-preview-step.hit{background:#ecfdf5;border-color:#a7f3d0}
 .ae-preview-caption{font-size:13px;white-space:pre-wrap;color:#111827;line-height:1.5}
 .ae-panel-footer{padding-top:10px;border-top:1px solid var(--border,#e5e7eb);gap:10px;align-items:center}
+
+/* V8.1.78: 先密后疏随机改帖路线可视化样式 */
+.ae-route-builder{display:flex;flex-direction:column;gap:10px}
+.ae-route-timeline{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:10px;background:#fff;border:1px solid #e2e8f0}
+.ae-route-node{position:relative;display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:9px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:12.5px}
+.ae-route-idx{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;background:#2563eb;color:#fff;font-size:11px;font-weight:600}
+.ae-route-del{border:none;background:transparent;color:#64748b;cursor:pointer;font-size:14px;line-height:1;padding:0 2px}
+.ae-route-del:hover{color:#dc2626}
+.ae-route-custom summary{cursor:pointer;font-size:12.5px;color:#2563eb;font-weight:500}

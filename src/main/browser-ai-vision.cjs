@@ -545,6 +545,9 @@ function recordAiVisionRequest({store = null, logger = null, record = {}} = {}) 
     'diagnosed-popup': '识别到普通遮挡弹窗',
     'diagnosed-login': '判定登录失效页',
     'diagnosed-normal': '页面正常无遮挡',
+    'agent-click': 'Muse 自主点击',
+    'agent-type': 'Muse 自主输入',
+    'agent-done': 'Muse 自主完成任务',
   }[outcome] || outcome;
   const text = `[AI 视觉请求] ${purpose}${accountLabel ? `（账号：${accountLabel}）` : ''} · ${provider}${model ? ` / ${model}` : ''} · 耗时 ${durationMs}ms · ${outcomeLabel}${detail ? ` · ${detail}` : ''}`;
   if (store && typeof store.update === 'function') {

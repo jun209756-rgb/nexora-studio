@@ -408,14 +408,17 @@ function createPostEditScheduler({
               promoCtaText: cfg.promoCtaText,
               promoCtaPosition: cfg.promoCtaPosition,
               stopAfterThreshold: cfg.stopAfterThreshold,
+              captionStrategy: cfg.captionStrategy,
               emojiMinCount: cfg.emojiMinCount,
               emojiMaxCount: cfg.emojiMaxCount,
+              captionTable: cfg.captionTable,
               emojiTable: cfg.emojiTable,
+              routePace: cfg.routePace,
             },
             roundIndex: idx + 1,
             totalRounds,
             offsetMinutes,
-            triggerSummary: `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：达标前自动加减 ${cfg.emojiMinCount}-${cfg.emojiMaxCount} 个表情，达标加引导语`,
+            triggerSummary: `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：达标前${cfg.captionTable.some(x => x.enabled !== false) ? '无正文自动文案+表情、已有正文追加表情' : `自动加减 ${cfg.emojiMinCount}-${cfg.emojiMaxCount} 个表情`}，达标加引导语`,
             batchId,
           });
           s.postEdits.push(row);

@@ -3,9 +3,13 @@ import { useMuse, Button, Badge, Field, Note, Icon } from './ui.jsx';
 import {
   THRESHOLD_METRICS,
   PROMO_POSITIONS,
+  ROUTE_PACES,
+  CAPTION_STRATEGIES,
   PRESET_OFFSETS_MINUTES,
   DEFAULT_EMOJI_TABLE,
   parseEmojiPaste,
+  parseCaptionLines,
+  generateFrontLoadedRoute,
   normalizeAutoEditConfig,
   formatOffsetLabel,
   previewAutoEditSequence,
@@ -17,24 +21,37 @@ export function AutoEditRuleEditor({
   pages = [],
   showGlobalScope = true,
   compact = false,
+  initialSampleCaption = '',
 }) {
   const cfg = useMemo(() => normalizeAutoEditConfig(config), [config]);
   const [customVal, setCustomVal] = useState('4');
   const [customUnit, setCustomUnit] = useState('hour'); // 'min' | 'hour'
+  const [captionInput, setCaptionInput] = useState('');
+  const [captionLabel, setCaptionLabel] = useState('');
   const [emojiInput, setEmojiInput] = useState('');
   const [emojiLabel, setEmojiLabel] = useState('');
   const [previewSteps, setPreviewSteps] = useState(null);
-  const [sampleCaption, setSampleCaption] = useState('今天分享一段暖心内容，祝大家平安顺遂');
+  const [sampleCaption, setSampleCaption] = useState(initialSampleCaption);
 
   const patch = next => onChange(normalizeAutoEditConfig({ ...cfg, ...next }));
 
+  function applyRoutePreset({ rounds = cfg.routeRounds, pace = cfg.routePace, totalHours = cfg.routeTotalHours } = {}) {
+    const nextOffsets = generateFrontLoadedRoute({ rounds, pace, totalHours, jitter: true });
+    patch({
+      routeRounds: rounds,
+      routePace: pace,
+      routeTotalHours: totalHours,
+      offsetsMinutes: nextOffsets,
+    });
+  }
+
   function toggleOffset(min) {
     const exists = cfg.offsetsMinutes.includes(min);
-    if (exists && cfg.offsetsMinutes.length === 1) return; // 至少保留 1 个时间点
+    if (exists && cfg.offsetsMinutes.length === 1) return;
     const next = exists
       ? cfg.offsetsMinutes.filter(x => x !== min)
       : [...cfg.offsetsMinutes, min].sort((a, b) => a - b);
-    patch({ offsetsMinutes: next });
+    patch({ offsetsMinutes: next, routeRounds: next.length });
   }
 
   function addCustomOffset() {
@@ -42,7 +59,45 @@ export function AutoEditRuleEditor({
     if (!Number.isFinite(n) || n <= 0) return;
     const mins = Math.round(customUnit === 'hour' ? n * 60 : n);
     if (mins < 1 || mins > 43200) return;
-    patch({ offsetsMinutes: [...new Set([...cfg.offsetsMinutes, mins])].sort((a, b) => a - b) });
+    const next = [...new Set([...cfg.offsetsMinutes, mins])].sort((a, b) => a - b);
+    patch({ offsetsMinutes: next, routeRounds: next.length });
+  }
+
+  function addCaptionsToTable() {
+    const parsed = parseCaptionLines(captionInput);
+    if (!parsed.length) return;
+    const existingSet = new Set((cfg.captionTable || []).map(x => x.text));
+    const additions = parsed
+      .filter(txt => !existingSet.has(txt))
+      .map((txt, idx) => ({
+        id: `cap_u_${Date.now()}_${idx}`,
+        text: txt,
+        label: captionLabel.trim().slice(0, 32) || '随机文案',
+        enabled: true,
+      }));
+    if (!additions.length) {
+      setCaptionInput('');
+      return;
+    }
+    patch({ captionTable: [...(cfg.captionTable || []), ...additions] });
+    setCaptionInput('');
+    setCaptionLabel('');
+  }
+
+  function toggleCaptionRow(id) {
+    patch({
+      captionTable: (cfg.captionTable || []).map(row => row.id === id ? { ...row, enabled: row.enabled === false } : row),
+    });
+  }
+
+  function updateCaptionText(id, text) {
+    patch({
+      captionTable: (cfg.captionTable || []).map(row => row.id === id ? { ...row, text: text.slice(0, 2000) } : row),
+    });
+  }
+
+  function removeCaptionRow(id) {
+    patch({ captionTable: (cfg.captionTable || []).filter(row => row.id !== id) });
   }
 
   function addEmojisToTable() {
@@ -90,6 +145,7 @@ export function AutoEditRuleEditor({
   }
 
   const enabledEmojiCount = cfg.emojiTable.filter(x => x.enabled !== false).length;
+  const enabledCaptionCount = (cfg.captionTable || []).filter(x => x.enabled !== false).length;
 
   return (
     <div className="stack" style={{ gap: compact ? 12 : 16 }}>
@@ -102,8 +158,8 @@ export function AutoEditRuleEditor({
               onChange={e => patch({ enabled: e.target.checked })}
             />
             <span className="mp-switch-text">
-              <span><strong>新发帖成功后自动按此规则安排多轮改帖</strong></span>
-              <small>发帖拿到真实链接并通过发布后检查后，软件自动按下方多选时间点创建定时改帖队列。</small>
+              <span><strong>新发帖成功后自动按下方「先密后疏」随机改帖路线执行</strong></span>
+              <small>发帖拿到真实链接并通过发布后检查后，软件自动按设定次数与路线安排多轮改帖队列。</small>
             </span>
           </label>
           <div className="row wrap" style={{ gap: 10, marginTop: 8 }}>
@@ -137,107 +193,198 @@ export function AutoEditRuleEditor({
         </div>
       )}
 
-      {/* 1. 多选发帖后多久改帖 */}
+      {/* 1. 先密后疏随机改帖路线生成器 + 手动微调 */}
       <div className="ae-section">
         <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-          <strong>① 发帖后多久自动改帖（支持多选多个时间点，按序改多次）</strong>
-          <Badge tone="blue">已选 {cfg.offsetsMinutes.length} 轮</Badge>
+          <strong>① 随机改帖路线（前期频繁、后期逐步拉长间隔，支持自由修改）</strong>
+          <Badge tone="blue">当前路线共 {cfg.offsetsMinutes.length} 次</Badge>
         </div>
-        <div className="ae-chip-wrap">
-          {PRESET_OFFSETS_MINUTES.map(m => (
-            <button
-              key={m}
-              type="button"
-              className={`ae-chip ${cfg.offsetsMinutes.includes(m) ? 'on' : ''}`}
-              onClick={() => toggleOffset(m)}
-            >
-              {cfg.offsetsMinutes.includes(m) ? '✓ ' : ''}{formatOffsetLabel(m)}
-            </button>
-          ))}
-          {cfg.offsetsMinutes.filter(m => !PRESET_OFFSETS_MINUTES.includes(m)).map(m => (
-            <button
-              key={m}
-              type="button"
-              className="ae-chip on"
-              title="点击移除这个自定义时间点"
-              onClick={() => toggleOffset(m)}
-            >
-              ✓ {formatOffsetLabel(m)} ×
-            </button>
-          ))}
+
+        <div className="ae-route-builder">
+          <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
+            <Field label="改帖次数">
+              <div className="row wrap" style={{ gap: 6 }}>
+                {[3, 5, 6, 8, 10].map(n => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`ae-chip ${cfg.offsetsMinutes.length === n ? 'on' : ''}`}
+                    onClick={() => applyRoutePreset({ rounds: n })}
+                  >{n} 次</button>
+                ))}
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  style={{ width: 64 }}
+                  value={cfg.routeRounds || cfg.offsetsMinutes.length}
+                  onChange={e => applyRoutePreset({ rounds: Math.max(1, Math.min(20, Number(e.target.value) || 6)) })}
+                />
+              </div>
+            </Field>
+            <Field label="节奏曲线">
+              <select
+                value={cfg.routePace || 'balanced'}
+                onChange={e => {
+                  const nextPace = e.target.value;
+                  applyRoutePreset({ pace: nextPace, totalHours: ROUTE_PACES[nextPace]?.defaultTotalHours || 24 });
+                }}
+              >
+                {Object.entries(ROUTE_PACES).map(([k, v]) => (
+                  <option key={k} value={k}>{v.label}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="总跨度（小时）">
+              <select
+                value={String(cfg.routeTotalHours || 24)}
+                onChange={e => applyRoutePreset({ totalHours: Number(e.target.value) || 24 })}
+              >
+                {[6, 12, 18, 24, 36, 48, 72].map(h => (
+                  <option key={h} value={String(h)}>{h} 小时内</option>
+                ))}
+              </select>
+            </Field>
+            <Button variant="small primary" icon="spark" onClick={() => applyRoutePreset({})}>
+              🎲 重新随机生成路线
+            </Button>
+          </div>
+
+          <div className="ae-route-timeline">
+            {cfg.offsetsMinutes.map((m, idx) => (
+              <div key={`${m}-${idx}`} className="ae-route-node">
+                <span className="ae-route-idx">第 {idx + 1} 次</span>
+                <strong>{formatOffsetLabel(m)}</strong>
+                {cfg.offsetsMinutes.length > 1 && (
+                  <button
+                    type="button"
+                    className="ae-route-del"
+                    title="移除该时间点"
+                    onClick={() => toggleOffset(m)}
+                  >×</button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-          <small className="muted">自定义时间点：</small>
-          <input
-            type="number"
-            min={1}
-            max={720}
-            style={{ width: 84 }}
-            value={customVal}
-            onChange={e => setCustomVal(e.target.value)}
-          />
-          <select style={{ width: 96 }} value={customUnit} onChange={e => setCustomUnit(e.target.value)}>
-            <option value="min">分钟后</option>
-            <option value="hour">小时后</option>
-          </select>
-          <Button variant="small" icon="plus" onClick={addCustomOffset}>添加时间点</Button>
-          <small className="muted">执行顺序：{cfg.offsetsMinutes.map(formatOffsetLabel).join(' → ')}</small>
-        </div>
+
+        <details className="ae-route-custom">
+          <summary>手动点选或添加自定义时间点</summary>
+          <div className="stack" style={{ gap: 8, marginTop: 8 }}>
+            <div className="ae-chip-wrap">
+              {PRESET_OFFSETS_MINUTES.map(m => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`ae-chip ${cfg.offsetsMinutes.includes(m) ? 'on' : ''}`}
+                  onClick={() => toggleOffset(m)}
+                >
+                  {cfg.offsetsMinutes.includes(m) ? '✓ ' : ''}{formatOffsetLabel(m)}
+                </button>
+              ))}
+            </div>
+            <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+              <small className="muted">自定义时间点：</small>
+              <input
+                type="number"
+                min={1}
+                max={720}
+                style={{ width: 84 }}
+                value={customVal}
+                onChange={e => setCustomVal(e.target.value)}
+              />
+              <select style={{ width: 96 }} value={customUnit} onChange={e => setCustomUnit(e.target.value)}>
+                <option value="min">分钟后</option>
+                <option value="hour">小时后</option>
+              </select>
+              <Button variant="small" icon="plus" onClick={addCustomOffset}>添加时间点</Button>
+            </div>
+          </div>
+        </details>
       </div>
 
-      {/* 2. 达标阈值 + 用户提供的带链接引导语 */}
+      {/* 2. 文案池表格（文案 + 符号组合；如果原帖已有文案则保留正文仅追加符号） */}
       <div className="ae-section">
-        <strong>② 达标阈值与带链接引导语（到时间点先采集当前真实数据再决定动作）</strong>
-        <div className="ae-threshold-grid">
-          <Field label="考核指标">
-            <select value={cfg.thresholdMetric} onChange={e => patch({ thresholdMetric: e.target.value })}>
-              {Object.entries(THRESHOLD_METRICS).map(([k, label]) => (
-                <option key={k} value={k}>{label}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="达到目标值（例如 10000）">
-            <input
-              type="number"
-              min={1}
-              max={1000000000}
-              value={cfg.thresholdValue}
-              onChange={e => patch({ thresholdValue: Math.max(0, Number(e.target.value) || 0) })}
-            />
-          </Field>
-          <Field label="达标后文案拼接方式">
-            <select value={cfg.promoCtaPosition} onChange={e => patch({ promoCtaPosition: e.target.value })}>
-              {Object.entries(PROMO_POSITIONS).map(([k, label]) => (
-                <option key={k} value={k}>{label}</option>
-              ))}
-            </select>
-          </Field>
+        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+          <strong>② 随机改帖文案库（文案 + 表情符号组合）</strong>
+          <Badge tone="blue">已启用 {enabledCaptionCount} / {(cfg.captionTable || []).length} 条文案</Badge>
+          <span className="spacer" />
+          <select
+            style={{ maxWidth: 360 }}
+            value={cfg.captionStrategy || 'smart'}
+            onChange={e => patch({ captionStrategy: e.target.value })}
+          >
+            {Object.entries(CAPTION_STRATEGIES).map(([k, label]) => (
+              <option key={k} value={k}>{label}</option>
+            ))}
+          </select>
         </div>
-        <Field
-          label={`达到 ${Number(cfg.thresholdValue || 0).toLocaleString('zh-CN')} ${THRESHOLD_METRICS[cfg.thresholdMetric] || '观看量'} 后，自动添加的带链接引导语`}
-          hint="由你填写带链接的转化/引流引导语；未达到阈值前绝不提前放链接，只执行下方的表情符号加减。"
-        >
+
+        <small className="muted">
+          智能规则：若帖文当前没有正文（如空白 Reels 描述），每轮自动从下方文案库随机抽取一条文案 + 3–5 个表情符号组合；<strong>若帖文已经自带正文文案，则严格保留原正文，只在原正文上追加/微调表情符号</strong>。
+        </small>
+
+        <div className="row wrap" style={{ gap: 8, alignItems: 'flex-start' }}>
           <textarea
-            rows={3}
-            value={cfg.promoCtaText}
-            onChange={e => patch({ promoCtaText: e.target.value })}
-            placeholder="例如：👉 完整高清版与更多精彩请点击：https://example.com/..."
+            rows={2}
+            style={{ flex: '1 1 280px' }}
+            value={captionInput}
+            onChange={e => setCaptionInput(e.target.value)}
+            placeholder={'批量输入或粘贴多条备选文案（每行一条），例如：\n愿今天的温暖与平安常伴你左右\n点击收藏这份好运，记得评论留言'}
           />
-        </Field>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={cfg.stopAfterThreshold !== false}
-            onChange={e => patch({ stopAfterThreshold: e.target.checked })}
-          />
-          <span><strong>达标并成功加上带链接引导语后，自动停止该帖文后续剩余的自动改帖轮次</strong></span>
-        </label>
+          <div className="stack" style={{ gap: 6, width: 140 }}>
+            <input
+              value={captionLabel}
+              onChange={e => setCaptionLabel(e.target.value)}
+              placeholder="备注标签（选填）"
+            />
+            <Button variant="small primary" icon="plus" disabled={!captionInput.trim()} onClick={addCaptionsToTable}>
+              添加到文案表
+            </Button>
+          </div>
+        </div>
+
+        {(cfg.captionTable || []).length > 0 && (
+          <div className="ae-emoji-table-wrap">
+            <table className="data-table ae-emoji-table">
+              <thead>
+                <tr>
+                  <th>随机文案内容（可点击微调）</th>
+                  <th style={{ width: 90 }}>参与抽选</th>
+                  <th style={{ width: 68, textAlign: 'right' }}>移除</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(cfg.captionTable || []).map(row => (
+                  <tr key={row.id} className={row.enabled === false ? 'ae-row-off' : ''}>
+                    <td>
+                      <input
+                        className="ae-inline-input"
+                        value={row.text || ''}
+                        onChange={e => updateCaptionText(row.id, e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <label className="check">
+                        <input type="checkbox" checked={row.enabled !== false} onChange={() => toggleCaptionRow(row.id)} />
+                        <span>{row.enabled !== false ? '启用' : '停用'}</span>
+                      </label>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <Button variant="small ghost" onClick={() => removeCaptionRow(row.id)}>删</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* 3. 表情符号表格（达标前每次加减 3-5 个） */}
       <div className="ae-section">
         <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-          <strong>③ 表情符号池表格（达标前每轮自动加减表情）</strong>
+          <strong>③ 表情符号池表格（达标前每轮自动加减/追加表情）</strong>
           <Badge tone="purple">已启用 {enabledEmojiCount} / {cfg.emojiTable.length} 个表情</Badge>
           <span className="spacer" />
           <small className="muted">每轮加减个数：</small>
@@ -314,22 +461,71 @@ export function AutoEditRuleEditor({
             </tbody>
           </table>
         </div>
+      </div>
 
-        {/* 一键模拟预览 */}
+      {/* 4. 达标阈值 + 用户提供的带链接引导语 */}
+      <div className="ae-section">
+        <strong>④ 达标阈值与带链接引导语（到时间点先采集真实数据再决定动作）</strong>
+        <div className="ae-threshold-grid">
+          <Field label="考核指标">
+            <select value={cfg.thresholdMetric} onChange={e => patch({ thresholdMetric: e.target.value })}>
+              {Object.entries(THRESHOLD_METRICS).map(([k, label]) => (
+                <option key={k} value={k}>{label}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="达到目标值（例如 10000）">
+            <input
+              type="number"
+              min={1}
+              max={1000000000}
+              value={cfg.thresholdValue}
+              onChange={e => patch({ thresholdValue: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </Field>
+          <Field label="达标后文案拼接方式">
+            <select value={cfg.promoCtaPosition} onChange={e => patch({ promoCtaPosition: e.target.value })}>
+              {Object.entries(PROMO_POSITIONS).map(([k, label]) => (
+                <option key={k} value={k}>{label}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <Field
+          label={`达到 ${Number(cfg.thresholdValue || 0).toLocaleString('zh-CN')} ${THRESHOLD_METRICS[cfg.thresholdMetric] || '观看量'} 后，自动添加的带链接引导语`}
+          hint="由你填写带链接的转化/引流引导语；未达到阈值前绝不提前放链接，只执行上方的文案+表情随机改帖。"
+        >
+          <textarea
+            rows={3}
+            value={cfg.promoCtaText}
+            onChange={e => patch({ promoCtaText: e.target.value })}
+            placeholder="例如：👉 完整高清版与更多精彩请点击：https://example.com/..."
+          />
+        </Field>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={cfg.stopAfterThreshold !== false}
+            onChange={e => patch({ stopAfterThreshold: e.target.checked })}
+          />
+          <span><strong>达标并成功加上带链接引导语后，自动停止该帖文后续剩余轮次</strong></span>
+        </label>
+
+        {/* 一键模拟预览（支持空正文 Reels 与已有正文对比测试） */}
         <div className="ae-preview-box">
           <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
             <input
               style={{ flex: '1 1 220px' }}
               value={sampleCaption}
               onChange={e => setSampleCaption(e.target.value)}
-              placeholder="输入一条示例原正文预览改帖效果…"
+              placeholder="留空 = 模拟空白 Reels（文案+符号组合）；填文字 = 模拟已有正文（保留原文+追加符号）"
             />
             <Button
               variant="small"
               icon="spark"
-              onClick={() => setPreviewSteps(previewAutoEditSequence({ rule: cfg, sampleCaption, rounds: Math.min(3, cfg.offsetsMinutes.length) }))}
+              onClick={() => setPreviewSteps(previewAutoEditSequence({ rule: cfg, sampleCaption, rounds: Math.min(4, cfg.offsetsMinutes.length) }))}
             >
-              模拟预览多轮改帖效果
+              模拟预览整条改帖路线
             </Button>
             {previewSteps && <Button variant="small ghost" onClick={() => setPreviewSteps(null)}>收起预览</Button>}
           </div>
@@ -338,8 +534,8 @@ export function AutoEditRuleEditor({
               {previewSteps.map(st => (
                 <div key={st.round} className={`ae-preview-step ${st.reachedThreshold ? 'hit' : ''}`}>
                   <div className="row wrap" style={{ gap: 8 }}>
-                    <Badge tone={st.reachedThreshold ? 'green' : 'blue'}>
-                      {st.isThresholdDemo ? '达标演示轮' : `第 ${st.round} 轮（${formatOffsetLabel(cfg.offsetsMinutes[st.round - 1] || 60)}）`}
+                    <Badge tone={st.reachedThreshold ? 'green' : st.action === 'caption_emoji_combo' ? 'purple' : 'blue'}>
+                      {st.isThresholdDemo ? '达标演示轮' : `第 ${st.round} 次（${formatOffsetLabel(cfg.offsetsMinutes[st.round - 1] || 60)}）`}
                     </Badge>
                     <small className="muted">{st.summary}</small>
                   </div>
@@ -361,7 +557,7 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const [baseTimeMode, setBaseTimeMode] = useState('now'); // 'now' | 'publish'
+  const [baseTimeMode, setBaseTimeMode] = useState('now');
 
   useEffect(() => {
     setDraft(savedConfig);
@@ -373,9 +569,9 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
     setSaving(true);
     try {
       await perform('post-edits:auto-config:save', draft);
-      notify(draft.enabled ? '已保存并启用自动改帖规则，新发布的帖文将自动安排多轮改帖。' : '已保存自动改帖规则草稿。');
+      notify(draft.enabled ? '已保存并启用随机/自动改帖规则，新发布的帖文将自动按路线排程。' : '已保存随机/自动改帖规则与素材表。');
     } catch (e) {
-      notify(e.message || '保存自动改帖规则失败', 'error');
+      notify(e.message || '保存规则失败', 'error');
     } finally {
       setSaving(false);
     }
@@ -383,7 +579,7 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
 
   async function handleApplyToSelected() {
     if (!selectedRecords.length) {
-      notify('请先在下方列表勾选要套用自动改帖计划的帖文记录。', 'warn');
+      notify('请先在下方列表勾选要启动随机改帖的帖文记录。', 'warn');
       return;
     }
     setScheduling(true);
@@ -394,9 +590,9 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
         baseTimeMode,
         skipPastOffsets: baseTimeMode === 'publish',
       });
-      notify(`已为 ${selectedRecords.length} 条帖文安排 ${res?.created || 0} 轮自动改帖计划${res?.skipped ? `（跳过 ${res.skipped} 轮已过期或重复）` : ''}。`);
+      notify(`已为 ${selectedRecords.length} 条帖文启动 ${res?.created || 0} 轮先密后疏随机改帖计划${res?.skipped ? `（跳过 ${res.skipped} 轮）` : ''}。`);
     } catch (e) {
-      notify(e.message || '安排自动改帖计划失败', 'error');
+      notify(e.message || '启动随机改帖计划失败', 'error');
     } finally {
       setScheduling(false);
     }
@@ -404,6 +600,7 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
 
   const metricLabel = THRESHOLD_METRICS[draft.thresholdMetric] || '观看量';
   const enabledEmojis = draft.emojiTable.filter(x => x.enabled !== false).length;
+  const enabledCaptions = (draft.captionTable || []).filter(x => x.enabled !== false).length;
 
   return (
     <section className="collection-console ae-console">
@@ -411,21 +608,21 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
         <span className="ae-console-icon"><Icon name="spark" size={24} /></span>
         <div className="stack" style={{ gap: 3, flex: '1 1 320px' }}>
           <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-            <strong style={{ fontSize: 15 }}>自动改帖策略（多轮定时表情微调 + 达标挂带链接引导语）</strong>
-            <Badge tone={savedConfig.enabled ? 'green' : ''}>{savedConfig.enabled ? '新帖自动生效中' : '未自动套用新帖'}</Badge>
+            <strong style={{ fontSize: 15 }}>随机改帖 & 自动改帖中心（先密后疏路线 + 文案/表情组合 + 达标挂链接）</strong>
+            <Badge tone={savedConfig.enabled ? 'green' : ''}>{savedConfig.enabled ? '新帖自动生效中' : '按需点击启动'}</Badge>
           </div>
           <small className="muted">
-            时间点：{draft.offsetsMinutes.map(formatOffsetLabel).join(' / ')} · 达标前每轮加减 {draft.emojiMinCount}–{draft.emojiMaxCount} 个表情（表情表 {enabledEmojis} 个） · 达到 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} {draft.promoCtaText.trim() ? '自动追加带链接引导语' : '（未填引导语）'}
+            路线：{draft.offsetsMinutes.length} 次（{draft.offsetsMinutes.slice(0, 5).map(formatOffsetLabel).join(' → ')}{draft.offsetsMinutes.length > 5 ? ' …' : ''}） · 文案表 {enabledCaptions} 条 + 表情表 {enabledEmojis} 个 · 达 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} {draft.promoCtaText.trim() ? '挂带链接引导语' : '（未填引导语）'}
           </small>
         </div>
         <div className="row wrap" style={{ gap: 8 }}>
           {selectedRecords.length > 0 && (
-            <Button variant="small primary" icon="calendar" disabled={scheduling} onClick={handleApplyToSelected}>
-              {scheduling ? '排程中…' : `给已选 ${selectedRecords.length} 条套用自动改帖`}
+            <Button variant="small primary" icon="spark" disabled={scheduling} onClick={handleApplyToSelected}>
+              {scheduling ? '排程中…' : `给已选 ${selectedRecords.length} 条启动随机改帖`}
             </Button>
           )}
           <Button variant="small" icon={open ? 'chevron' : 'settings'} onClick={() => setOpen(v => !v)}>
-            {open ? '收起策略面板' : '配置自动改帖 & 表情表'}
+            {open ? '收起配置面板' : '配置路线 / 文案表 / 表情表'}
           </Button>
         </div>
       </div>
@@ -440,25 +637,25 @@ export function AutoEditConsoleCard({ selectedRecords = [] }) {
           />
           <div className="row wrap ae-panel-footer">
             <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-              <small className="muted">给下方已选旧帖套用时的计时起点：</small>
+              <small className="muted">套用给旧帖时的计时起点：</small>
               <select style={{ width: 170 }} value={baseTimeMode} onChange={e => setBaseTimeMode(e.target.value)}>
                 <option value="now">从现在起算（推荐）</option>
                 <option value="publish">从原发帖时间起算</option>
               </select>
               {selectedRecords.length > 0 && (
-                <Button variant="small" icon="calendar" disabled={scheduling} onClick={handleApplyToSelected}>
-                  {scheduling ? '排程中…' : `给已勾选 ${selectedRecords.length} 条安排计划`}
+                <Button variant="small" icon="spark" disabled={scheduling} onClick={handleApplyToSelected}>
+                  {scheduling ? '排程中…' : `给已勾选 ${selectedRecords.length} 条启动路线`}
                 </Button>
               )}
             </div>
             <span className="spacer" />
             {dirty && <small className="muted">有未保存的规则修改</small>}
             <Button variant="primary" icon="check" disabled={saving} onClick={handleSaveRule}>
-              {saving ? '保存中…' : '保存自动改帖规则'}
+              {saving ? '保存中…' : '保存路线与文案/表情表'}
             </Button>
           </div>
           <Note>
-            工作原理：每个时间点到期后，软件会自动打开帖文并先现场读取最新的「{metricLabel} / 点赞 / 评论 / 分享」；未达 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} 时，从上方表情表自动加减 {draft.emojiMinCount}–{draft.emojiMaxCount} 个表情保持活跃；一旦达到 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel}，立刻自动加上你提供的带链接引导语{draft.stopAfterThreshold !== false ? '并自动停止后续轮次' : ''}。
+            工作原理：每条帖文点击链接下方「随机改帖」或开启新帖自动生效后，软件按「先密后疏」路线到点打开帖文（遇到新版 /post/edit/ 编辑 Reels 页也能自动填写保存，必要时由 Muse 多步自主操作）：先读实时「{metricLabel} / 互动」，未达标时无正文自动组合「文案 + 表情」、已有正文则保留原文追加/微调表情；达到 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} 立刻追加带链接引导语{draft.stopAfterThreshold !== false ? '并自动停止后续轮次' : ''}。
           </Note>
         </div>
       )}

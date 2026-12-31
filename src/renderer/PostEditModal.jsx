@@ -123,7 +123,7 @@ export function PostEditModal({ records = [], initialTab = 'manual', onClose }) 
             手动改帖（立即 / 单次定时）
           </button>
           <button type="button" className={tab === 'auto' ? 'active' : ''} onClick={() => setTab('auto')}>
-            ✨ 自动改帖（多轮表情加减 + 达标加引导语）
+            🎲 随机改帖（先密后疏路线 + 文案/符号组合 + 达标挂链接）
           </button>
         </div>
 
@@ -186,6 +186,7 @@ export function PostEditModal({ records = [], initialTab = 'manual', onClose }) 
               pages={state.pages || []}
               showGlobalScope={false}
               compact
+              initialSampleCaption={single ? currentCaptionOf(single) : ''}
             />
           </>
         ) : (
@@ -298,9 +299,11 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                 <Badge tone={edit.triggeredAction === 'promo_cta' ? 'green' : 'purple'}>
                   {edit.triggeredAction === 'promo_cta'
                     ? '🚀 达标加引导语'
-                    : edit.triggeredAction === 'emoji_adjust'
-                      ? `✨ 表情微调 (${edit.emojiDelta >= 0 ? '+' : ''}${edit.emojiDelta})`
-                      : `自动改帖${edit.roundIndex ? ` 第 ${edit.roundIndex}/${edit.totalRounds || edit.roundIndex} 轮` : ''}`}
+                    : edit.triggeredAction === 'caption_emoji_combo'
+                      ? `✨ 文案+表情 (+${edit.emojiDelta || 0})`
+                      : edit.triggeredAction === 'emoji_adjust'
+                        ? `✨ 表情微调 (${edit.emojiDelta >= 0 ? '+' : ''}${edit.emojiDelta})`
+                        : `🎲 随机改帖${edit.roundIndex ? ` 第 ${edit.roundIndex}/${edit.totalRounds || edit.roundIndex} 次` : ''}`}
                 </Badge>
               )}
               <span className="pe-time">{timeLabel}</span>

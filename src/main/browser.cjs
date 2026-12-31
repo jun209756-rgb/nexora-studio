@@ -7070,6 +7070,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               commentText: pinnedComment,
               isGroup: Boolean(postedJob.target && postedJob.target !== '@page'),
               initialDelayMs: launchContext ? 0 : 4500,
+              ai,
+              store,
+              settings: state().settings,
               task,
               step,
               logger,
@@ -9293,12 +9296,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const { context, page } = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'edit-post' });
           let editOk = false;
           const isAutoRule = editRow.editKind === 'auto_rule';
-          const resolveCaption = isAutoRule ? ({ liveMetrics }) => {
+          const resolveCaption = isAutoRule ? ({ liveMetrics, liveEditorText }) => {
             const latestState = state();
             const liveRec = (latestState.records || []).find(r => r.id === editRow.recordId) || rec;
             const rule = editRow.ruleSnapshot || latestState.autoEditConfig || {};
             const baseCaption = editRow.baseCaption || (liveRec.contentSnapshot?.known !== false ? (liveRec.contentSnapshot?.caption || '') : '');
-            const currentCaption = typeof liveRec.currentCaption === 'string' && liveRec.currentCaption ? liveRec.currentCaption : baseCaption;
+            const currentCaption = typeof liveEditorText === 'string'
+              ? liveEditorText
+              : (typeof liveRec.currentCaption === 'string' && liveRec.currentCaption ? liveRec.currentCaption : baseCaption);
             const mergedMetrics = {
               likes: liveMetrics?.likes ?? liveRec.likes ?? null,
               comments: liveMetrics?.comments ?? liveRec.comments ?? null,
