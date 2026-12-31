@@ -36,11 +36,11 @@ async function makeWorkspace(t) {
   return { dir, store, domain };
 }
 
-test('V8.1.72: version is 8.1.72', () => {
-  assert.equal(pkg.version, '8.1.72');
+test('V8.1.73: version is 8.1.73', () => {
+  assert.equal(pkg.version, '8.1.73');
 });
 
-test('V8.1.72: isAlreadyImportedLog skips succeeded logs and retries failed/empty rows', () => {
+test('V8.1.73: isAlreadyImportedLog skips succeeded logs and retries failed/empty rows', () => {
   assert.equal(isAlreadyImportedLog(''), false);
   assert.equal(isAlreadyImportedLog('   '), false);
   assert.equal(isAlreadyImportedLog('✅ 已导入 2026-12-09 18:00 · post_1'), true);
@@ -53,7 +53,7 @@ test('V8.1.72: isAlreadyImportedLog skips succeeded logs and retries failed/empt
   assert.equal(isAlreadyImportedLog('⏸ 未导入 2026-12-09 · 其他行出错'), false);
 });
 
-test('V8.1.72: skipLogged skips already-imported rows across posts, accounts, and groups while isolating bad rows without blocking valid rows', async t => {
+test('V8.1.73: skipLogged skips already-imported rows across posts, accounts, and groups while isolating bad rows without blocking valid rows', async t => {
   const { domain, store } = await makeWorkspace(t);
 
   // Posts CSV:
@@ -64,11 +64,11 @@ test('V8.1.72: skipLogged skips already-imported rows across posts, accounts, an
   // Row 6: empty foreign + empty drive -> FAILED (⚠️ emoji)
   const postCsv = [
     templates.posts.headers.join(','),
-    'A,Already Imported Post,,,,,,,,,✅ 已导入 2026-12-08 12:00 · post_old',
-    'A,Fresh Valid Post,,,,,,,,,',
-    'A,,中文,,,,,https://drive.google.com/drive/folders/FAKEFOLDER1234567890,,,',
-    'B,Fixed Retry Post,,,,,,,,,❌ 🔗 导入失败 2026-12-08 12:00 · 旧错误',
-    'B,,只有中文没有引导语也没有素材,,,,,,,,',
+    'A,Already Imported Post,,,,,,,,,,✅ 已导入 2026-12-08 12:00 · post_old',
+    'A,Fresh Valid Post,,,,,,,,,,',
+    'A,,中文,,,,,https://drive.google.com/drive/folders/FAKEFOLDER1234567890,,,,',
+    'B,Fixed Retry Post,,,,,,,,,,❌ 🔗 导入失败 2026-12-08 12:00 · 旧错误',
+    'B,,只有中文没有引导语也没有素材,,,,,,,,,',
   ].join('\r\n');
 
   const parsed = parseImport('posts', postCsv, { skipLogged: true });
@@ -126,7 +126,7 @@ test('V8.1.72: skipLogged skips already-imported rows across posts, accounts, an
   assert.equal(grpParsed.skippedRows.length, 1);
 });
 
-test('V8.1.72: parseGoogleApiDisabledError detects project-mismatch 403 and sheetCSVWithMeta falls back to public CSV', async t => {
+test('V8.1.73: parseGoogleApiDisabledError detects project-mismatch 403 and sheetCSVWithMeta falls back to public CSV', async t => {
   const rawErr = new Error('远程服务返回 HTTP 403');
   rawErr.status = 403;
   rawErr.bodyText = JSON.stringify({

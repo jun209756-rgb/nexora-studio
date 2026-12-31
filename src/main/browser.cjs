@@ -12,6 +12,8 @@ const {parseFacebookCookies} = require('./cookie-import.cjs');
 const path = require('node:path');
 const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFromURL, groupKnownOwners, onPublishTarget, onPublishTargetOrComposer, scanComposer} = require('./browser-identity.cjs');
 const {createFacebookPageInBrowser} = require('./browser-page-create.cjs');
+const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser} = require('./browser-post-actions.cjs');
+const {normalizeMetricsSnapshot} = require('./post-edit-summary.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
 const {normalizeNurtureState, isInTimeWindows} = require('./nurture.cjs');
 const {runPreflightStages, checkPreflightContent, clampPreflightPageLoadWaitMs, clampPreflightContentWaitMs, clampPreflightContentCheckCount, clampPostPublishCheckWaitMs, DEFAULT_POST_PUBLISH_CHECK_WAIT_MS, waitForPageLoad, shouldKeepScrolling, PREFLIGHT_CONTENT_CHECK_MAX_ARTICLES, PREFLIGHT_MAX_BASELINE_SCROLLS, validateCompositeAsset, sniffImageMime, clampManualWaitMs, createManualWaiter, decidePostCheck, isLegalPhaseTransition, assessColorBgPreflight, FACEBOOK_HOME_URL, clampPrePublishStageWaitMs, clampPostPublishDisplayWaitMs, assessHomeCheck, assessPageHomeCheck, assessGroupCheck, assessPublishedDisplay, buildPostPublishCheckItems, pollCreateEntry, runManualBrowse} = require('./browser-preflight.cjs');
@@ -6974,6 +6976,56 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       // 不在这里改任务状态: 后面还有人工查看等待, 改早了 waitForTask
       // 会提前返回, 而关闭与 intervalBaseAt 还没写。终态在函数末尾统一写。
     }
+    // V8.1.73: 帖文库填了「置顶留言」时，发布成功确认后间隔片刻自动发表留言并置顶。
+    // 绝不影响已经保存的发布结果：留评/置顶异常只记录状态与提示，不推翻已发布状态、不重发帖文。
+    {
+      const livePostRow = state().posts.find(p => p.id === postedJob.post) || null;
+      const pinnedComment = String((livePostRow && livePostRow.pinnedComment !== undefined ? livePostRow.pinnedComment : postedJob.pinnedComment) || '').trim();
+      if (pinnedComment) {
+        const updatePinnedMeta = meta => {
+          try {
+            store.update('更新自动置顶留言状态', s => {
+              const jr = s.jobs.find(j => j.id === id);
+              if (jr) Object.assign(jr, meta);
+              const rr = s.records.find(r => r.contentSnapshot?.jobId === id || r.link === link);
+              if (rr) Object.assign(rr, meta);
+            });
+          } catch {}
+        };
+        if (!postcheck.passed) {
+          updatePinnedMeta({pinnedCommentText: pinnedComment, pinnedCommentStatus: 'skipped', pinnedCommentError: '发布后检查待核查，已跳过自动置顶留言。', pinnedCommentAt: stamp()});
+        } else if (postcheck.pendingApproval || method === 'pending-approval-published') {
+          updatePinnedMeta({pinnedCommentText: pinnedComment, pinnedCommentStatus: 'skipped_pending_approval', pinnedCommentError: '帖文正在等待小组管理员审核，暂无法自动置顶留言。', pinnedCommentAt: stamp()});
+        } else {
+          try {
+            const pinRes = await commentAndPinOnPostInBrowser({
+              page,
+              link,
+              commentText: pinnedComment,
+              isGroup: Boolean(postedJob.target && postedJob.target !== '@page'),
+              initialDelayMs: launchContext ? 0 : 4500,
+              task,
+              step,
+              logger,
+              sleep,
+            });
+            const status = !pinRes?.ok ? 'failed' : pinRes.pinned ? 'done' : 'commented_not_pinned';
+            updatePinnedMeta({
+              pinnedCommentText: pinnedComment,
+              pinnedCommentStatus: status,
+              pinnedCommentError: status === 'done' ? '' : String(pinRes?.error || pinRes?.message || ''),
+              pinnedCommentAt: stamp(),
+            });
+            logger?.info('发布后自动置顶留言结果', JSON.stringify({taskId: task.id, jobId: id, link, status, pinned: !!pinRes?.pinned, commented: !!pinRes?.commented, message: pinRes?.message || pinRes?.error || ''}));
+          } catch (pinErr) {
+            if (pinErr instanceof TaskCanceled) throw pinErr;
+            const errMsg = safeError(pinErr).slice(0, 260);
+            updatePinnedMeta({pinnedCommentText: pinnedComment, pinnedCommentStatus: 'failed', pinnedCommentError: errMsg, pinnedCommentAt: stamp()});
+            logger?.warn('发布后自动置顶留言失败（不影响已发布帖文）', JSON.stringify({taskId: task.id, jobId: id, link, error: errMsg}));
+          }
+        }
+      }
+    }
     // V8.1.11 (P1-1): 发布后专页/小组显示检查 —— 在目标小组与专页
     // 首页里找刚发的帖文。显示检查只记警告/提示, 绝不推翻上面的
     // postcheck 结论、不改任务终态。结果并入逐项清单 (见
@@ -8392,6 +8444,57 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     return ok;
   }
 
+  // V8.1.73: 改帖任务结束后的专用自动关闭浏览器逻辑（同账号有草稿/其他任务/非FB用户页时只关本任务标签页）。
+  async function maybeClosePostEditBrowser(task) {
+    const accountId = task.accountId;
+    if (!accountId) return false;
+    const context = contexts.get(accountId);
+    if (!context || isContextClosed(context)) {
+      if (context) { contexts.delete(accountId); accountSessionState.delete(accountId); purgeRegistryForAccount(accountId); }
+      task.autoClosedBrowser = false;
+      task.autoCloseDecision = {close: false, reason: 'no-context', closePages: [], keepReason: '账号浏览器已不存在。', browserReleaseResult: 'no-context'};
+      return false;
+    }
+    const classification = classifyContextPages(context, task);
+    if (!classification) return false;
+    let decision;
+    if (hasDraft(accountId)) decision = {close: false, reason: 'needs-review', closePages: [...classification.ownPages], keepReason: '同账号有待核查草稿，保留浏览器；仅关闭改帖标签页。'};
+    else if (queue.status().runningTasks.some(t => t.taskId !== task.id && (t.accountIds || []).includes(accountId))) decision = {close: false, reason: 'other-running-task', closePages: [...classification.ownPages], keepReason: '同账号还有其他正在运行的任务，保留浏览器；仅关闭改帖标签页。'};
+    else decision = decideClosePages(classification);
+    task.autoCloseDecision = {close: decision.close, reason: decision.reason, closePages: (decision.closePages || []).map(pageUrlOf), keepReason: decision.keepReason, browserReleaseResult: decision.close ? 'closing' : 'kept:' + String(decision.reason || 'unknown')};
+    if (!decision.close) {
+      if (decision.closePages.length) await closeTaskPages(decision.closePages, {task, accountId, phase: 'auto-close-edit-post-browser'});
+      task.autoClosedBrowser = false;
+      logger?.info('改帖后保留浏览器', JSON.stringify({taskId: task.id, accountId, editId: task.editId, reason: decision.reason, keepReason: decision.keepReason, sourceFile: 'src/main/browser.cjs', sourceFunction: 'maybeClosePostEditBrowser'}));
+      return false;
+    }
+    const ok = await applyCloseDecision(task, accountId, context, decision, {phase: 'auto-close-edit-post-browser', failureEvent: '改帖后关闭浏览器失败'});
+    if (ok) logger?.info('改帖完成后自动关闭浏览器', JSON.stringify({taskId: task.id, accountId, editId: task.editId}));
+    return ok;
+  }
+
+  // V8.1.73: 改帖前现场读取当前帖文页的点赞/评论/分享快照（不影响改帖主流程）。
+  async function readPostMetricsOnCurrentPage(page, link) {
+    let metrics = null;
+    try {
+      const scan = await page.evaluate(articleScan);
+      const selection = chooseArticle(link, page.url(), scan);
+      metrics = extractMetrics(selection.article.labels);
+    } catch {}
+    if (!metrics || ['likes', 'comments', 'shares'].some(k => metrics[k] == null)) {
+      try {
+        const html = await page.content();
+        const extra = extractPartialMetrics(html, link);
+        const base = metrics || {likes: null, comments: null, shares: null};
+        for (const k of ['likes', 'comments', 'shares']) if (base[k] == null && extra[k] != null) base[k] = extra[k];
+        metrics = base;
+      } catch {}
+    }
+    if (!metrics) return null;
+    const snap = normalizeMetricsSnapshot({likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, capturedAt: stamp(), source: '改帖前现场采集'});
+    return (snap.likes != null || snap.comments != null || snap.shares != null) ? snap : null;
+  }
+
   // ---- V8.1.30: 个人号养号中心浏览器执行引擎（浏览养号 + 个人身份发帖） ----
   function updateNurtureStat(accountId, delta = {}) {
     if (!accountId) return;
@@ -9102,6 +9205,113 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           }
         }
       }
+      else if (task.type === 'edit-post') {
+        const s0 = state();
+        const editRow = (s0.postEdits || []).find(e => e.id === task.editId);
+        if (!editRow) throw new UserActionError('找不到对应的改帖任务。', 'failed');
+        const rec = (s0.records || []).find(r => r.id === editRow.recordId);
+        if (!rec || !rec.link) throw new UserActionError('原发布记录不存在或缺少链接。', 'failed');
+        const pageEntity = (s0.pages || []).find(p => p.id === editRow.pageId) || { id: editRow.pageId, name: editRow.pageId };
+        const loginRes = await loginOne(task, task.accountId);
+        if (!loginRes.verified) {
+          const msg = loginRes.message || '账号尚未验证登录，无法改帖。';
+          store.update('改帖等待登录', s => {
+            const row = (s.postEdits || []).find(e => e.id === editRow.id);
+            if (row) { row.status = 'failed'; row.error = msg; }
+          });
+          change(task, { status: 'needs_user', completed: 1, message: msg });
+        } else {
+          const a = account(task.accountId);
+          const { context, page } = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'edit-post' });
+          let editOk = false;
+          try {
+            const res = await editFacebookPostInBrowser({
+              page,
+              context,
+              link: rec.link,
+              newCaption: editRow.newCaption,
+              pageEntity,
+              account: a,
+              ensurePageIdentity,
+              identityCookieId,
+              readLiveMetrics: readPostMetricsOnCurrentPage,
+              captionsMatch,
+              task,
+              step,
+              logger,
+              sleep,
+            });
+            editOk = true;
+            const executedAt = res.executedAt || stamp();
+            store.update('记录改帖成功与改前数据快照', s => {
+              const row = (s.postEdits || []).find(e => e.id === editRow.id);
+              const targetRec = (s.records || []).find(r => r.id === editRow.recordId);
+              const fallbackSnap = normalizeMetricsSnapshot({
+                likes: targetRec?.likes ?? row?.beforeMetrics?.likes,
+                comments: targetRec?.comments ?? row?.beforeMetrics?.comments,
+                shares: targetRec?.shares ?? row?.beforeMetrics?.shares,
+                capturedAt: targetRec?.captured || row?.beforeMetrics?.capturedAt || '',
+                source: targetRec?.captured ? '改前已有采集' : '',
+              });
+              const live = res.beforeMetrics || null;
+              const mergedBefore = normalizeMetricsSnapshot({
+                likes: live?.likes ?? fallbackSnap.likes,
+                comments: live?.comments ?? fallbackSnap.comments,
+                shares: live?.shares ?? fallbackSnap.shares,
+                capturedAt: live?.capturedAt || fallbackSnap.capturedAt || executedAt,
+                source: live ? '改帖前现场采集' : fallbackSnap.source,
+              });
+              if (row) {
+                row.status = 'succeeded';
+                row.executedAt = executedAt;
+                row.beforeMetrics = mergedBefore;
+                row.error = '';
+                row.accountId = a.id;
+                row.accountName = a.name || a.email || a.id;
+              }
+              if (targetRec) {
+                targetRec.currentCaption = editRow.newCaption;
+                targetRec.lastEditedAt = executedAt;
+                if (live && (live.likes != null || live.comments != null || live.shares != null)) {
+                  const snapEntry = {
+                    captured: live.capturedAt || executedAt,
+                    source: '改帖前现场采集',
+                    likes: live.likes ?? targetRec.likes ?? null,
+                    comments: live.comments ?? targetRec.comments ?? null,
+                    shares: live.shares ?? targetRec.shares ?? null,
+                  };
+                  if (!Array.isArray(targetRec.history)) targetRec.history = [];
+                  targetRec.history.push(snapEntry);
+                  targetRec.history = targetRec.history.slice(-1000);
+                  targetRec.likes = snapEntry.likes;
+                  targetRec.comments = snapEntry.comments;
+                  targetRec.shares = snapEntry.shares;
+                  targetRec.captured = snapEntry.captured;
+                }
+              }
+            });
+            task.postEditResult = res;
+            change(task, { status: 'succeeded', completed: 1, message: res.unchanged ? '文案与原帖一致，已确认无需改动' : '改帖成功，已保存改前数据与改帖记录', results: [{ editId: editRow.id, status: 'succeeded', link: rec.link }] });
+          } catch (editErr) {
+            if (editErr instanceof TaskCanceled) {
+              store.update('取消改帖任务', s => {
+                const row = (s.postEdits || []).find(e => e.id === editRow.id);
+                if (row && row.status === 'running') { row.status = 'canceled'; row.error = '已手动取消。'; }
+              });
+              throw editErr;
+            }
+            const errMsg = safeError(editErr).slice(0, 300);
+            store.update('记录改帖失败', s => {
+              const row = (s.postEdits || []).find(e => e.id === editRow.id);
+              if (row) { row.status = 'failed'; row.error = errMsg; }
+            });
+            change(task, { status: 'failed', completed: 1, message: '改帖失败：' + errMsg });
+          } finally {
+            await step(task, page, editOk ? '改帖完成，正在自动关闭浏览器…' : '改帖结束，正在自动关闭浏览器…').catch(() => {});
+            await maybeClosePostEditBrowser(task).catch(() => {});
+          }
+        }
+      }
       else if (task.type === 'publish') {
         await preparePost(task, task.jobId, task.submit);
         // V8.1.11 (P0-3/P0-4): 关闭浏览器也是一个记账阶段, 与
@@ -9235,7 +9445,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const released = queue.release(entry.taskId);
           logger?.info('浏览器任务释放并发名额', JSON.stringify({taskId: entry.taskId, released, running: queue.status().running, waiting: queue.status().waiting, sourceFile: 'src/main/browser.cjs', sourceFunction: 'pump'}));
           pump();
-          if (['publish', 'nurture-browse', 'nurture-post', 'create-page', 'recheck-link'].includes(task.type) && typeof onTaskDone === 'function') {
+          if (['publish', 'nurture-browse', 'nurture-post', 'create-page', 'edit-post', 'recheck-link'].includes(task.type) && typeof onTaskDone === 'function') {
             try { onTaskDone(task); } catch {}
           }
         });
@@ -9258,6 +9468,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     const duplicate = [...tasks.values()].find(t => RUNNING.has(t.status) && t.type === type && (
       (['publish','recover-link','recheck-link'].includes(type) && t.jobId === details.jobId) ||
       (type === 'create-page' && details.createJobId && t.createJobId === details.createJobId) ||
+      (type === 'edit-post' && details.editId && t.editId === details.editId) ||
       (type === 'nurture-post' && t.nurtureJobId === details.nurtureJobId) ||
       (['login','capture-avatar','list-identities','nurture-browse'].includes(type) && t.accountId === accountId)));
     if (duplicate) return {taskId: duplicate.id, alreadyQueued: true};
@@ -9297,6 +9508,17 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       }
       const createJobId = String(spec?.createJobId || '').trim() || ('pgcreate_' + crypto.randomUUID());
       return submit('create-page', id, { createJobId, pageSpec: { name: String(spec?.name || '').trim(), category: String(spec?.category || '').trim(), bio: String(spec?.bio || '').trim(), avatarUrl: String(spec?.avatarUrl || '').trim(), coverUrl: String(spec?.coverUrl || '').trim() } });
+    },
+    editPost(editId, { accountId = '' } = {}) {
+      const s = state();
+      const row = (s.postEdits || []).find(e => e.id === editId);
+      if (!row) throw new UserActionError('改帖记录不存在。');
+      const aid = String(accountId || row.accountId || '').trim();
+      const a = account(aid);
+      if (a.cooldown === true || a.status === 'account_restricted' || a.status === 'disabled' || a.status === 'banned') {
+        throw new UserActionError(`账号“${a.name || a.id}”处于受限冷却期，不会自动改帖；请先恢复账号或改选其他账号。`);
+      }
+      return submit('edit-post', aid, { editId: row.id, recordId: row.recordId, pageId: row.pageId, link: row.link });
     },
     // V8.1.30 / V8.1.32: 个人号养号中心专用浏览器任务入口（自动跳过受限冷却期账号）
     nurtureAccount(id, options = {}) {

@@ -28,6 +28,7 @@ const {normalizeZoomFactor, stepZoomFactor} = require('./zoom.cjs');
 const schedulerPanel = require('./scheduler-panel.cjs');
 const {createNurtureScheduler, parseNurturePostsImport, pickRandomNurturePost, normalizeNurtureState} = require('./nurture.cjs');
 const {createSheetAutomation, pageCreateTemplateCSV, autoPostTemplateCSV} = require('./sheet-automation.cjs');
+const {createPostEditScheduler} = require('./post-edits.cjs');
 const {planBatchPosts, planOwnPostsBatch} = require('./batch-post.cjs');
 const {summarizeBatch, buildReceiptRows, BUCKET_LABELS} = require('./batch-summary.cjs');
 const {createUpdater, verifyAllowedGitHubUrl} = require('./updater.cjs');
@@ -62,7 +63,7 @@ app.setAppUserModelId('com.musepublish.desktop.v7');
 if(argv.includes('--muse-headless')){app.commandLine.appendSwitch('ozone-platform','headless');app.disableHardwareAcceleration();}
 protocol.registerSchemesAsPrivileged([{scheme:'muse',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const dataDir=path.join(userData,'data');
-let vault,store,domain,media,google,ai,browser,scheduler,nurtureScheduler,sheetAutomation,backups,imageTools,updater,mainWindow,pickerWindow,closing=false,restoring=false,changeTimer,autoUpdateTimer=null,autoUpdateInterval=null,fatalShowing=false,tray=null,sleepBlockerId=null,trayTimer=null;
+let vault,store,domain,media,google,ai,browser,scheduler,nurtureScheduler,sheetAutomation,postEditScheduler,backups,imageTools,updater,mainWindow,pickerWindow,closing=false,restoring=false,changeTimer,autoUpdateTimer=null,autoUpdateInterval=null,fatalShowing=false,tray=null,sleepBlockerId=null,trayTimer=null;
 const AUTO_UPDATE_INITIAL_DELAY_MS=5000;
 const AUTO_UPDATE_POLL_INTERVAL_MS=30*60*1000;
 const operations=new Set();
@@ -419,6 +420,11 @@ async function dispatch(method,p){
     case 'groups:manage':return domain.manageGroup(p||{});
     case 'entities:assign-group':return domain.assignGroup(p||{});
     case 'posts:set-flags':return domain.setPostFlags(p||{});
+    case 'posts:set-pinned-comment':return domain.setPostPinnedComment(p||{});
+    case 'post-edits:create':return postEditScheduler.createEdits(p||{});
+    case 'post-edits:cancel':return postEditScheduler.cancelEdit(p.id);
+    case 'post-edits:run-now':return postEditScheduler.runNow(p.id);
+    case 'post-edits:delete':return postEditScheduler.deleteEdit(p.id);
     case 'import:preview':{
       assertKind(p.kind);
       const skipLogged=p.skipLogged!==false;
@@ -1223,7 +1229,7 @@ async function runSmoke(win){
   }catch(error){report.error=safeMessage(error);atomicWriteFile(smokeReport,Buffer.from(JSON.stringify(report,null,2)));logger.error('smoke failure',error);await shutdown(1);}
 }
 async function shutdown(code=0){
-  if(closing)return;closing=true;clearTimeout(changeTimer);clearTimeout(autoUpdateTimer);autoUpdateTimer=null;if(autoUpdateInterval){clearInterval(autoUpdateInterval);autoUpdateInterval=null;}updater?.close();scheduler?.close();nurtureScheduler?.close();sheetAutomation?.close();
+  if(closing)return;closing=true;clearTimeout(changeTimer);clearTimeout(autoUpdateTimer);autoUpdateTimer=null;if(autoUpdateInterval){clearInterval(autoUpdateInterval);autoUpdateInterval=null;}updater?.close();scheduler?.close();nurtureScheduler?.close();sheetAutomation?.close();postEditScheduler?.close();
   if(trayTimer){clearInterval(trayTimer);trayTimer=null;}
   try{if(tray&&!tray.isDestroyed())tray.destroy();}catch(error){logger.error('shutdown tray',error);}
   tray=null;
@@ -1261,7 +1267,7 @@ else{
     const catalog=JSON.parse(fs.readFileSync(path.join(app.getAppPath(),'assets','background_catalog.json'),'utf8'));
     media=new MediaService({store,dataDir,google,vault,imageTools,emit:notify,catalog});
     registerProtocol({protocol,appPath:app.getAppPath(),media});
-    ai=new AIService({store,vault});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{scheduler.tick().catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{nurtureScheduler.tick().catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{sheetAutomation.onBrowserTaskDone(task).catch(()=>{});});}});scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
+    ai=new AIService({store,vault});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{scheduler.tick().catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{nurtureScheduler.tick().catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{sheetAutomation.onBrowserTaskDone(task).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{postEditScheduler.onBrowserTaskDone(task).catch(()=>{});});}});scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});postEditScheduler=createPostEditScheduler({store,browser,emit:notify,logger,rankHealthy:domainModule.rankHealthyAccountsForPage,intervalMs:5000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
     const defaultUpdateRepo=(()=>{try{const pkg=JSON.parse(fs.readFileSync(path.join(app.getAppPath(),'package.json'),'utf8'));return String(pkg?.nexoraUpdate?.repo||'').trim();}catch{return '';}})();
     updater=createUpdater({
       currentVersion:app.getVersion(),
@@ -1287,7 +1293,7 @@ else{
     };
     // V8.1.7: 休眠恢复后重新核对未执行的定时任务（tick 内另有 >60 秒
     // 间隔检测兜底；这里是系统事件，恢复后立即 tick 一次，不等下一轮）。
-    try { powerMonitor.on('resume', () => { logger.info('scheduler', '电脑从休眠恢复，重新核对未执行的定时任务'); if (scheduler && typeof scheduler.tick === 'function') void scheduler.tick().catch(error => logger.error('scheduler resume', error)); if (sheetAutomation && typeof sheetAutomation.tick === 'function') void sheetAutomation.tick().catch(error => logger.error('sheetAutomation resume', error)); if (!smoke && app.isPackaged && process.env.MUSE_DISABLE_AUTO_UPDATE !== '1') { const lastCheckedAt = Date.parse(updater?.getState?.()?.checkedAt || ''); if (!Number.isFinite(lastCheckedAt) || Date.now() - lastCheckedAt >= AUTO_UPDATE_POLL_INTERVAL_MS) { const t = setTimeout(triggerAutoUpdateCheck, 8000); t.unref?.(); } } }); powerMonitor.on('suspend', () => { logger.info('scheduler', '电脑即将进入休眠，定时任务在休眠期间无法执行'); }); } catch (error) { logger.error('power monitor', error); }
+    try { powerMonitor.on('resume', () => { logger.info('scheduler', '电脑从休眠恢复，重新核对未执行的定时任务'); if (scheduler && typeof scheduler.tick === 'function') void scheduler.tick().catch(error => logger.error('scheduler resume', error)); if (sheetAutomation && typeof sheetAutomation.tick === 'function') void sheetAutomation.tick().catch(error => logger.error('sheetAutomation resume', error)); if (postEditScheduler && typeof postEditScheduler.tick === 'function') void postEditScheduler.tick().catch(error => logger.error('postEditScheduler resume', error)); if (!smoke && app.isPackaged && process.env.MUSE_DISABLE_AUTO_UPDATE !== '1') { const lastCheckedAt = Date.parse(updater?.getState?.()?.checkedAt || ''); if (!Number.isFinite(lastCheckedAt) || Date.now() - lastCheckedAt >= AUTO_UPDATE_POLL_INTERVAL_MS) { const t = setTimeout(triggerAutoUpdateCheck, 8000); t.unref?.(); } } }); powerMonitor.on('suspend', () => { logger.info('scheduler', '电脑即将进入休眠，定时任务在休眠期间无法执行'); }); } catch (error) { logger.error('power monitor', error); }
     // V8.1.7: 每次工作区变化都重新评估托盘菜单与防休眠持有（store.update
     // 是同步触发的监听，托盘因此实时反映调度器状态；渲染进程的
     // bootstrap 5 秒刷新另外负责状态面板）。

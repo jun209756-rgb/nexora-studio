@@ -27,7 +27,7 @@ function makeMemStore(initial) {
 }
 
 test('V8.1.44: package version is 8.1.44', () => {
-  assert.equal(pkg.version, '8.1.72');
+  assert.equal(pkg.version, '8.1.73');
 });
 
 test('V8.1.44: domain.reorderGroups supports full reorder and filtered subset in-place reorder without losing hidden groups', () => {

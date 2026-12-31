@@ -23,8 +23,9 @@ const {clampPreflightPageLoadWaitMs, clampPreflightContentWaitMs, clampPreflight
 const {clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
 const {normalizeNurtureState, normalizeNurtureSettings, normalizeNurturePost, normalizeNurtureJob, planNurtureBulkSchedule, countAccountJobsOnDate, countPostTotalUses, zonedClockParts, NURTURE_JOB_STATUSES} = require('./nurture.cjs');
 const {normalizeSheetAutomationState} = require('./sheet-automation.cjs');
+const {normalizePostEdit} = require('./post-edit-summary.cjs');
 const {normalizeUpdateRepo} = require('./updater.cjs');
-const LISTS = ['pages','groups','accounts','posts','pools','bindings','jobs','records','backgrounds','media','logs','analyses','batches'];
+const LISTS = ['pages','groups','accounts','posts','pools','bindings','jobs','records','backgrounds','media','logs','analyses','batches','postEdits'];
 const ENTITY_KINDS = ['pages','groups','accounts','posts','backgrounds'];
 const JOB_STATUSES = new Set(['draft','queued','armed','waiting_interval','running','awaiting_review','needs_review','rechecking','posted','paused','canceled','failed','awaiting_manual']);
 // V8.1.7 状态机 (见 scheduler.cjs 头注):
@@ -38,7 +39,7 @@ const JOB_STATUSES = new Set(['draft','queued','armed','waiting_interval','runni
 //   running / awaiting_review / rechecking / posted / paused /
 //   needs_review / failed / canceled 语义不变。
 // 合法转移见 scheduler.cjs 的 JOB_TRANSITIONS。
-const SETTINGS = new Set(['timezone','collector','geminiModel','groqModel','graphVersion','aiLabel','defaultFbAiLabel','defaultWhatsappButton','aiVisionSendScreenshot','aiVisionBlockSensitivePages','keyRotationDays','autoCheckUpdates','updateRepo','driveFolder','browserPath','publishIntervalMinutes','defaultPageIntervalMinutes','defaultScheduleDelayMs','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost','warmUpDurationMs','backgroundCollect','zoomFactor','uiScale','groupsViewMode','accountsViewMode','poolsViewMode','customGroups','maxBrowsers','autoCloseBrowserAfterPost','autoCloseBrowserAfterDiagnostics','humanLikeSession','preflightPageLoadWaitMs','preflightContentWaitMs','preflightContentCheckCount','preflightHomeCheckWaitMs','preflightPageCheckWaitMs','preflightGroupCheckWaitMs','preflightManualPreviewMs','postPublishCheckWaitMs','postPublishDisplayCheckWaitMs','postPublishManualViewMs','schedulerEnabled','overdueMaxMinutes','overduePolicy','failedJobRetryEnabled','failedJobRetryDelayMinutes','failedJobMaxRetries','minimizeToTray','closeToTray','openAtLogin','preventSleepWhenPending','autoCloseSweepStrayTabs']);
+const SETTINGS = new Set(['timezone','collector','geminiModel','groqModel','graphVersion','aiLabel','defaultFbAiLabel','defaultWhatsappButton','aiVisionSendScreenshot','aiVisionBlockSensitivePages','keyRotationDays','autoCheckUpdates','updateRepo','driveFolder','browserPath','publishIntervalMinutes','defaultPageIntervalMinutes','defaultScheduleDelayMs','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost','warmUpDurationMs','backgroundCollect','zoomFactor','uiScale','groupsViewMode','accountsViewMode','poolsViewMode','postsViewMode','customGroups','maxBrowsers','autoCloseBrowserAfterPost','autoCloseBrowserAfterDiagnostics','humanLikeSession','preflightPageLoadWaitMs','preflightContentWaitMs','preflightContentCheckCount','preflightHomeCheckWaitMs','preflightPageCheckWaitMs','preflightGroupCheckWaitMs','preflightManualPreviewMs','postPublishCheckWaitMs','postPublishDisplayCheckWaitMs','postPublishManualViewMs','schedulerEnabled','overdueMaxMinutes','overduePolicy','failedJobRetryEnabled','failedJobRetryDelayMinutes','failedJobMaxRetries','minimizeToTray','closeToTray','openAtLogin','preventSleepWhenPending','autoCloseSweepStrayTabs']);
 // V8.1.12 B 路：backgroundCollect 已废弃（采集只走账号浏览器，不再
 // 读这个键）。稳妥起见仍留在 SETTINGS 里：旧库里的存量值能正常加载，
 // settings:save 收到旧键也不报错；只是不再有任何代码读它，新库
@@ -415,6 +416,8 @@ function validateState(s) {
   for(const row of s.media) if(!HASH.test(row.id)||!/^[-A-Za-z0-9_.]+$/.test(row.file||'')||row.file==='.'||row.file==='..'||!Number.isSafeInteger(row.size)||row.size<0)throw new Error('本地媒体索引无效。');
   s.nurture = normalizeNurtureState(s.nurture, {accountIds: s.accounts.map(a => a.id), groupIds: s.groups.map(g => g.id)});
   s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
+  if (!Array.isArray(s.postEdits)) s.postEdits = [];
+  else s.postEdits = s.postEdits.filter(e => e && typeof e === 'object' && e.id).map(normalizePostEdit);
   try { new Intl.DateTimeFormat('en',{timeZone:s.settings.timezone}); } catch { throw new Error('时区无效，请使用 Europe/Athens 等时区名称。'); }
   return s;
 }
@@ -572,9 +575,10 @@ function prepareEntity(kind,input,existing,settings=null) {
   if(kind==='groups'&&!text(input.id)&&!text(row.id)&&input.url){const m=String(input.url).match(/\/groups\/(\d{1,30})(?:[\/?#]|$)/);if(m)input={...input,id:m[1]};}
   row.id=identifier(input.id||row.id||(prefix?uid(prefix):''));
   if(kind==='posts') {
-    for(const field of ['foreign','zh','guideNo','promo','bgId','drive','cover','note'])if(input[field]!==undefined)row[field]=field==='foreign'||field==='zh'?String(input[field]):text(input[field]);
-    for(const field of ['foreign','zh','guideNo','promo','bgId','drive','cover','note'])row[field]??='';
+    for(const field of ['foreign','zh','guideNo','promo','bgId','drive','cover','note','pinnedComment'])if(input[field]!==undefined)row[field]=['foreign','zh','pinnedComment'].includes(field)?String(input[field]):text(input[field]);
+    for(const field of ['foreign','zh','guideNo','promo','bgId','drive','cover','note','pinnedComment'])row[field]??='';
     row.note=text(row.note).slice(0,300);
+    row.pinnedComment=String(row.pinnedComment||'').replace(/\r\n/g,'\n').trim().slice(0,4000);
     // 背景样式 ID 一律按字符串保存 (长数字 ID 用数字存会丢精度)。
     if(row.bgId!==''&&row.bgId!=null)row.bgId=String(row.bgId);
     // V8.1.10/V8.1.20 发布模式: 支持表格中文/英文类型名 (如 Reels/视频/图文/文字贴/合成图)
@@ -1591,7 +1595,7 @@ function createDomain(store) {
           const bgMethod=isBg?((colorBgPublishMethod==='color-bg-manual'||mode==='review')?'color-bg-manual':'color-bg-direct'):'';
           const jobStatus=asDraft?'draft':(bgMethod==='color-bg-manual'?'awaiting_manual':'armed');
           jobs.push({id:uid('job'),page:item.page,post:item.post,target:item.target,account:uniqueAccounts[0],accounts:uniqueAccounts,time:(item.time&&Number.isFinite(Date.parse(item.time))?new Date(item.time).toISOString():slot.time),intervalMinutes:clampDefaultPageIntervalMinutes(interval),autoDelayed:slot.autoDelayed,autoDelayReason:slot.autoDelayReason,mode,status:jobStatus,armedAt:jobStatus==='armed'?now():'',startedAt:'',finishedAt:'',publishedAt:'',delayReason:'',delayUntil:'',phase:'',intervalBaseAt:'',browserCloseResult:'',preflightDurationMs:null,postcheckDurationMs:null,postcheckPassed:null,postcheckError:'',caption:jobCaption,publishCaptionWithComposite:pubMode==='local_composite'?publishCaption:true,assetDrive:pubMode==='local_composite'?'':post.drive,assetMedia:assetId,assetMediaIds,assetThumbMedia:(legacyIgnored&&post.origThumbMedia)||post.thumbMedia||'',assetCover:post.coverMedia||'',assetCoverSource:post.cover||'',assetMime:mime,assetComposite:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeSha256:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeWidth:pubMode==='local_composite'?(post.compositeMeta?.width||''):'' ,assetCompositeHeight:pubMode==='local_composite'?(post.compositeMeta?.height||''):'' ,assetKind:pubMode==='local_composite'?'composite':(post.mediaId?'original':'text'),assetZh:post.zh,bgId:(isBg||pubMode==='local_composite')?post.bgId:'',promo:post.promo,error:'',created:now(),
-            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,...(allowRepeat?{allowRepeat:true}:{}),...(batch&&batch.id?{batchId:String(batch.id),batchLabel:String(batch.label||'').slice(0,60)}:{})});
+            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,pinnedComment:String(post.pinnedComment||'').trim().slice(0,4000),...(allowRepeat?{allowRepeat:true}:{}),...(batch&&batch.id?{batchId:String(batch.id),batchLabel:String(batch.label||'').slice(0,60)}:{})});
         }
         s.jobs.push(...jobs);
         if(batch&&batch.id){
@@ -1903,6 +1907,17 @@ function createDomain(store) {
         let updatedCount=0;
         for(const row of s.posts)if(applyAll||idSet.has(row.id)){Object.assign(row,clean);updatedCount++;}
         return {updatedCount,all:applyAll,...clean};
+      });
+    },
+    // V8.1.73: 帖文库直接设置/批量设置“置顶留言”（填内容即自动启用，清空即关闭）。
+    setPostPinnedComment({ids=[],pinnedComment=''}={}) {
+      const idSet=new Set((Array.isArray(ids)?ids:[ids]).map(x=>String(x||'').trim()).filter(Boolean));
+      if(!idSet.size)throw new Error('请先选择帖文。');
+      const clean=String(pinnedComment??'').replace(/\r\n/g,'\n').trim().slice(0,4000);
+      return mutate(clean?'更新帖文置顶留言':'清空帖文置顶留言',s=>{
+        let updatedCount=0;
+        for(const row of s.posts)if(idSet.has(row.id)){row.pinnedComment=clean;updatedCount++;}
+        return {updatedCount,pinnedComment:clean};
       });
     },
     // ---- V8.1.30: 个人号养号中心（独立数据域 state.nurture，与专页发帖互不干扰） ----

@@ -28,6 +28,7 @@ const NURTURE_POST_IMPORT_HEADERS = [
   '封面（Reels/视频可选）',
   'Google Drive 素材链接',
   '帖文类型（可选）',
+  '置顶留言（可选）',
   '备注（可选）',
   '导入日志',
 ];
@@ -499,6 +500,7 @@ const NURTURE_POST_HEADER_MAP = {
   cover: ['封面', '封面链接', '封面图', '封面图片', 'Reels封面', '视频封面', 'cover', 'coverUrl', 'coverImage', 'thumbnail'],
   drive: ['Google Drive素材链接', 'Google Drive素材', 'Google Drive链接', '谷歌网盘链接', '网盘链接', '素材链接', '图片链接', '视频链接', '图片/视频链接', '图片或视频', 'drive', 'driveUrl', 'videoUrl', 'media', 'image', 'video'],
   publishMode: ['帖文类型', '发布模式', '类型', '帖文模式', '发布类型', 'publishMode', 'mode', 'postType', 'type'],
+  pinnedComment: ['置顶留言', '置顶评论', '首评', '自动置顶留言', '自动评论', '留言置顶', '置頂留言', '釘選留言', 'pinnedComment', 'pinned_comment', 'firstComment'],
   note: ['备注', '说明', 'note', 'remark', 'memo'],
   fbAiLabel: ['AI标签', 'AI标签开关', 'Facebook AI标签', 'FB AI标签', '添加AI标签', 'fbAiLabel'],
   whatsappButton: ['WhatsApp按钮', 'WhatsApp', 'WhatsApp开关', '添加WhatsApp按钮', 'whatsappButton'],

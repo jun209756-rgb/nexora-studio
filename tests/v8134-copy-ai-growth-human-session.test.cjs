@@ -256,7 +256,7 @@ test('V8.1.34: nurture post import headers are 100% unified with Page post libra
   assert.deepEqual(NURTURE_POST_IMPORT_HEADERS, templates.posts.headers);
   const tsv = [
     templates.posts.headers.join('\t'),
-    '祈福\tBog vas čuva!\t上帝保佑\tG088\thttps://example.com\t\thttps://drive.google.com/file/d/1CoverId1234567890/view\thttps://drive.google.com/file/d/1VideoId1234567890/view\tReels\t测试备注\t',
+    '祈福\tBog vas čuva!\t上帝保佑\tG088\thttps://example.com\t\thttps://drive.google.com/file/d/1CoverId1234567890/view\thttps://drive.google.com/file/d/1VideoId1234567890/view\tReels\t\t测试备注\t',
   ].join('\n');
   const parsed = parseNurturePostsImport(tsv);
   assert.equal(parsed.rows.length, 1);
@@ -382,7 +382,7 @@ test('V8.1.34: human-like session keep-alive, randomized 2-5 burst rotation, sch
 
 test('V8.1.34: static IPC, UI copy/analytics/AI-schedule, humanLikeSession setting, and version 8.1.34 checks', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.72');
+  assert.equal(pkg.version, '8.1.73');
 
   const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.cjs'), 'utf8');
   const main = fs.readFileSync(path.join(ROOT, 'src/main/main.cjs'), 'utf8');

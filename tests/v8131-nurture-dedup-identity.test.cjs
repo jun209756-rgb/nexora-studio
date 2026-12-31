@@ -184,7 +184,7 @@ test('V8.1.31: Independent nurture account groups, 9-column nurture post import 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-v8131-nurture-caps-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
 
-  // 1. Exact 11-column import header unified with Page posts (templates.posts.headers)
+  // 1. Exact 12-column import header unified with Page posts (templates.posts.headers)
   assert.deepEqual(NURTURE_POST_IMPORT_HEADERS, [
     '分组（可选）',
     '引导语',
@@ -195,14 +195,15 @@ test('V8.1.31: Independent nurture account groups, 9-column nurture post import 
     '封面（Reels/视频可选）',
     'Google Drive 素材链接',
     '帖文类型（可选）',
+    '置顶留言（可选）',
     '备注（可选）',
     '导入日志',
   ]);
 
   const tsv = [
     NURTURE_POST_IMPORT_HEADERS.join('\t'),
-    '早安问候\tGood morning friends!\t大家早安\tG01\thttps://example.com/p1\t2742379619184665\t\t\t3 彩帖\t测试彩帖\tOK',
-    '日常风景\tPeaceful lake view.\t宁静湖景\tG02\t\t\t\thttps://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view\t2 图文帖\t带图\t',
+    '早安问候\tGood morning friends!\t大家早安\tG01\thttps://example.com/p1\t2742379619184665\t\t\t3 彩帖\t\t测试彩帖\tOK',
+    '日常风景\tPeaceful lake view.\t宁静湖景\tG02\t\t\t\thttps://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view\t2 图文帖\t\t带图\t',
   ].join('\n');
   const parsed = parseNurturePostsImport(tsv);
   assert.equal(parsed.rows.length, 2);

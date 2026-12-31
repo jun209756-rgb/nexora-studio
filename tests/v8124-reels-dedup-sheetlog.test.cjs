@@ -35,14 +35,14 @@ test('V8.1.24: 安排发布时间新增 4–8 小时后', () => {
   for (const label of ['4小时后', '5小时后', '6小时后', '7小时后', '8小时后']) assert.ok(pub.includes(label), label);
 });
 
-test('V8.1.24: 每个板块表头最后一列均为“导入日志”（帖文库在 K 列），并记录行号生成日志', () => {
+test('V8.1.24: 每个板块表头最后一列均为“导入日志”（帖文库在 L 列），并记录行号生成日志', () => {
   for (const kind of ['pages', 'groups', 'accounts', 'posts', 'backgrounds']) {
     assert.equal(templates[kind].headers.at(-1), IMPORT_LOG_HEADER, kind + ' 最后一列必须是导入日志');
   }
-  // 帖文库模板 A–J 共 10 数据列 + 第 11 列（索引 10 = K 列）为“导入日志”
-  assert.equal(columnLetter(templates.posts.headers.indexOf(IMPORT_LOG_HEADER)), 'K');
+  // 帖文库模板 A–K 共 11 数据列（J 置顶留言、K 备注）+ 第 12 列（索引 11 = L 列）为“导入日志”
+  assert.equal(columnLetter(templates.posts.headers.indexOf(IMPORT_LOG_HEADER)), 'L');
   assert.equal(columnLetter(0), 'A'); assert.equal(columnLetter(25), 'Z'); assert.equal(columnLetter(26), 'AA');
-  const csv = [templates.posts.headers.join(','), 'G,Hello,,,,,,,,,', ',,,,,,,,,,', 'G,World,,,,,,,,,', ',,,,,,,,,,✅ 残留日志'].join('\r\n');
+  const csv = [templates.posts.headers.join(','), 'G,Hello,,,,,,,,,,', ',,,,,,,,,,,', 'G,World,,,,,,,,,,', ',,,,,,,,,,,✅ 残留日志'].join('\r\n');
   const parsed = parseImport('posts', csv);
   assert.deepEqual(parsed.errors, [], '只残留导入日志的空行应自动跳过');
   assert.deepEqual(parsed.rowSheetRows, [2, 4]);
@@ -53,7 +53,7 @@ test('V8.1.24: 每个板块表头最后一列均为“导入日志”（帖文�
   assert.match(entries[1].message, /^🔄 已更新 /);
   assert.equal(IMPORT_LOG_HEADER, '导入日志');
   // 表格里已有“导入日志”列时，重新导入会忽略它
-  const again = parseImport('posts', [templates.posts.headers.join(','), 'G,Hello,,,,,,,,,✅ 已导入'].join('\r\n'));
+  const again = parseImport('posts', [templates.posts.headers.join(','), 'G,Hello,,,,,,,,,,✅ 已导入'].join('\r\n'));
   assert.deepEqual(again.errors, []);
   assert.equal(again.rows[0].foreign, 'Hello');
 });

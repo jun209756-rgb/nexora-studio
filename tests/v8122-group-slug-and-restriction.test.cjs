@@ -77,11 +77,11 @@ test('V8.1.22: 识别账号受限 / 封禁页面', () => {
   assert.equal(detectAccountRestriction('https://www.facebook.com/checkpoint/block/', '确认你的身份').restricted, false, '可人工解除的检查点不当成封号');
 });
 
-test('V8.1.22: 帖文库模板表头顺序与截图 1 一致，且可任意拖动列顺序（K 列为导入日志）', () => {
-  assert.deepEqual(templates.posts.headers, ['分组（可选）','引导语','中文引导语（参考，不发布）','引导语编号','推广链接','背景图ID','封面（Reels/视频可选）','Google Drive 素材链接','帖文类型（可选）','备注（可选）','导入日志']);
+test('V8.1.22: 帖文库模板表头顺序与表格一致，且可任意拖动列顺序（J 置顶留言 / K 备注 / L 导入日志）', () => {
+  assert.deepEqual(templates.posts.headers, ['分组（可选）','引导语','中文引导语（参考，不发布）','引导语编号','推广链接','背景图ID','封面（Reels/视频可选）','Google Drive 素材链接','帖文类型（可选）','置顶留言（可选）','备注（可选）','导入日志']);
   const forms = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'Forms.jsx'), 'utf8');
-  assert.ok(forms.includes("posts:['分组（可选）','引导语','中文引导语（参考，不发布）','引导语编号','推广链接','背景图ID','封面（Reels/视频可选）','Google Drive 素材链接','帖文类型（可选）','备注（可选）','导入日志']"));
-  const inOrder = templates.posts.headers.join(',') + '\n' + ['分组A','Hello world','你好','G1','','','','','文字贴','备注1',''].join(',');
+  assert.ok(forms.includes("posts:['分组（可选）','引导语','中文引导语（参考，不发布）','引导语编号','推广链接','背景图ID','封面（Reels/视频可选）','Google Drive 素材链接','帖文类型（可选）','置顶留言（可选）','备注（可选）','导入日志']"));
+  const inOrder = templates.posts.headers.join(',') + '\n' + ['分组A','Hello world','你好','G1','','','','','文字贴','','备注1',''].join(',');
   const shuffled = ['备注（可选）','帖文类型（可选）','引导语','分组（可选）'].join(',') + '\n' + ['备注1','文字贴','Hello world','分组A'].join(',');
   for (const csv of [inOrder, shuffled]) {
     const r = parseImport('posts', csv);
