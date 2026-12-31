@@ -14,6 +14,7 @@ const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFro
 const {createFacebookPageInBrowser} = require('./browser-page-create.cjs');
 const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser} = require('./browser-post-actions.cjs');
 const {normalizeMetricsSnapshot} = require('./post-edit-summary.cjs');
+const {evaluateAutoEditDecision} = require('./auto-edit-rules.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
 const {normalizeNurtureState, isInTimeWindows} = require('./nurture.cjs');
 const {runPreflightStages, checkPreflightContent, clampPreflightPageLoadWaitMs, clampPreflightContentWaitMs, clampPreflightContentCheckCount, clampPostPublishCheckWaitMs, DEFAULT_POST_PUBLISH_CHECK_WAIT_MS, waitForPageLoad, shouldKeepScrolling, PREFLIGHT_CONTENT_CHECK_MAX_ARTICLES, PREFLIGHT_MAX_BASELINE_SCROLLS, validateCompositeAsset, sniffImageMime, clampManualWaitMs, createManualWaiter, decidePostCheck, isLegalPhaseTransition, assessColorBgPreflight, FACEBOOK_HOME_URL, clampPrePublishStageWaitMs, clampPostPublishDisplayWaitMs, assessHomeCheck, assessPageHomeCheck, assessGroupCheck, assessPublishedDisplay, buildPostPublishCheckItems, pollCreateEntry, runManualBrowse} = require('./browser-preflight.cjs');
@@ -2307,13 +2308,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   // path. Never writes a missing field as 0.
   function saveCollected(id, original, metrics, extra = {}) {
     const complete = ['likes', 'comments', 'shares'].every(k => metrics[k] != null), captured = stamp();
-    const result = {recordId: id, status: complete ? 'succeeded' : 'partial', likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, captured, message: complete ? '三项互动已更新' : '已更新可读取的数据，未显示的字段保留未知', source: extra.source || 'Facebook 可见页面'};
+    const viewsVal = metrics.views != null && Number.isFinite(Number(metrics.views)) ? Math.trunc(Number(metrics.views)) : null;
+    const result = {recordId: id, status: complete ? 'succeeded' : 'partial', likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: viewsVal, captured, message: complete ? '三项互动已更新' : '已更新可读取的数据，未显示的字段保留未知', source: extra.source || 'Facebook 可见页面'};
     let written = false;
     store.update('采集互动数据', s => { const row = s.records.find(r => r.id === id && r.link === original.link); if (!row) return;
-      if (row.captured && !row.history?.length) row.history = [{time: row.captured, likes: row.likes ?? null, comments: row.comments ?? null, shares: row.shares ?? null, source: row.source || '原记录'}];
-      const snapshot = {time: captured, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, source: extra.source || 'Facebook 可见页面', approximate: metrics.approximate, evidence: metrics.evidence, matchMethod: extra.matchMethod};
+      if (row.captured && !row.history?.length) row.history = [{time: row.captured, likes: row.likes ?? null, comments: row.comments ?? null, shares: row.shares ?? null, views: row.views ?? null, source: row.source || '原记录'}];
+      const snapshot = {time: captured, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: viewsVal ?? (row.views ?? null), source: extra.source || 'Facebook 可见页面', approximate: metrics.approximate, evidence: metrics.evidence, matchMethod: extra.matchMethod};
       row.history = [...(row.history || []), snapshot];
-      Object.assign(row, {likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, captured, source: snapshot.source, metricApproximate: metrics.approximate, collectionMessage: result.message, collectStatus: result.status});
+      Object.assign(row, {likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, ...(viewsVal != null ? {views: viewsVal} : {}), captured, source: snapshot.source, metricApproximate: metrics.approximate, collectionMessage: result.message, collectStatus: result.status});
       if (extra.thumbMedia) row.thumbMedia = extra.thumbMedia;
       written = true;
     });
@@ -2441,7 +2443,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         }
         const html = await page.content();
         const extra = extractPartialMetrics(html, resolvedLink);
-        const hasAny = ['likes', 'comments', 'shares'].some(k => extra[k] != null);
+        const hasAny = ['likes', 'comments', 'shares', 'views'].some(k => extra[k] != null);
         if (!hasAny) return null;
         const isReelOrVideo = finId.type === 'video' || /\/(?:reel|reels|videos)\//i.test(finalUrl);
         const noDomArticles = !(scan?.articles?.length) && !scan?.hasFeed;
@@ -2454,6 +2456,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             likes: extra.likes ?? null,
             comments: extra.comments ?? null,
             shares: extra.shares ?? null,
+            views: extra.views ?? null,
             approximate: {},
             evidence: {htmlSource: [extra.source || 'page-html']},
             conflicts: [],
@@ -2507,12 +2510,12 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       // its own HTML with the in-page parser and fill in whatever
       // the DOM missed — never overwriting a value the DOM did read.
       // V8.1.12: 这是账号浏览器内的页面解析，不是匿名采集，保留。
-      if (!usedHtmlFallback && ['likes', 'comments', 'shares'].some(k => metrics[k] == null)) {
+      if (!usedHtmlFallback && ['likes', 'comments', 'shares', 'views'].some(k => metrics[k] == null)) {
         try {
           const html = await page.content();
           const extra = extractPartialMetrics(html, selection?.link || original.link);
           const merged = {};
-          for (const k of ['likes', 'comments', 'shares']) if (metrics[k] == null && extra[k] != null) merged[k] = extra[k];
+          for (const k of ['likes', 'comments', 'shares', 'views']) if (metrics[k] == null && extra[k] != null) merged[k] = extra[k];
           if (Object.keys(merged).length) {
             metrics = {...metrics, ...merged};
             logger?.info('互动采集页面解析补采', JSON.stringify({taskId: task.id, recordId: id, merged, matchedId: extra.matchedId || '', source: extra.source || ''}));
@@ -2521,12 +2524,12 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           logger?.info('互动采集页面解析补采失败', JSON.stringify({taskId: task.id, recordId: id, error: (logger?.clean || redact)(e?.message || String(e)).slice(0, 200)}));
         }
       }
-      logger?.info('互动采集匹配结果', JSON.stringify({taskId: task.id, recordId: id, scanAttempts, matchMethod: selection.matchMethod, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, conflicts: metrics.conflicts, thumbnailFound: !!thumbnail}));
+      logger?.info('互动采集匹配结果', JSON.stringify({taskId: task.id, recordId: id, scanAttempts, matchMethod: selection.matchMethod, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: metrics.views ?? null, conflicts: metrics.conflicts, thumbnailFound: !!thumbnail}));
       const complete = ['likes', 'comments', 'shares'].every(k => metrics[k] != null);
       if (dryRun) {
         // 发布时间：账号浏览器 DOM 扫描没有可靠的发布时间提取，
         // 返回空（未取到），不编造。
-        return {...testBase(), likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, source: '账号浏览器采集', status: complete ? 'ok' : 'partial', matchedId: true, matched_id: true, matchMethod: selection.matchMethod, approximate: metrics.approximate, evidence: metrics.evidence, capturedAt: stamp(), error: complete ? '' : '三项互动未全部读到，已返回可读取的数据；缺失字段保留未知，未写成 0。'};
+        return {...testBase(), likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: metrics.views ?? null, source: '账号浏览器采集', status: complete ? 'ok' : 'partial', matchedId: true, matched_id: true, matchMethod: selection.matchMethod, approximate: metrics.approximate, evidence: metrics.evidence, capturedAt: stamp(), error: complete ? '' : '三项互动未全部读到，已返回可读取的数据；缺失字段保留未知，未写成 0。'};
       }
       phase = 'thumbnail-cache'; let thumbMedia = '';
       if (thumbnail) { try { const saved = await media.saveRemoteThumbnail(thumbnail); thumbMedia = typeof saved === 'string' ? saved : saved?.mediaId || saved?.id || ''; } catch (e) { logger?.error('互动采集缩略图保存失败', JSON.stringify({taskId: task.id, recordId: id, phase, error: (logger?.clean || redact)(e?.stack || e?.message || String(e)).slice(0, 2500)})); } }
@@ -7145,6 +7148,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // 的自动关闭决策读; 检查异常进 needs_user, 浏览器按待核查保留)。
     const finalJob = state().jobs.find(j => j.id === id);
     if (finalJob?.status === 'posted') {
+      const savedRec = state().records.find(r => r.contentSnapshot?.jobId === id || r.link === link) || null;
+      if (savedRec?.id) task.publishedRecordId = savedRec.id;
       const baseMsg = postcheck?.pendingApproval || method === 'pending-approval-published'
         ? '发布完成（待管理员审核），链接已保存'
         : '发布完成，实际帖文链接已保存';
@@ -8536,7 +8541,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     return ok;
   }
 
-  // V8.1.73: 改帖前现场读取当前帖文页的点赞/评论/分享快照（不影响改帖主流程）。
+  // V8.1.73 / V8.1.77: 改帖前现场读取当前帖文页的观看量/点赞/评论/分享快照（不影响改帖主流程）。
   async function readPostMetricsOnCurrentPage(page, link) {
     let metrics = null;
     try {
@@ -8544,18 +8549,18 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       const selection = chooseArticle(link, page.url(), scan);
       metrics = extractMetrics(selection.article.labels);
     } catch {}
-    if (!metrics || ['likes', 'comments', 'shares'].some(k => metrics[k] == null)) {
+    if (!metrics || ['likes', 'comments', 'shares', 'views'].some(k => metrics[k] == null)) {
       try {
         const html = await page.content();
         const extra = extractPartialMetrics(html, link);
-        const base = metrics || {likes: null, comments: null, shares: null};
-        for (const k of ['likes', 'comments', 'shares']) if (base[k] == null && extra[k] != null) base[k] = extra[k];
+        const base = metrics || {likes: null, comments: null, shares: null, views: null};
+        for (const k of ['likes', 'comments', 'shares', 'views']) if (base[k] == null && extra[k] != null) base[k] = extra[k];
         metrics = base;
       } catch {}
     }
     if (!metrics) return null;
-    const snap = normalizeMetricsSnapshot({likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, capturedAt: stamp(), source: '改帖前现场采集'});
-    return (snap.likes != null || snap.comments != null || snap.shares != null) ? snap : null;
+    const snap = normalizeMetricsSnapshot({likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: metrics.views, capturedAt: stamp(), source: '改帖前现场采集'});
+    return (snap.likes != null || snap.comments != null || snap.shares != null || snap.views != null) ? snap : null;
   }
 
   // ---- V8.1.30: 个人号养号中心浏览器执行引擎（浏览养号 + 个人身份发帖） ----
@@ -9287,18 +9292,40 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const a = account(task.accountId);
           const { context, page } = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'edit-post' });
           let editOk = false;
+          const isAutoRule = editRow.editKind === 'auto_rule';
+          const resolveCaption = isAutoRule ? ({ liveMetrics }) => {
+            const latestState = state();
+            const liveRec = (latestState.records || []).find(r => r.id === editRow.recordId) || rec;
+            const rule = editRow.ruleSnapshot || latestState.autoEditConfig || {};
+            const baseCaption = editRow.baseCaption || (liveRec.contentSnapshot?.known !== false ? (liveRec.contentSnapshot?.caption || '') : '');
+            const currentCaption = typeof liveRec.currentCaption === 'string' && liveRec.currentCaption ? liveRec.currentCaption : baseCaption;
+            const mergedMetrics = {
+              likes: liveMetrics?.likes ?? liveRec.likes ?? null,
+              comments: liveMetrics?.comments ?? liveRec.comments ?? null,
+              shares: liveMetrics?.shares ?? liveRec.shares ?? null,
+              views: liveMetrics?.views ?? liveRec.views ?? null,
+            };
+            const decision = evaluateAutoEditDecision({ rule, liveMetrics: mergedMetrics, baseCaption, currentCaption });
+            return { nextCaption: decision.nextCaption, decision };
+          } : null;
           try {
             const res = await editFacebookPostInBrowser({
               page,
               context,
               link: rec.link,
               newCaption: editRow.newCaption,
+              resolveCaption,
               pageEntity,
               account: a,
               ensurePageIdentity,
               identityCookieId,
               readLiveMetrics: readPostMetricsOnCurrentPage,
               captionsMatch,
+              ai,
+              store,
+              settings: state().settings,
+              locateTargetWithAI,
+              clickCoordinatesVisibly,
               task,
               step,
               logger,
@@ -9306,6 +9333,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             });
             editOk = true;
             const executedAt = res.executedAt || stamp();
+            const finalCaption = typeof res.resolvedCaption === 'string' && res.resolvedCaption.trim() ? res.resolvedCaption : editRow.newCaption;
+            const decision = res.autoDecision || null;
             store.update('记录改帖成功与改前数据快照', s => {
               const row = (s.postEdits || []).find(e => e.id === editRow.id);
               const targetRec = (s.records || []).find(r => r.id === editRow.recordId);
@@ -9313,6 +9342,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                 likes: targetRec?.likes ?? row?.beforeMetrics?.likes,
                 comments: targetRec?.comments ?? row?.beforeMetrics?.comments,
                 shares: targetRec?.shares ?? row?.beforeMetrics?.shares,
+                views: targetRec?.views ?? row?.beforeMetrics?.views,
                 capturedAt: targetRec?.captured || row?.beforeMetrics?.capturedAt || '',
                 source: targetRec?.captured ? '改前已有采集' : '',
               });
@@ -9321,27 +9351,43 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                 likes: live?.likes ?? fallbackSnap.likes,
                 comments: live?.comments ?? fallbackSnap.comments,
                 shares: live?.shares ?? fallbackSnap.shares,
+                views: live?.views ?? fallbackSnap.views,
                 capturedAt: live?.capturedAt || fallbackSnap.capturedAt || executedAt,
                 source: live ? '改帖前现场采集' : fallbackSnap.source,
               });
               if (row) {
                 row.status = 'succeeded';
                 row.executedAt = executedAt;
+                row.newCaption = finalCaption;
                 row.beforeMetrics = mergedBefore;
                 row.error = '';
                 row.accountId = a.id;
                 row.accountName = a.name || a.email || a.id;
+                if (decision) {
+                  row.triggeredAction = decision.action || '';
+                  row.triggerSummary = decision.summary || row.triggerSummary || '';
+                  row.emojiDelta = Number.isFinite(Number(decision.emojiDelta)) ? Math.trunc(Number(decision.emojiDelta)) : 0;
+                }
+              }
+              if (decision?.reachedThreshold && decision?.stopRemaining) {
+                for (const other of s.postEdits || []) {
+                  if (other && other.id !== editRow.id && other.recordId === editRow.recordId && other.editKind === 'auto_rule' && ['scheduled', 'queued'].includes(other.status)) {
+                    other.status = 'canceled';
+                    other.triggerSummary = '前序轮次已达标并添加带链接引导语，本轮自动停止';
+                  }
+                }
               }
               if (targetRec) {
-                targetRec.currentCaption = editRow.newCaption;
+                targetRec.currentCaption = finalCaption;
                 targetRec.lastEditedAt = executedAt;
-                if (live && (live.likes != null || live.comments != null || live.shares != null)) {
+                if (live && (live.likes != null || live.comments != null || live.shares != null || live.views != null)) {
                   const snapEntry = {
                     captured: live.capturedAt || executedAt,
                     source: '改帖前现场采集',
                     likes: live.likes ?? targetRec.likes ?? null,
                     comments: live.comments ?? targetRec.comments ?? null,
                     shares: live.shares ?? targetRec.shares ?? null,
+                    views: live.views ?? targetRec.views ?? null,
                   };
                   if (!Array.isArray(targetRec.history)) targetRec.history = [];
                   targetRec.history.push(snapEntry);
@@ -9349,12 +9395,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                   targetRec.likes = snapEntry.likes;
                   targetRec.comments = snapEntry.comments;
                   targetRec.shares = snapEntry.shares;
+                  if (snapEntry.views != null) targetRec.views = snapEntry.views;
                   targetRec.captured = snapEntry.captured;
                 }
               }
             });
             task.postEditResult = res;
-            change(task, { status: 'succeeded', completed: 1, message: res.unchanged ? '文案与原帖一致，已确认无需改动' : '改帖成功，已保存改前数据与改帖记录', results: [{ editId: editRow.id, status: 'succeeded', link: rec.link }] });
+            change(task, { status: 'succeeded', completed: 1, message: res.message || (res.unchanged ? '文案与原帖一致，已确认无需改动' : '改帖成功，已保存改前数据与改帖记录'), results: [{ editId: editRow.id, status: 'succeeded', link: rec.link, autoAction: decision?.action || '' }] });
           } catch (editErr) {
             if (editErr instanceof TaskCanceled) {
               store.update('取消改帖任务', s => {

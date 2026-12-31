@@ -24,6 +24,8 @@ const {clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-w
 const {normalizeNurtureState, normalizeNurtureSettings, normalizeNurturePost, normalizeNurtureJob, planNurtureBulkSchedule, countAccountJobsOnDate, countPostTotalUses, zonedClockParts, NURTURE_JOB_STATUSES} = require('./nurture.cjs');
 const {normalizeSheetAutomationState} = require('./sheet-automation.cjs');
 const {normalizePostEdit} = require('./post-edit-summary.cjs');
+const {normalizeAutoEditConfig} = require('./auto-edit-rules.cjs');
+const {normalizeMusePoolState} = require('./muse-pool.cjs');
 const {normalizeUpdateRepo} = require('./updater.cjs');
 const LISTS = ['pages','groups','accounts','posts','pools','bindings','jobs','records','backgrounds','media','logs','analyses','batches','postEdits'];
 const ENTITY_KINDS = ['pages','groups','accounts','posts','backgrounds'];
@@ -257,7 +259,7 @@ function defaultState() {
       // 默认 true (最小化进托盘); closeToTray 默认 false (关闭即退出);
       // openAtLogin 默认 false (不开机自启); preventSleepWhenPending
       // 默认 false (有待执行任务时才防自动休眠, 不锁显示器)。
-      minimizeToTray:true,closeToTray:false,openAtLogin:false,preventSleepWhenPending:false},sources:{},nurture:normalizeNurtureState(),sheetAutomation:normalizeSheetAutomationState(),revision:0,version:8};
+      minimizeToTray:true,closeToTray:false,openAtLogin:false,preventSleepWhenPending:false},sources:{},nurture:normalizeNurtureState(),sheetAutomation:normalizeSheetAutomationState(),autoEditConfig:normalizeAutoEditConfig(),musePool:normalizeMusePoolState(),revision:0,version:8};
 }
 function validatePost(row) {
   if (typeof row.foreign !== 'string' || typeof row.zh !== 'string') throw new Error('引导语与中文引导语必须是文本。');
@@ -386,6 +388,7 @@ function validateState(s) {
     if(!isRepeatRecord) records.add(key);
     postedPositions.add(tuple(row));
     for(const field of ['likes','comments','shares']) count(row[field]);
+    if(row.views !== undefined && row.views !== null) count(row.views);
     if(!Array.isArray(row.history)) throw new Error('互动历史格式无效。');
   }
   const reservations=new Set();
@@ -418,6 +421,8 @@ function validateState(s) {
   for(const row of s.media) if(!HASH.test(row.id)||!/^[-A-Za-z0-9_.]+$/.test(row.file||'')||row.file==='.'||row.file==='..'||!Number.isSafeInteger(row.size)||row.size<0)throw new Error('本地媒体索引无效。');
   s.nurture = normalizeNurtureState(s.nurture, {accountIds: s.accounts.map(a => a.id), groupIds: s.groups.map(g => g.id)});
   s.sheetAutomation = normalizeSheetAutomationState(s.sheetAutomation);
+  s.autoEditConfig = normalizeAutoEditConfig(s.autoEditConfig);
+  s.musePool = normalizeMusePoolState(s.musePool);
   try { new Intl.DateTimeFormat('en',{timeZone:s.settings.timezone}); } catch { throw new Error('时区无效，请使用 Europe/Athens 等时区名称。'); }
   return s;
 }

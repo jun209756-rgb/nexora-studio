@@ -29,6 +29,7 @@ const schedulerPanel = require('./scheduler-panel.cjs');
 const {createNurtureScheduler, parseNurturePostsImport, pickRandomNurturePost, normalizeNurtureState} = require('./nurture.cjs');
 const {createSheetAutomation, pageCreateTemplateCSV, autoPostTemplateCSV} = require('./sheet-automation.cjs');
 const {createPostEditScheduler} = require('./post-edits.cjs');
+const {createMusePoolService} = require('./muse-pool.cjs');
 const {planBatchPosts, planOwnPostsBatch} = require('./batch-post.cjs');
 const {summarizeBatch, buildReceiptRows, BUCKET_LABELS} = require('./batch-summary.cjs');
 const {createUpdater, verifyAllowedGitHubUrl} = require('./updater.cjs');
@@ -63,7 +64,7 @@ app.setAppUserModelId('com.musepublish.desktop.v7');
 if(argv.includes('--muse-headless')){app.commandLine.appendSwitch('ozone-platform','headless');app.disableHardwareAcceleration();}
 protocol.registerSchemesAsPrivileged([{scheme:'muse',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const dataDir=path.join(userData,'data');
-let vault,store,domain,media,google,ai,browser,scheduler,nurtureScheduler,sheetAutomation,postEditScheduler,backups,imageTools,updater,mainWindow,pickerWindow,closing=false,restoring=false,changeTimer,autoUpdateTimer=null,autoUpdateInterval=null,fatalShowing=false,tray=null,sleepBlockerId=null,trayTimer=null;
+let vault,store,domain,media,google,ai,musePool,browser,scheduler,nurtureScheduler,sheetAutomation,postEditScheduler,backups,imageTools,updater,mainWindow,pickerWindow,closing=false,restoring=false,changeTimer,autoUpdateTimer=null,autoUpdateInterval=null,fatalShowing=false,tray=null,sleepBlockerId=null,trayTimer=null;
 const AUTO_UPDATE_INITIAL_DELAY_MS=5000;
 const AUTO_UPDATE_POLL_INTERVAL_MS=30*60*1000;
 const operations=new Set();
@@ -180,12 +181,13 @@ function rendererState(){
   }
   state.nurtureStatus=(nurtureScheduler&&typeof nurtureScheduler.getStatus==='function')?nurtureScheduler.getStatus():null;
   state.sheetAutomationStatus=(sheetAutomation&&typeof sheetAutomation.getStatus==='function')?sheetAutomation.getStatus():null;
+  state.musePoolStatus=(musePool&&typeof musePool.getSnapshot==='function')?musePool.getSnapshot():null;
   // V8.1.7: 调度器实时状态随 state 下发给渲染进程（复用已有的
   // store.subscribe / notify + bootstrap 5 秒刷新通道，不新建状态源）。
   state.schedulerStatus=schedulerStatusForState();
   return state;
 }
-function csvRecords(){const state=store.read();return state.records.map(r=>({id:r.id,page:state.pages.find(p=>p.id===r.page)?.name||r.page,pageId:r.page,target:r.target==='@page'?'专页主页':state.groups.find(g=>g.id===r.target)?.name||r.target,targetId:r.target,post:r.post,link:r.link,published:r.published,captured:r.captured,caption:r.contentSnapshot?.known?r.contentSnapshot.caption:'',zh:r.contentSnapshot?.known?r.contentSnapshot.zh:'',likes:r.likes,comments:r.comments,shares:r.shares,approximate:JSON.stringify(r.metricApproximate||{}),source:r.source||''}));}
+function csvRecords(){const state=store.read();return state.records.map(r=>({id:r.id,page:state.pages.find(p=>p.id===r.page)?.name||r.page,pageId:r.page,target:r.target==='@page'?'专页主页':state.groups.find(g=>g.id===r.target)?.name||r.target,targetId:r.target,post:r.post,link:r.link,published:r.published,captured:r.captured,caption:r.contentSnapshot?.known?r.contentSnapshot.caption:'',zh:r.contentSnapshot?.known?r.contentSnapshot.zh:'',views:r.views??null,likes:r.likes,comments:r.comments,shares:r.shares,approximate:JSON.stringify(r.metricApproximate||{}),source:r.source||''}));}
 
 async function restoreFrom(p,legacy=false){
   if(busy())throw Error('请先暂停已启动的排帖，并等待登录、采集、素材和 AI 任务完成，再恢复数据。');
@@ -425,6 +427,15 @@ async function dispatch(method,p){
     case 'post-edits:cancel':return postEditScheduler.cancelEdit(p.id);
     case 'post-edits:run-now':return postEditScheduler.runNow(p.id);
     case 'post-edits:delete':return postEditScheduler.deleteEdit(p.id);
+    case 'post-edits:auto-config:save':return postEditScheduler.saveAutoEditConfig(p||{});
+    case 'post-edits:auto-schedule':return postEditScheduler.scheduleAutoEditsForRecords(p||{});
+    case 'muse-pool:status':return musePool.getSnapshot();
+    case 'muse-pool:config:save':return musePool.saveConfig(p||{});
+    case 'muse-pool:account:save':return musePool.saveAccount(p||{});
+    case 'muse-pool:account:delete':return musePool.deleteAccount(p.id);
+    case 'muse-pool:account:login':return musePool.openLoginWindow(p.id);
+    case 'muse-pool:account:test':return musePool.testAccount(p.id);
+    case 'muse-pool:start-all':return musePool.startAllEnabled();
     case 'import:preview':{
       assertKind(p.kind);
       const skipLogged=p.skipLogged!==false;
@@ -1229,7 +1240,7 @@ async function runSmoke(win){
   }catch(error){report.error=safeMessage(error);atomicWriteFile(smokeReport,Buffer.from(JSON.stringify(report,null,2)));logger.error('smoke failure',error);await shutdown(1);}
 }
 async function shutdown(code=0){
-  if(closing)return;closing=true;clearTimeout(changeTimer);clearTimeout(autoUpdateTimer);autoUpdateTimer=null;if(autoUpdateInterval){clearInterval(autoUpdateInterval);autoUpdateInterval=null;}updater?.close();scheduler?.close();nurtureScheduler?.close();sheetAutomation?.close();postEditScheduler?.close();
+  if(closing)return;closing=true;clearTimeout(changeTimer);clearTimeout(autoUpdateTimer);autoUpdateTimer=null;if(autoUpdateInterval){clearInterval(autoUpdateInterval);autoUpdateInterval=null;}updater?.close();scheduler?.close();nurtureScheduler?.close();sheetAutomation?.close();postEditScheduler?.close();musePool?.close();
   if(trayTimer){clearInterval(trayTimer);trayTimer=null;}
   try{if(tray&&!tray.isDestroyed())tray.destroy();}catch(error){logger.error('shutdown tray',error);}
   tray=null;
@@ -1268,7 +1279,8 @@ else{
     const catalog=JSON.parse(fs.readFileSync(path.join(app.getAppPath(),'assets','background_catalog.json'),'utf8'));
     media=new MediaService({store,dataDir,google,vault,imageTools,emit:notify,catalog});
     registerProtocol({protocol,appPath:app.getAppPath(),media});
-    ai=new AIService({store,vault});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>scheduler.tick()).catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>nurtureScheduler.tick()).catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>sheetAutomation.onBrowserTaskDone(task)).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch(()=>{});});}});scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});postEditScheduler=createPostEditScheduler({store,browser,emit:notify,logger,rankHealthy:domainModule.rankHealthyAccountsForPage,intervalMs:5000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
+    musePool=createMusePoolService({store,vault,BrowserWindow,session,emit:notify,logger});
+    ai=new AIService({store,vault,musePool});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(task?.type==='publish'&&task?.status==='succeeded'&&task?.publishedRecordId&&postEditScheduler&&typeof postEditScheduler.autoEnrollPublishedRecord==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.autoEnrollPublishedRecord(task.publishedRecordId)).catch(()=>{});});if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>scheduler.tick()).catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>nurtureScheduler.tick()).catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>sheetAutomation.onBrowserTaskDone(task)).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch(()=>{});});}});scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});postEditScheduler=createPostEditScheduler({store,browser,emit:notify,logger,rankHealthy:domainModule.rankHealthyAccountsForPage,intervalMs:5000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
     const defaultUpdateRepo=(()=>{try{const pkg=JSON.parse(fs.readFileSync(path.join(app.getAppPath(),'package.json'),'utf8'));return String(pkg?.nexoraUpdate?.repo||'').trim();}catch{return '';}})();
     updater=createUpdater({
       currentVersion:app.getVersion(),

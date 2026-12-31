@@ -1,0 +1,504 @@
+import React, { useMemo, useState } from 'react';
+import { useMuse, SectionHead, Card, Button, Badge, Field, Modal, Note, Empty, Icon, number } from './ui.jsx';
+
+const STATUS_META = {
+  ready: { label: '已就绪', tone: 'green' },
+  busy: { label: '运行中', tone: 'blue' },
+  needs_login: { label: '需登录', tone: 'orange' },
+  cooldown: { label: '限流冷却', tone: 'orange' },
+  disabled: { label: '已停用', tone: '' },
+  error: { label: '连接异常', tone: 'red' },
+};
+
+function MuseAccountModal({ account = null, nextIndex = 1, onClose }) {
+  const { perform, notify } = useMuse();
+  const isEdit = Boolean(account?.id);
+  const [name, setName] = useState(account?.name || `Muse 助手-${String(nextIndex).padStart(2, '0')}号`);
+  const [proxy, setProxy] = useState('');
+  const [clearProxy, setClearProxy] = useState(false);
+  const [note, setNote] = useState(account?.note || '');
+  const [quotaPerMinute, setQuotaPerMinute] = useState(String(account?.quotaPerMinute || 30));
+  const [quotaPerDay, setQuotaPerDay] = useState(String(account?.quotaPerDay || 1000));
+  const [enabled, setEnabled] = useState(account ? account.enabled !== false : true);
+  const [openLogin, setOpenLogin] = useState(!isEdit);
+  const [busy, setBusy] = useState(false);
+
+  async function handleSave() {
+    if (!name.trim()) {
+      notify('请填写 Muse 账号名称。', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        id: account?.id || '',
+        name: name.trim(),
+        note: note.trim(),
+        enabled,
+        quotaPerMinute: Math.max(1, Number(quotaPerMinute) || 30),
+        quotaPerDay: Math.max(1, Number(quotaPerDay) || 1000),
+        openLogin: !isEdit && openLogin,
+      };
+      if (proxy.trim()) payload.proxy = proxy.trim();
+      else if (clearProxy) payload.proxy = '';
+      await perform('muse-pool:account:save', payload);
+      notify(isEdit ? `已更新 Muse 账号「${name.trim()}」` : `已添加 Muse 账号「${name.trim()}」${openLogin ? '，正在弹出独立登录窗口…' : ''}`);
+      onClose();
+    } catch (e) {
+      notify(e.message || '保存 Muse 账号失败', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      wide
+      title={isEdit ? `编辑 Muse 账号 · ${account.name}` : '添加一个新的 Muse 免费账号'}
+      description="每个 Muse 账号运行在独立沙盒会话窗口中，可登录多个账号轮询提高并发与每日额度，绝不读取本机文件或 Facebook Cookie。"
+      onClose={onClose}
+      footer={
+        <div className="row wrap" style={{ gap: 8, width: '100%' }}>
+          <small className="muted">关闭弹出的 Muse 窗口后会自动转入后台保活，无需重复登录</small>
+          <span className="spacer" />
+          <Button onClick={onClose} disabled={busy}>取消</Button>
+          <Button variant="primary" icon={isEdit ? 'check' : 'plus'} disabled={busy || !name.trim()} onClick={handleSave}>
+            {busy ? '保存中…' : (isEdit ? '保存修改' : (openLogin ? '确定创建并去登录账号' : '确定创建账号'))}
+          </Button>
+        </div>
+      }
+    >
+      <div className="stack" style={{ gap: 14 }}>
+        <div className="mp-alert-box mp-alert-danger">
+          <strong>⚠️ 重要提醒：目前 Muse 仅支持【美国地区】注册和使用！</strong>
+          <p>如果你当前不在美国地区，请先开启 VPN 并切换到【美国节点】，或在下方第 2 项填入独立美国代理 IP，再进行注册和登录，否则网页会提示所在地区不支持。</p>
+        </div>
+
+        <div className="mp-alert-box mp-alert-info">
+          <strong>操作非常简单的两步：</strong>
+          <ol>
+            <li>确认已开启美国地区 VPN（或填好独立代理）后，直接点击右下角蓝色按钮【确定创建并去登录账号】。</li>
+            <li>软件会弹出独立的 Muse 官方网页窗口；登录完成后直接点窗口右上角「×」关闭，账号会自动转入后台运行并供发帖/改帖 AI 辅助调用。</li>
+          </ol>
+        </div>
+
+        <Field label="1. 给这个账号起个好记的名字（必填）" hint="例如「Muse 助手-01号」「美国号A」，方便在列表里区分额度。">
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="Muse 助手-01号" maxLength={60} />
+        </Field>
+
+        <Field
+          label="2. 独立网络代理 IP（已开美国 VPN 请留空）"
+          hint={account?.hasProxy
+            ? `当前已保存加密代理：${account.proxyDisplay}（留空保持不变，输入新地址覆盖）`
+            : '仅在为单个账号分配独立美国代理 IP 时填写，格式：http://用户名:密码@IP:端口 或 socks5://IP:端口；代理密码会加密存入凭据库。'}
+        >
+          <input
+            value={proxy}
+            onChange={e => { setProxy(e.target.value); if (e.target.value) setClearProxy(false); }}
+            placeholder="平时请直接留空，不用填写任何内容"
+          />
+          {account?.hasProxy && (
+            <label className="check" style={{ marginTop: 6 }}>
+              <input type="checkbox" checked={clearProxy} onChange={e => { setClearProxy(e.target.checked); if (e.target.checked) setProxy(''); }} />
+              清除已保存的独立代理（恢复跟随本机 VPN）
+            </label>
+          )}
+        </Field>
+
+        <div className="two-col">
+          <Field label="每分钟调用额度上限" hint="达到上限后自动轮换下一个可用 Muse 账号，默认 30 次/分钟。">
+            <input type="number" min={1} max={240} value={quotaPerMinute} onChange={e => setQuotaPerMinute(e.target.value)} />
+          </Field>
+          <Field label="每日调用额度上限" hint="每日零点自动重置计数，方便直观掌握剩余额度，默认 1000 次/天。">
+            <input type="number" min={1} max={50000} value={quotaPerDay} onChange={e => setQuotaPerDay(e.target.value)} />
+          </Field>
+        </div>
+
+        <Field label="3. 备忘小纸条（选填）" hint="可以随手记一下这个窗口登录的是哪个邮箱或手机号（不要在这里写密码）。">
+          <textarea rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="例如：用的是第 2 个 Gmail 登录的（选填）" maxLength={200} />
+        </Field>
+
+        <div className="row wrap" style={{ gap: 20 }}>
+          <label className="check">
+            <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
+            <span><strong>让这个账号参与发帖 / 改帖 AI 辅助</strong>（保持打开即可）</span>
+          </label>
+          {!isEdit && (
+            <label className="check">
+              <input type="checkbox" checked={openLogin} onChange={e => setOpenLogin(e.target.checked)} />
+              <span><strong>点确定后马上弹出 Muse 登录窗口</strong></span>
+            </label>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function MusePoolView() {
+  const { state, perform, notify, confirm } = useMuse();
+  const snap = state.musePoolStatus || {
+    ...(state.musePool || {}),
+    accounts: (state.musePool?.accounts || []).map(a => ({
+      ...a,
+      effectiveStatus: a.enabled === false ? 'disabled' : (a.status || 'needs_login'),
+      remainingMinute: Math.max(0, (a.quotaPerMinute || 30) - (a.minuteUsed || 0)),
+      remainingDay: Math.max(0, (a.quotaPerDay || 1000) - (a.todayUsed || 0)),
+      usableNow: a.enabled !== false && a.status === 'ready',
+    })),
+    summary: {
+      totalAccounts: (state.musePool?.accounts || []).length,
+      enabledAccounts: (state.musePool?.accounts || []).filter(a => a.enabled !== false).length,
+      readyCount: (state.musePool?.accounts || []).filter(a => a.enabled !== false && a.status === 'ready').length,
+      busyCount: 0,
+      queuedCount: 0,
+      needsLoginCount: (state.musePool?.accounts || []).filter(a => a.enabled !== false && a.status === 'needs_login').length,
+      cooldownCount: (state.musePool?.accounts || []).filter(a => a.enabled !== false && a.status === 'cooldown').length,
+      todayCalls: 0,
+      todaySuccess: 0,
+      todayFailed: 0,
+      successRate: 100,
+      avgLatencyMs: null,
+      totalDayQuota: (state.musePool?.accounts || []).filter(a => a.enabled !== false).reduce((s, a) => s + (a.quotaPerDay || 1000), 0),
+      totalDayRemaining: (state.musePool?.accounts || []).filter(a => a.enabled !== false).reduce((s, a) => s + Math.max(0, (a.quotaPerDay || 1000) - (a.todayUsed || 0)), 0),
+    },
+  };
+  const sum = snap.summary || {};
+  const accounts = Array.isArray(snap.accounts) ? snap.accounts : [];
+
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [search, setSearch] = useState('');
+  const [editModal, setEditModal] = useState(null); // null | { mode: 'add' } | { mode: 'edit', account }
+  const [busyId, setBusyId] = useState('');
+  const [startingAll, setStartingAll] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return accounts.filter(a => {
+      if (filterStatus === 'ready' && !a.usableNow) return false;
+      if (filterStatus === 'cooldown' && a.effectiveStatus !== 'cooldown') return false;
+      if (filterStatus === 'needs_login' && !['needs_login', 'error'].includes(a.effectiveStatus)) return false;
+      if (filterStatus === 'disabled' && a.enabled !== false) return false;
+      if (q && ![a.name, a.note, a.proxyDisplay, a.statusMessage].join(' ').toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [accounts, filterStatus, search]);
+
+  async function savePoolConfig(patch, msg) {
+    try {
+      await perform('muse-pool:config:save', patch);
+      if (msg) notify(msg);
+    } catch (e) {
+      notify(e.message || '保存设置失败', 'error');
+    }
+  }
+
+  async function handleStartAll() {
+    setStartingAll(true);
+    try {
+      await perform('muse-pool:start-all', {});
+      notify('已在后台巡检所有已启用的 Muse 账号会话状态');
+    } catch (e) {
+      notify(e.message || '启动失败', 'error');
+    } finally {
+      setStartingAll(false);
+    }
+  }
+
+  async function handleOpenLogin(acc) {
+    setBusyId(acc.id);
+    try {
+      await perform('muse-pool:account:login', { id: acc.id });
+      notify(`已弹出「${acc.name}」的独立 Muse 登录窗口；登录成功后关闭窗口即可转入后台运行。`);
+    } catch (e) {
+      notify(e.message || '无法打开登录窗口', 'error');
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleTest(acc) {
+    setBusyId(acc.id);
+    try {
+      const res = await perform('muse-pool:account:test', { id: acc.id });
+      if (res?.ok) {
+        notify(`「${acc.name}」连通正常，响应耗时 ${((res.latencyMs || 0) / 1000).toFixed(1)} 秒`);
+      } else {
+        notify(res?.message || `「${acc.name}」尚未就绪，请先打开登录窗口完成登录`, 'warn');
+      }
+    } catch (e) {
+      notify(e.message || '测试失败', 'error');
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleToggleAccount(acc, nextEnabled) {
+    try {
+      await perform('muse-pool:account:save', { id: acc.id, name: acc.name, enabled: nextEnabled });
+      notify(nextEnabled ? `已启用「${acc.name}」` : `已停用「${acc.name}」`);
+    } catch (e) {
+      notify(e.message || '切换失败', 'error');
+    }
+  }
+
+  async function handleDelete(acc) {
+    const ok = await confirm({
+      title: `删除 Muse 账号「${acc.name}」？`,
+      message: '将关闭并清除该 Muse 账号的独立沙盒会话数据与代理配置，不会影响任何 Facebook 账号或发布记录。',
+      confirmLabel: '确认删除',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await perform('muse-pool:account:delete', { id: acc.id });
+      notify(`已删除 Muse 账号「${acc.name}」`);
+    } catch (e) {
+      notify(e.message || '删除失败', 'error');
+    }
+  }
+
+  return (
+    <div className="stack" style={{ gap: 16 }}>
+      <SectionHead
+        eyebrow="MUSE FREE AI POOL · PRIVACY SANDBOX"
+        title="Muse 免费账号池"
+        description="登录你自己的 Muse 网页账号，在发帖与改帖浏览器运行遇到界面变化或按钮定位困难时，让 Muse 智能辅助点击与排障，并实时展示额度。"
+        actions={
+          <>
+            <Button icon="play" disabled={startingAll || !accounts.some(a => a.enabled)} onClick={handleStartAll}>
+              {startingAll ? '正在巡检…' : '一键启动所有账号'}
+            </Button>
+            <Button variant="primary" icon="plus" onClick={() => setEditModal({ mode: 'add' })}>
+              添加 Muse 账号
+            </Button>
+          </>
+        }
+      />
+
+      {/* 安全与隐私硬隔离说明 */}
+      <div className="mp-privacy-shield">
+        <span className="mp-shield-icon"><Icon name="shield" size={22} /></span>
+        <div className="stack" style={{ gap: 4 }}>
+          <strong>本机数据零泄露 · 独立沙盒硬隔离</strong>
+          <small>
+            每个 Muse 账号运行在完全独立的浏览器沙盒分区中（禁止访问 Node.js、本机文件系统、SQLite 数据库、系统信息及 Facebook Cookie）。
+            辅助发帖/改帖时，软件仅向 Muse 发送当前 Facebook 非敏感页面的脱敏按钮编号列表与界面定位请求，自动拦截登录页/二步验证/设置/私信/支付页，且所有点击前均经过本机红线复核（严禁点击删除、速推、广告、支付或退出登录）。
+          </small>
+        </div>
+      </div>
+
+      {/* 深蓝色主控横幅（对标参考图） */}
+      <section className="mp-hero-bar">
+        <div className="mp-hero-left">
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Badge tone={snap.enabled ? 'green' : 'blue'}>{snap.enabled ? '● 运行中 · 正在参与发帖/改帖 AI 辅助' : '○ 已关闭（请打开右侧总开关）'}</Badge>
+            <Badge tone="blue">多账号自动轮询 · 显示实时额度</Badge>
+          </div>
+          <h2>Muse 免费账号池管理中心</h2>
+          <p>支持登录多个免费 Muse 账号自动负载均衡：发帖上传封面/切身份/改帖找不到按钮时由 Muse 免费接管，超额或异常自动切换下一个账号或回退 Gemini/Groq。</p>
+        </div>
+        <div className="mp-hero-right">
+          <label className={`mp-master-switch ${snap.enabled ? 'on' : ''}`}>
+            <div>
+              <strong>总开关：启用 Muse 免费账号池</strong>
+              <small>{snap.enabled ? '已开启，发帖与改帖优先调用已就绪的 Muse 账号' : '开启后无需付费 API Key 即可使用 AI 辅助点击'}</small>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(snap.enabled)}
+              onChange={e => savePoolConfig({ enabled: e.target.checked }, e.target.checked ? '已启用 Muse 免费账号池' : '已关闭 Muse 免费账号池')}
+            />
+          </label>
+          <div className="row wrap" style={{ gap: 12 }}>
+            <label className="mp-hero-check">
+              <input type="checkbox" checked={snap.preferOverApiKeys !== false} onChange={e => savePoolConfig({ preferOverApiKeys: e.target.checked })} />
+              <span>优先用 Muse（超额再回退 Gemini/Groq）</span>
+            </label>
+            <label className="mp-hero-check">
+              <input type="checkbox" checked={snap.assistPublish !== false} onChange={e => savePoolConfig({ assistPublish: e.target.checked })} />
+              <span>发帖辅助点击</span>
+            </label>
+            <label className="mp-hero-check">
+              <input type="checkbox" checked={snap.assistEdit !== false} onChange={e => savePoolConfig({ assistEdit: e.target.checked })} />
+              <span>改帖辅助定位</span>
+            </label>
+            <label className="mp-hero-check">
+              <input type="checkbox" checked={snap.allowScreenshot !== false} onChange={e => savePoolConfig({ allowScreenshot: e.target.checked })} />
+              <span>仅传 Facebook 非敏感页标框图</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      {/* 6 张实时状态与额度 KPI 卡片 */}
+      <div className="mp-kpi-grid">
+        <div className="mp-kpi-card">
+          <span className="mp-kpi-label">已添加账号数</span>
+          <strong className="mp-kpi-val">{sum.totalAccounts || 0} <small>/ 启用 {sum.enabledAccounts || 0} 个</small></strong>
+          <small className="muted">参与发帖 / 改帖轮询</small>
+        </div>
+        <div className="mp-kpi-card mp-kpi-green">
+          <span className="mp-kpi-label">现在马上能用的账号</span>
+          <strong className="mp-kpi-val">{sum.readyCount || 0}</strong>
+          <small className="muted">已登录且有剩余额度</small>
+        </div>
+        <div className="mp-kpi-card mp-kpi-blue">
+          <span className="mp-kpi-label">正在干活 / 排队中</span>
+          <strong className="mp-kpi-val">{sum.busyCount || 0} <small>/ 排队 {sum.queuedCount || 0}</small></strong>
+          <small className="muted">浏览器实时辅助定位</small>
+        </div>
+        <div className="mp-kpi-card mp-kpi-orange">
+          <span className="mp-kpi-label">限流冷却 / 需登录</span>
+          <strong className="mp-kpi-val">{sum.cooldownCount || 0} <small>/ {sum.needsLoginCount || 0}</small></strong>
+          <small className="muted">冷却自动恢复 · 需登录请点按钮</small>
+        </div>
+        <div className="mp-kpi-card">
+          <span className="mp-kpi-label">今日调用次数</span>
+          <strong className="mp-kpi-val">{number(sum.todayCalls || 0)}</strong>
+          <small className="muted">成功 {sum.todaySuccess || 0} 次 · 成功率 {sum.successRate ?? 100}%</small>
+        </div>
+        <div className="mp-kpi-card mp-kpi-purple">
+          <span className="mp-kpi-label">今日剩余总额度 / 均时</span>
+          <strong className="mp-kpi-val">{number(sum.totalDayRemaining || 0)} <small>/ {number(sum.totalDayQuota || 0)}</small></strong>
+          <small className="muted">平均响应：{sum.avgLatencyMs ? `${(sum.avgLatencyMs / 1000).toFixed(1)} 秒` : '--'}</small>
+        </div>
+      </div>
+
+      {/* 账号列表与实时配额表 */}
+      <Card
+        title={`我的 Muse 账号列表（共 ${accounts.length} 个账号）`}
+        description="添加多个 Muse 账号可自动轮询分摊调用次数，显示每个账号的本分钟与今日实时配额进度条。"
+        actions={
+          <div className="row wrap" style={{ gap: 8 }}>
+            <div className="segmented">
+              {[
+                ['all', `全部 (${accounts.length})`],
+                ['ready', `当前可用 (${sum.readyCount || 0})`],
+                ['cooldown', `冷却中 (${sum.cooldownCount || 0})`],
+                ['needs_login', `需登录 (${sum.needsLoginCount || 0})`],
+                ['disabled', `已停用 (${accounts.filter(a => !a.enabled).length})`],
+              ].map(([key, label]) => (
+                <button key={key} type="button" className={filterStatus === key ? 'active' : ''} onClick={() => setFilterStatus(key)}>{label}</button>
+              ))}
+            </div>
+            <input
+              style={{ width: 180 }}
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="搜索账号名或备注…"
+            />
+          </div>
+        }
+      >
+        {!filtered.length ? (
+          <Empty
+            icon="spark"
+            title={accounts.length ? '没有符合筛选条件的 Muse 账号' : '还没有添加 Muse 账号'}
+            description="点击「添加 Muse 账号」弹出独立登录窗口，登录你自己的 Muse 账号后即可开启免费 AI 辅助发帖与改帖。"
+            action={<Button variant="primary" icon="plus" onClick={() => setEditModal({ mode: 'add' })}>添加第 1 个 Muse 账号</Button>}
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>账号名称</th>
+                  <th>运行状态</th>
+                  <th style={{ minWidth: 260 }}>今日战绩与实时额度</th>
+                  <th>启用</th>
+                  <th style={{ textAlign: 'right' }}>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(acc => {
+                  const meta = STATUS_META[acc.effectiveStatus] || STATUS_META.needs_login;
+                  const dayPct = Math.min(100, Math.round(((acc.todayUsed || 0) / Math.max(1, acc.quotaPerDay || 1000)) * 100));
+                  const minPct = Math.min(100, Math.round(((acc.minuteUsed || 0) / Math.max(1, acc.quotaPerMinute || 30)) * 100));
+                  const isBusy = busyId === acc.id;
+                  return (
+                    <tr key={acc.id}>
+                      <td>
+                        <div className="stack" style={{ gap: 4 }}>
+                          <strong>{acc.name}</strong>
+                          <div className="row wrap" style={{ gap: 6 }}>
+                            <Badge tone={acc.hasProxy ? 'blue' : ''}>{acc.hasProxy ? `代理 ${acc.proxyDisplay}` : '本机 VPN / 直连'}</Badge>
+                            {acc.note && <small className="muted">{acc.note}</small>}
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="stack" style={{ gap: 3 }}>
+                          <Badge tone={meta.tone}>{meta.label}</Badge>
+                          <small className="muted clamp2" title={acc.statusMessage || acc.lastError}>
+                            {acc.statusMessage || acc.lastError || '点击「打开登录」完成网页登录'}
+                          </small>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="stack" style={{ gap: 5 }}>
+                          <div className="row wrap" style={{ gap: 8 }}>
+                            <span className="mp-stat-pill ok">成功 {acc.todaySuccess || 0}</span>
+                            <span className="mp-stat-pill fail">失败 {acc.todayFailed || 0}</span>
+                            <span className="mp-stat-pill">均时 {acc.avgLatencyMs ? `${(acc.avgLatencyMs / 1000).toFixed(1)}s` : '--'}</span>
+                          </div>
+                          <div className="row" style={{ gap: 8, fontSize: 12 }}>
+                            <small className="muted">本分钟 <strong>{acc.minuteUsed || 0}/{acc.quotaPerMinute || 30}</strong></small>
+                            <small className="muted">· 今日 <strong>{acc.todayUsed || 0}/{acc.quotaPerDay || 1000}</strong></small>
+                            <span className="spacer" />
+                            <small className="muted">余 {acc.remainingDay ?? Math.max(0, (acc.quotaPerDay || 1000) - (acc.todayUsed || 0))}</small>
+                          </div>
+                          <div className="mp-quota-bar" title={`今日已用 ${dayPct}% · 本分钟已用 ${minPct}%`}>
+                            <div className="mp-quota-fill" style={{ width: `${Math.max(dayPct, minPct > 80 ? minPct : 0)}%` }} />
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <label className="mp-switch compact">
+                          <input
+                            type="checkbox"
+                            checked={acc.enabled !== false}
+                            onChange={e => handleToggleAccount(acc, e.target.checked)}
+                          />
+                          <span className="mp-switch-text"><span>{acc.enabled !== false ? '开启' : '停用'}</span></span>
+                        </label>
+                      </td>
+                      <td>
+                        <div className="row nowrap" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                          <Button variant="small primary" icon="globe" disabled={isBusy} onClick={() => handleOpenLogin(acc)}>
+                            打开登录
+                          </Button>
+                          <Button variant="small" icon="refresh" disabled={isBusy} onClick={() => handleTest(acc)}>
+                            {isBusy ? '检测中…' : '测试'}
+                          </Button>
+                          <Button variant="small ghost" icon="edit" onClick={() => setEditModal({ mode: 'edit', account: acc })}>
+                            编辑
+                          </Button>
+                          <Button variant="small ghost" icon="trash" onClick={() => handleDelete(acc)}>
+                            删除
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Note>
+        使用提示：第 1 步先开美国节点 VPN → 第 2 步点「添加 Muse 账号」并在弹出的独立窗口中登录你的 Muse 账号 → 第 3 步关掉窗口转入后台 → 第 4 步打开上方蓝色卡片里的「总开关」。以后每次发帖、改帖遇到界面变化时，软件都会自动用已就绪的 Muse 账号辅助定位点击，并实时扣减上方额度计数。
+      </Note>
+
+      {editModal && (
+        <MuseAccountModal
+          account={editModal.mode === 'edit' ? editModal.account : null}
+          nextIndex={accounts.length + 1}
+          onClose={() => setEditModal(null)}
+        />
+      )}
+    </div>
+  );
+}

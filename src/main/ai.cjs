@@ -121,9 +121,11 @@ function evidence(state,recordIds){
   });
 }
 class AIService{
-  constructor({store,vault}){this.store=store;this.vault=vault;this.nextGemini=0;this.nextGroq=0;this.blockedUntil=0;}
+  constructor({store,vault,musePool=null}){this.store=store;this.vault=vault;this.musePool=musePool;this.nextGemini=0;this.nextGroq=0;this.blockedUntil=0;}
+  setMusePool(pool){this.musePool=pool;}
   hasAssistKey(){
     try{
+      if(this.musePool&&typeof this.musePool.hasAvailableAccount==='function'&&this.musePool.hasAvailableAccount())return true;
       const keys=this.vault.getKeys();
       const gKeys=geminiKeyList(keys);
       const health=geminiHealthMap(keys);
@@ -139,9 +141,31 @@ class AIService{
     const candidates=(list.models||[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent')&&!/image|tts|robotics|computer|embedding|vision-only/i.test(m.name));
     return (candidates.find(m=>/flash/.test(m.name)&&!/preview|experimental|exp-/.test(m.name))||candidates[0])?.name?.replace(/^models\//,'')||'';
   }
-  async locateUIElement({prompt='',imageBase64='',mimeType='image/jpeg'}={}){
+  async locateUIElement({prompt='',imageBase64='',mimeType='image/jpeg',purpose='界面元素定位'}={}){
     const keys=this.vault.getKeys(),settings=this.store.read().settings||{};
     const errors=[];
+    const poolEnabled=Boolean(this.musePool&&typeof this.musePool.isEnabled==='function'&&this.musePool.isEnabled());
+    const poolSnap=poolEnabled&&typeof this.musePool.getSnapshot==='function'?this.musePool.getSnapshot():null;
+    const preferMuse=poolEnabled&&(poolSnap?.preferOverApiKeys!==false);
+    const tryMusePool=async()=>{
+      if(!poolEnabled||typeof this.musePool?.ask!=='function')return null;
+      if(typeof this.musePool.hasAvailableAccount==='function'&&!this.musePool.hasAvailableAccount()){
+        errors.push('muse-pool:当前没有已登录且有剩余额度的 Muse 账号');
+        return null;
+      }
+      try{
+        const mResp=await this.musePool.ask({prompt,imageBase64,mimeType,purpose});
+        if(mResp&&mResp.text)return {provider:'muse-pool',model:mResp.accountName||'Muse',text:mResp.text};
+        errors.push('muse-pool:返回内容为空');
+      }catch(e){
+        errors.push('muse-pool:'+String(e?.message||e||'调用失败').slice(0,110));
+      }
+      return null;
+    };
+    if(preferMuse){
+      const museHit=await tryMusePool();
+      if(museHit)return museHit;
+    }
     // 1. 优先走 Gemini 多模态视觉（支持 Set-of-Marks 截图 + 结构化候选，自动轮询多把可用 Key）
     const allGemini=geminiKeyList(keys);
     if(allGemini.length){
@@ -263,7 +287,11 @@ class AIService{
         }
       }
     }
-    throw Error('AI 界面定位暂不可用（'+(errors.join('；')||'未配置可用 Gemini/Groq Key')+'）');
+    if(poolEnabled&&!preferMuse){
+      const museHit=await tryMusePool();
+      if(museHit)return museHit;
+    }
+    throw Error('AI 界面定位暂不可用（'+(errors.join('；')||'请先登录 Muse 账号池或配置 Gemini/Groq Key')+'）');
   }
   async generate(provider,prompt,options={}){
     if(!['gemini','groq'].includes(provider))throw Error('请选择 Gemini 或 Groq');

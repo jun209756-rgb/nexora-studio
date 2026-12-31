@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 const { effectiveMaxBrowsersForState, rankHealthyAccountsForPage } = require('./domain.cjs');
 const { normalizeMetricsSnapshot, normalizePostEdit } = require('./post-edit-summary.cjs');
+const { normalizeAutoEditConfig, ruleMatchesRecord, formatOffsetLabel } = require('./auto-edit-rules.cjs');
 
 function text(v) { return String(v ?? '').trim(); }
 
@@ -289,12 +290,190 @@ function createPostEditScheduler({
     if (timer) { clearInterval(timer); timer = null; }
   }
 
+  function getAutoEditConfig() {
+    return normalizeAutoEditConfig(store?.read?.()?.autoEditConfig);
+  }
+
+  function saveAutoEditConfig(patch = {}) {
+    let saved = null;
+    store.update('更新自动改帖规则配置', s => {
+      const prev = normalizeAutoEditConfig(s.autoEditConfig);
+      saved = normalizeAutoEditConfig({ ...prev, ...(patch && typeof patch === 'object' ? patch : {}) });
+      s.autoEditConfig = saved;
+    });
+    logger?.info?.('post-edit:auto-config', JSON.stringify({
+      enabled: saved.enabled,
+      offsets: saved.offsetsMinutes,
+      thresholdMetric: saved.thresholdMetric,
+      thresholdValue: saved.thresholdValue,
+      emojiCount: saved.emojiTable.filter(x => x.enabled !== false).length,
+    }));
+    emit();
+    return saved;
+  }
+
+  function scheduleAutoEditsForRecords({
+    recordIds = [],
+    configOverride = null,
+    accountId = '',
+    baseTimeMode = 'now', // 'publish'（按发布时间推算）| 'now'（按当前时间推算）
+    skipPastOffsets = false,
+    replaceExisting = false,
+  } = {}) {
+    const ids = [...new Set((Array.isArray(recordIds) ? recordIds : [recordIds]).map(text).filter(Boolean))];
+    if (!ids.length) throw new Error('请先选择至少一条已发布的帖文记录。');
+    if (ids.length > 500) throw new Error('单次最多为 500 条记录安排自动改帖计划。');
+
+    const baseCfg = getAutoEditConfig();
+    const cfg = configOverride && typeof configOverride === 'object'
+      ? normalizeAutoEditConfig({ ...baseCfg, ...configOverride })
+      : baseCfg;
+    if (!cfg.offsetsMinutes.length) throw new Error('请至少选择一个发帖后的自动改帖时间点。');
+
+    const nowMs = clock();
+    const nowIso = new Date(nowMs).toISOString();
+    const preferredAccount = text(accountId);
+    const batchId = 'pedit_auto_' + crypto.randomUUID().slice(0, 8);
+    const created = [];
+    let skipped = 0;
+
+    store.update(`安排多轮自动改帖计划（${ids.length} 条帖文 × ${cfg.offsetsMinutes.length} 轮）`, s => {
+      if (!Array.isArray(s.postEdits)) s.postEdits = [];
+      for (const rid of ids) {
+        const rec = (s.records || []).find(r => r.id === rid);
+        if (!rec || !rec.link) { skipped++; continue; }
+
+        if (replaceExisting) {
+          for (const old of s.postEdits) {
+            if (old && old.recordId === rid && old.editKind === 'auto_rule' && ['scheduled', 'queued'].includes(old.status)) {
+              old.status = 'canceled';
+              old.triggerSummary = '已被新的自动改帖计划替代';
+            }
+          }
+        }
+
+        let accId = preferredAccount;
+        let accName = '';
+        if (accId) {
+          const acc = (s.accounts || []).find(a => a.id === accId);
+          if (!acc) throw new Error('所选执行账号不存在。');
+          accName = acc.name || acc.email || acc.id;
+        }
+
+        const anchorMs = baseTimeMode === 'publish' && Number.isFinite(Date.parse(rec.published || ''))
+          ? Date.parse(rec.published)
+          : nowMs;
+        const baseCaption = (rec.contentSnapshot && rec.contentSnapshot.known !== false && typeof rec.contentSnapshot.caption === 'string')
+          ? rec.contentSnapshot.caption
+          : currentCaptionOfRecord(rec);
+        const totalRounds = cfg.offsetsMinutes.length;
+
+        cfg.offsetsMinutes.forEach((offsetMinutes, idx) => {
+          const targetMs = anchorMs + offsetMinutes * 60000;
+          if (skipPastOffsets && targetMs < nowMs - 60000) {
+            skipped++;
+            return;
+          }
+          const existsSame = s.postEdits.some(e => e && e.recordId === rid && e.editKind === 'auto_rule' && ['scheduled', 'queued', 'running'].includes(e.status) && Number(e.offsetMinutes) === offsetMinutes);
+          if (existsSame) { skipped++; return; }
+
+          const schedIso = new Date(Math.max(targetMs, nowMs)).toISOString();
+          const row = normalizePostEdit({
+            id: 'pedit_' + crypto.randomUUID(),
+            recordId: rec.id,
+            pageId: rec.page,
+            target: rec.target || '@page',
+            link: rec.link,
+            accountId: accId,
+            accountName: accName,
+            mode: 'scheduled',
+            editKind: 'auto_rule',
+            scheduledAt: schedIso,
+            createdAt: nowIso,
+            status: targetMs <= nowMs ? 'queued' : 'scheduled',
+            baseCaption,
+            previousCaption: currentCaptionOfRecord(rec),
+            newCaption: '',
+            beforeMetrics: normalizeMetricsSnapshot({
+              likes: rec.likes,
+              comments: rec.comments,
+              shares: rec.shares,
+              views: rec.views,
+              capturedAt: rec.captured || '',
+              source: rec.captured ? '排程前已有采集' : '',
+            }),
+            ruleSnapshot: {
+              thresholdMetric: cfg.thresholdMetric,
+              thresholdValue: cfg.thresholdValue,
+              promoCtaText: cfg.promoCtaText,
+              promoCtaPosition: cfg.promoCtaPosition,
+              stopAfterThreshold: cfg.stopAfterThreshold,
+              emojiMinCount: cfg.emojiMinCount,
+              emojiMaxCount: cfg.emojiMaxCount,
+              emojiTable: cfg.emojiTable,
+            },
+            roundIndex: idx + 1,
+            totalRounds,
+            offsetMinutes,
+            triggerSummary: `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：达标前自动加减 ${cfg.emojiMinCount}-${cfg.emojiMaxCount} 个表情，达标加引导语`,
+            batchId,
+          });
+          s.postEdits.push(row);
+          created.push(row);
+        });
+      }
+      if (s.postEdits.length > 5000) s.postEdits = s.postEdits.slice(-5000);
+    });
+
+    logger?.info?.('post-edit:auto-schedule', JSON.stringify({ records: ids.length, created: created.length, skipped, baseTimeMode, batchId }));
+    emit();
+    if (created.some(x => x.status === 'queued')) {
+      setImmediate(() => { if (!closed) tick().catch(() => {}); });
+    }
+    return { created: created.length, skipped, batchId, items: created };
+  }
+
+  function autoEnrollPublishedRecord(recordId) {
+    const rid = text(recordId);
+    if (!rid || !store) return { enrolled: 0 };
+    const s = store.read();
+    const cfg = normalizeAutoEditConfig(s.autoEditConfig);
+    if (!cfg.enabled) return { enrolled: 0 };
+    const rec = (s.records || []).find(r => r.id === rid);
+    if (!rec || !rec.link || !ruleMatchesRecord(cfg, rec)) return { enrolled: 0 };
+    try {
+      const res = scheduleAutoEditsForRecords({
+        recordIds: [rid],
+        configOverride: cfg,
+        baseTimeMode: 'publish',
+        skipPastOffsets: true,
+        replaceExisting: false,
+      });
+      return { enrolled: res.created, batchId: res.batchId };
+    } catch (e) {
+      logger?.warn?.('post-edit:auto-enroll-failed', JSON.stringify({ recordId: rid, error: String(e?.message || e) }));
+      return { enrolled: 0 };
+    }
+  }
+
   if (autoTick && intervalMs > 0) {
     timer = setInterval(() => { if (!closed) tick().catch(() => {}); }, Math.max(2000, Number(intervalMs) || 5000));
     timer.unref?.();
   }
 
-  return { createEdits, cancelEdit, runNow, deleteEdit, tick, onBrowserTaskDone, close };
+  return {
+    createEdits,
+    cancelEdit,
+    runNow,
+    deleteEdit,
+    getAutoEditConfig,
+    saveAutoEditConfig,
+    scheduleAutoEditsForRecords,
+    autoEnrollPublishedRecord,
+    tick,
+    onBrowserTaskDone,
+    close,
+  };
 }
 
 module.exports = {

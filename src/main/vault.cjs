@@ -4,7 +4,7 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {atomicWriteFile}=require('./store.cjs');
 const HEADER=Buffer.from('MUSE-VAULT-1\n');
-const EMPTY=()=>({version:1,accounts:{},keys:{gemini:[],geminiHealth:[],groq:[],groqHealth:[],keyMeta:{gemini:{},groq:{},tokens:{}},meta:{},pagePicture:'',userToken:'',appToken:'',googleServiceAccount:'',googleServiceAccountMeta:'',googleOAuthToken:'',driveToken:''}});
+const EMPTY=()=>({version:1,accounts:{},museProxies:{},keys:{gemini:[],geminiHealth:[],groq:[],groqHealth:[],keyMeta:{gemini:{},groq:{},tokens:{}},meta:{},pagePicture:'',userToken:'',appToken:'',googleServiceAccount:'',googleServiceAccountMeta:'',googleOAuthToken:'',driveToken:''}});
 const DEFAULT_KEY_ROTATION_DAYS=90;
 const SINGLE_TOKEN_FIELDS=['pagePicture','userToken','appToken','googleServiceAccount','driveToken'];
 // V8.1.12 lane C：Gemini 配额标记只在一段时间内跳过该 Key（配额会恢复，
@@ -82,6 +82,11 @@ function validatePayload(input){
     if(cookies.length>512*1024)throw Error('账号 Cookie 数据过大（上限 512 KB）');
     out.accounts[id]={password:String(a.password||''),totp:normalizeTotp(a.totp||''),...(cookies?{cookies}:{})};
     if(out.accounts[id].password.length>4096)throw Error('密码字段过长');
+  }
+  for(const [id,proxy] of Object.entries(input.museProxies||{})){
+    if(!validAccountId(id))continue;
+    const pStr=String(proxy||'').trim();
+    if(pStr&&pStr.length<=1024)out.museProxies[id]=pStr;
   }
   const k=input.keys||{};
   for(const n of ['pagePicture','userToken','appToken','googleServiceAccount','googleServiceAccountMeta','googleOAuthToken','driveToken'])out.keys[n]=String(k[n]||'');
@@ -238,6 +243,9 @@ class Vault{
     this.payload=clone(snapshot.payload);this.locked=Boolean(snapshot.locked);this.warning=String(snapshot.warning||'');this.known=new Set([...this.known,...snapshot.known||[]]);this.remember();
   }
   getAccount(id){this.assertUnlocked();if(!validAccountId(id))throw Error('账号编号无效');return clone(Object.hasOwn(this.payload.accounts,id)?this.payload.accounts[id]:{password:'',totp:'',cookies:''});}
+  getMuseProxy(id){this.assertUnlocked();if(!validAccountId(id))return '';return Object.hasOwn(this.payload.museProxies||{},id)?String(this.payload.museProxies[id]||''):'';}
+  saveMuseProxy(id,proxyUrl){if(!validAccountId(id))throw Error('Muse 账号编号无效');const value=this.readAll();if(!value.museProxies||typeof value.museProxies!=='object')value.museProxies={};const s=String(proxyUrl||'').trim();if(s)value.museProxies[id]=s.slice(0,1024);else delete value.museProxies[id];return this.replaceAll(value);}
+  deleteMuseProxy(id){if(!validAccountId(id))return;const value=this.readAll();if(value.museProxies&&Object.hasOwn(value.museProxies,id)){delete value.museProxies[id];this.replaceAll(value);}}
   getKeys(){this.assertUnlocked();return clone(this.payload.keys);}
   replaceAll(value){
     this.assertAvailable();const payload=validatePayload(value);this.remember(payload);const encrypted=Buffer.concat([HEADER,this.safe.encryptString(JSON.stringify(payload))]);

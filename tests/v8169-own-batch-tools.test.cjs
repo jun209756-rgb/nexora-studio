@@ -43,7 +43,7 @@ function synth() {
   };
 }
 
-test('V8.1.76 own-posts batch: each page only uses its own group, only fresh posts, per-page positions (main + chosen groups)', () => {
+test('V8.1.77 own-posts batch: each page only uses its own group, only fresh posts, per-page positions (main + chosen groups)', () => {
   const st = synth();
   // p0 已发过，p1 已排过 -> 都不应再被选中
   st.records.push({ post: 'p0', page: st.pages[0].id, target: '@page', link: 'https://www.facebook.com/reel/1' });
@@ -77,7 +77,7 @@ test('V8.1.76 own-posts batch: each page only uses its own group, only fresh pos
   assert.ok(t[1] - t[0] >= 15 * 60000 && t[2] - t[1] >= 15 * 60000);
 });
 
-test('V8.1.76 own-posts batch: groups outside the page pool are ignored with a warning; short posts warn; empty group skips the page', () => {
+test('V8.1.77 own-posts batch: groups outside the page pool are ignored with a warning; short posts warn; empty group skips the page', () => {
   const st = synth();
   const plan = planOwnPostsBatch(st, {
     items: [{ pageId: st.pages[1].id, group: 'RS-来自我们的厨房', positions: ['@page', 'g1', 'g3'], perPosition: 2 }],
@@ -93,7 +93,7 @@ test('V8.1.76 own-posts batch: groups outside the page pool are ignored with a w
   assert.equal(none.entries.length, 0);
 });
 
-test('V8.1.76 own-posts jobs can be created (main page + pool groups) in one atomic call and keep their planned times', async () => {
+test('V8.1.77 own-posts jobs can be created (main page + pool groups) in one atomic call and keep their planned times', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8169-'));
   const store = await openStore({ dataDir: tmp });
   const domain = createDomain(store);
@@ -123,7 +123,7 @@ test('V8.1.76 own-posts jobs can be created (main page + pool groups) in one ato
   }
 });
 
-test('V8.1.76 extension sync copies extensions + settings + registry to other accounts, never touches cookies/login, backs up old registry', () => {
+test('V8.1.77 extension sync copies extensions + settings + registry to other accounts, never touches cookies/login, backs up old registry', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8169-ext-'));
   try {
     const profilePathFn = (dir, id) => path.join(dir, 'profiles', 'account-' + id);
@@ -177,7 +177,7 @@ test('V8.1.76 extension sync copies extensions + settings + registry to other ac
   }
 });
 
-test('V8.1.76 account cache sizes are measured and clearing several accounts frees exactly the cache', () => {
+test('V8.1.77 account cache sizes are measured and clearing several accounts frees exactly the cache', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8169-cache-'));
   try {
     const pf = (dir, id) => path.join(dir, 'profiles', 'account-' + id);
@@ -198,7 +198,7 @@ test('V8.1.76 account cache sizes are measured and clearing several accounts fre
   }
 });
 
-test('V8.1.76 page-creation: category failures auto-retry (max 2) without marking failed; manual retry resets; already-existing same-name page is adopted instead of re-created', async () => {
+test('V8.1.77 page-creation: category failures auto-retry (max 2) without marking failed; manual retry resets; already-existing same-name page is adopted instead of re-created', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8169-pf-'));
   const store = await openStore({ dataDir: tmp });
   const domain = createDomain(store);
@@ -267,7 +267,7 @@ test('V8.1.76 page-creation: category failures auto-retry (max 2) without markin
   assert.equal(createClicked, false);
 });
 
-test('V8.1.76 wiring: new wizard, account tools, IPC and no old allocation/time questions in the main flow', () => {
+test('V8.1.77 wiring: new wizard, account tools, IPC and no old allocation/time questions in the main flow', () => {
   const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
   const bp = read('src/renderer/BatchPost.jsx');
   assert.ok(bp.includes('每个专页发自己的帖子') && bp.includes('发布位置') && bp.includes('未发帖子'));

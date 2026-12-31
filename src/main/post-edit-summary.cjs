@@ -25,6 +25,7 @@ function normalizeMetricsSnapshot(raw = {}) {
     likes: metricNum(r.likes),
     comments: metricNum(r.comments),
     shares: metricNum(r.shares),
+    views: metricNum(r.views),
     capturedAt: typeof r.capturedAt === 'string' ? r.capturedAt : '',
     source: typeof r.source === 'string' ? r.source : '',
   };
@@ -33,6 +34,12 @@ function normalizeMetricsSnapshot(raw = {}) {
 function normalizePostEdit(raw = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const status = EDIT_STATUSES.includes(r.status) ? r.status : 'scheduled';
+  const editKind = r.editKind === 'auto_rule' ? 'auto_rule' : 'manual';
+  const triggeredAction = ['emoji_adjust', 'promo_cta'].includes(r.triggeredAction) ? r.triggeredAction : '';
+  const rawRound = Number(r.roundIndex);
+  const rawTotal = Number(r.totalRounds);
+  const rawOffset = Number(r.offsetMinutes);
+  const rawEmojiDelta = Number(r.emojiDelta);
   return {
     id: String(r.id || '').trim(),
     recordId: String(r.recordId || '').trim(),
@@ -42,30 +49,40 @@ function normalizePostEdit(raw = {}) {
     accountId: String(r.accountId || '').trim(),
     accountName: String(r.accountName || '').trim(),
     mode: r.mode === 'scheduled' ? 'scheduled' : 'now',
+    editKind,
     scheduledAt: typeof r.scheduledAt === 'string' ? r.scheduledAt : '',
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
     startedAt: typeof r.startedAt === 'string' ? r.startedAt : '',
     executedAt: typeof r.executedAt === 'string' ? r.executedAt : '',
     status,
+    baseCaption: typeof r.baseCaption === 'string' ? r.baseCaption : '',
     previousCaption: typeof r.previousCaption === 'string' ? r.previousCaption : '',
     newCaption: typeof r.newCaption === 'string' ? r.newCaption : '',
     beforeMetrics: normalizeMetricsSnapshot(r.beforeMetrics),
+    ruleSnapshot: r.ruleSnapshot && typeof r.ruleSnapshot === 'object' && !Array.isArray(r.ruleSnapshot) ? r.ruleSnapshot : null,
+    roundIndex: Number.isFinite(rawRound) && rawRound >= 1 ? Math.trunc(rawRound) : 0,
+    totalRounds: Number.isFinite(rawTotal) && rawTotal >= 1 ? Math.trunc(rawTotal) : 0,
+    offsetMinutes: Number.isFinite(rawOffset) && rawOffset >= 1 ? Math.trunc(rawOffset) : 0,
+    triggeredAction,
+    triggerSummary: typeof r.triggerSummary === 'string' ? r.triggerSummary : '',
+    emojiDelta: Number.isFinite(rawEmojiDelta) ? Math.trunc(rawEmojiDelta) : 0,
     error: typeof r.error === 'string' ? r.error : '',
     batchId: typeof r.batchId === 'string' ? r.batchId : '',
   };
 }
 
-// 计算某次改帖「改前互动」与当前记录最新互动的对比增量。
+// 计算某次改帖「改前互动」与当前记录最新互动的对比增量（含观看量）。
 function computeEditMetricsDelta(edit, record) {
   const before = normalizeMetricsSnapshot(edit?.beforeMetrics);
   const current = {
     likes: metricNum(record?.likes),
     comments: metricNum(record?.comments),
     shares: metricNum(record?.shares),
+    views: metricNum(record?.views),
     capturedAt: typeof record?.captured === 'string' ? record.captured : '',
   };
-  const delta = { likes: null, comments: null, shares: null };
-  for (const k of ['likes', 'comments', 'shares']) {
+  const delta = { likes: null, comments: null, shares: null, views: null };
+  for (const k of ['likes', 'comments', 'shares', 'views']) {
     if (before[k] != null && current[k] != null) delta[k] = current[k] - before[k];
   }
   const executedMs = Date.parse(edit?.executedAt || '');
@@ -77,9 +94,9 @@ function computeEditMetricsDelta(edit, record) {
     before,
     current,
     delta,
-    hasAnyBefore: before.likes != null || before.comments != null || before.shares != null,
-    hasAnyCurrent: current.likes != null || current.comments != null || current.shares != null,
-    hasAnyDelta: delta.likes != null || delta.comments != null || delta.shares != null,
+    hasAnyBefore: before.likes != null || before.comments != null || before.shares != null || before.views != null,
+    hasAnyCurrent: current.likes != null || current.comments != null || current.shares != null || current.views != null,
+    hasAnyDelta: delta.likes != null || delta.comments != null || delta.shares != null || delta.views != null,
     needsRecollect,
   };
 }

@@ -105,10 +105,11 @@ const metricWords = {
   likes: /all reactions|total reactions|\breactions\b|people reacted|全部心情|所有心情|全部回应|全部回應|回应总数|回應總數|总心情|總心情|赞和心情|讚和心情|\d\s*(?:人赞|人讚|个赞|個讚|likes\b)|svi(?:đ|d)anja|reakcij[ae]|свиђања|реакциј[ае]|харесвания|реакции|αντιδράσεις/i,
   comments: /\bcomments?\b|条评论|條評論|则留言|則留言|条留言|條留言|评论|評論|留言|komentar[ai]?|коментар[аи]?|σχόλι[αο]/i,
   shares: /\bshares?\b|次分享|次转发|次轉發|分享|转发|轉發|deljenja|дељења|споделяния|κοινοποιήσεις/i,
+  views: /\d[\d,.\s\u00a0\u202f]*[kKmMbB千万億亿]?\s*(?:views?|plays?)\b|\b(?:views|plays|video views|reel plays)\s*[:：]?\s*\d|次播放|次观看|次觀看|播放量|观看量|觀看量|播放次数|播放次數|观看次数|觀看次數|人看过|人看過|pregleda|прегледа|прегледи|προβολές/i,
 };
 
 function extractMetrics(labels) {
-  const values = {likes: [], comments: [], shares: []}, evidence = {likes: [], comments: [], shares: []}, approximate = {};
+  const values = {likes: [], comments: [], shares: [], views: []}, evidence = {likes: [], comments: [], shares: [], views: []}, approximate = {};
   for (const original of labels || []) {
     const label = String(original).replace(/\s+/g, ' ').trim();
     if (!label || label.length > 200 || /\brepl(?:y|ies)\b|\bnotifications?\b|\b(?:more|new|previous|remaining|hidden|additional|unread|ago)\b|most relevant|条回复|條回覆|个回复|個回覆|更多|新评论|新評論|新增|隐藏|隱藏|最相关|最相關|天前|小时前|小時前|分钟前|分鐘前|秒前/i.test(label)) continue;

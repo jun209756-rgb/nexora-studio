@@ -497,21 +497,58 @@ async function editFacebookPostInBrowser({
   page,
   context,
   link,
-  newCaption,
+  newCaption = '',
+  resolveCaption = null,
   pageEntity,
   account,
   ensurePageIdentity = null,
   identityCookieId = async () => '',
   readLiveMetrics = null,
   captionsMatch = defaultCaptionsMatch,
+  ai = null,
+  store = null,
+  settings = null,
+  locateTargetWithAI = null,
+  clickCoordinatesVisibly = null,
   task = null,
   step = async () => {},
   logger = null,
   sleep = defaultSleep,
 } = {}) {
-  const targetCaption = String(newCaption ?? '').replace(/\r\n/g, '\n');
-  if (!targetCaption.trim()) throw actionError('改帖文案不能为空。');
+  let targetCaption = String(newCaption ?? '').replace(/\r\n/g, '\n');
+  if (!targetCaption.trim() && typeof resolveCaption !== 'function') throw actionError('改帖文案不能为空。');
   if (!link) throw actionError('缺少要修改的帖文链接。');
+
+  const tryAiAssistClick = async ({ goal, purpose, forbidNote, forbidRe, requireEnabled = true }) => {
+    if (!ai || typeof locateTargetWithAI !== 'function') return { ok: false };
+    const poolEnabled = (() => { try { return store?.read?.()?.musePool?.enabled === true && store?.read?.()?.musePool?.assistEdit === false; } catch { return false; } })();
+    if (poolEnabled && !(ai.hasAssistKey?.())) return { ok: false };
+    try {
+      const hit = await locateTargetWithAI(page, ai, {
+        goal,
+        purpose,
+        forbidNote,
+        forbidRe,
+        requireEnabled,
+        logger,
+        store,
+        settings,
+        jobId: task?.editId || task?.id || '',
+        accountId: account?.id || '',
+        accountName: account?.name || '',
+      });
+      if (!hit?.ok) return { ok: false, reason: hit?.reason || '' };
+      if (typeof clickCoordinatesVisibly === 'function') {
+        await clickCoordinatesVisibly(page, hit.cx, hit.cy, { settings: settings || {}, label: `AI 辅助点击：${purpose}`, sleep });
+      } else if (page.mouse?.click) {
+        await page.mouse.click(hit.cx, hit.cy);
+      }
+      logger?.info?.('改帖 AI 辅助点击成功', JSON.stringify({ purpose, provider: hit.provider || '', model: hit.model || '', cx: hit.cx, cy: hit.cy }));
+      return { ok: true, cx: hit.cx, cy: hit.cy, provider: hit.provider || '', model: hit.model || '' };
+    } catch {
+      return { ok: false };
+    }
+  };
 
   // 1. 确保当前处于目标专页身份（Facebook 要求以发帖专页身份才能编辑专页帖）
   const activeId = String((await identityCookieId(context).catch(() => '')) || '').trim();
@@ -533,14 +570,31 @@ async function editFacebookPostInBrowser({
   const curUrl = String(page.url?.() || link || '');
   const isReel = /\/reels?\//i.test(link) || /\/reels?\//i.test(curUrl);
 
-  // 3. 改前现场读取互动数据（点赞、评论、分享），作为改帖前基线快照
+  // 3. 改前现场读取互动数据（观看量、点赞、评论、分享），作为改帖前基线快照与自动改帖阈值判断依据
   let liveMetrics = null;
   if (typeof readLiveMetrics === 'function') {
-    await step(task, page, '正在记录改帖前的点赞、评论、分享数据…');
+    await step(task, page, '正在记录改帖前的观看量、点赞、评论、分享数据…');
     try { liveMetrics = await readLiveMetrics(page, link); } catch {}
   }
 
-  // 4. 打开帖文/Reels「…」操作菜单并点击「编辑帖子 / 编辑 Reel」（支持多候选按钮回退与等待重试）
+  // 3.5 动态自动改帖决策：根据现场读取到的观看量/点赞/评论/分享，实时决定「加减 3-5 表情」还是「达标加引导语」
+  let autoDecision = null;
+  if (typeof resolveCaption === 'function') {
+    const resolved = await resolveCaption({ liveMetrics, curUrl, isReel });
+    if (resolved && typeof resolved === 'object') {
+      autoDecision = resolved.decision || resolved;
+      const nextText = String(resolved.nextCaption ?? resolved.caption ?? '').replace(/\r\n/g, '\n');
+      if (nextText.trim()) targetCaption = nextText;
+    } else if (typeof resolved === 'string' && resolved.trim()) {
+      targetCaption = resolved.replace(/\r\n/g, '\n');
+    }
+    if (!targetCaption.trim()) throw actionError('自动改帖生成的目标文案为空，已停止操作。');
+    if (autoDecision?.summary) {
+      await step(task, page, `自动改帖判定：${autoDecision.summary}`);
+    }
+  }
+
+  // 4. 打开帖文/Reels「…」操作菜单并点击「编辑帖子 / 编辑 Reel」（DOM 优先，未命中时自动调用 Muse / AI 视觉辅助）
   await step(task, page, isReel ? '正在打开 Reels「…」更多菜单，寻找「编辑 Reel / 编辑帖子」…' : '正在打开帖文操作菜单，寻找「编辑帖子」…');
   let editClick = { menuOpen: false, clicked: false, items: [] };
   let lastMenuClick = { clicked: false, totalCandidates: 0, candidateLabels: [], sampleButtons: [] };
@@ -550,6 +604,20 @@ async function editFacebookPostInBrowser({
     lastMenuClick = await openPostActionMenu(page, { isReel, skipIndex: 0 });
     if (lastMenuClick.clicked) break;
     await sleep(1000);
+  }
+
+  if (!lastMenuClick.clicked) {
+    const aiMenu = await tryAiAssistClick({
+      goal: isReel
+        ? '找到当前 Reels 视频右侧或底部的「更多 / …」三点操作菜单按钮（用于打开编辑 Reel 菜单）'
+        : '找到当前主帖文右上角的「… / 此帖子的操作」三点操作菜单按钮（用于打开编辑帖子菜单）',
+      purpose: '改帖定位操作菜单按钮',
+      forbidNote: '严禁点击评论区里单条评论的三点菜单、顶部导航栏、删除、速推或退出按钮',
+      forbidRe: /评论|留言|comment|删除|delete|速推|boost|退出|log\s*out/i,
+    });
+    if (aiMenu.ok) {
+      lastMenuClick = { clicked: true, bx: aiMenu.cx, by: aiMenu.cy, totalCandidates: 1, candidateLabels: ['ai-assist-menu'] };
+    }
   }
 
   if (!lastMenuClick.clicked) {
@@ -573,9 +641,21 @@ async function editFacebookPostInBrowser({
     }
     editClick = ec;
     if (ec.clicked) break;
-    if (ec.menuOpen && page.keyboard?.press) {
-      await page.keyboard.press('Escape').catch(() => {});
-      await sleep(350);
+    if (ec.menuOpen) {
+      const aiEditItem = await tryAiAssistClick({
+        goal: '在当前已展开的操作菜单中，找到并点击「编辑帖子 / 编辑 Reel / 编辑视频 / Edit post / Edit reel」菜单项',
+        purpose: '改帖定位编辑菜单项',
+        forbidNote: '严禁点击删除、移至回收站、隐藏、速推、广告、取消关注或举报',
+        forbidRe: /删除|回收站|delete|trash|remove|hide|隐藏|速推|boost|举报|report/i,
+      });
+      if (aiEditItem.ok) {
+        editClick = { menuOpen: true, clicked: true, text: 'ai-edit-item', bx: aiEditItem.cx, by: aiEditItem.cy, items: allSeenItems };
+        break;
+      }
+      if (page.keyboard?.press) {
+        await page.keyboard.press('Escape').catch(() => {});
+        await sleep(350);
+      }
     }
   }
 
@@ -641,16 +721,27 @@ async function editFacebookPostInBrowser({
     throw actionError('填入编辑框的文案与目标内容不一致，已停止保存，请检查账号窗口。');
   }
 
-  // 7. 点击「保存 / Save」并等待弹窗或保存完成确认
+  // 7. 点击「保存 / Save」并等待弹窗或保存完成确认（DOM 未命中时由 Muse / AI 视觉辅助）
   await step(task, page, '文案核对一致，正在点击保存…');
   let saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source], { scopeSelector: inline ? '[role="main"]' : '[role="dialog"]' });
   if (!saveClick.clicked && inline) {
     saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source]);
   }
   if (!saveClick.clicked) {
+    const aiSave = await tryAiAssistClick({
+      goal: '找到并点击编辑帖文窗口底部的蓝色「保存 / Save / 完成 / Done」提交按钮',
+      purpose: '改帖定位保存按钮',
+      forbidNote: '严禁点击取消、关闭(X)、放弃编辑、删除或速推',
+      forbidRe: /取消|放弃|discard|cancel|关闭|close|删除|delete|速推|boost/i,
+    });
+    if (aiSave.ok) {
+      saveClick = { clicked: true, bx: aiSave.cx, by: aiSave.cy, text: 'ai-save' };
+    }
+  }
+  if (!saveClick.clicked) {
     if (captionsMatch(beforeText, targetCaption)) {
       if (page.keyboard?.press) await page.keyboard.press('Escape').catch(() => {});
-      return { ok: true, unchanged: true, beforeMetrics: liveMetrics, executedAt: new Date().toISOString(), message: '目标文案与原帖完全一致，无需改动。' };
+      return { ok: true, unchanged: true, resolvedCaption: targetCaption, autoDecision, beforeMetrics: liveMetrics, executedAt: new Date().toISOString(), message: '目标文案与原帖完全一致，无需改动。' };
     }
     throw actionError('未找到可点击的「保存」按钮（可能文案未变化或超过字数限制）。');
   }
@@ -678,12 +769,14 @@ async function editFacebookPostInBrowser({
   }
 
   await sleep(1000);
-  logger?.info?.('自动改帖成功', JSON.stringify({ link, accountId: account?.id || '', captionLen: targetCaption.length, isReel }));
+  logger?.info?.('自动改帖成功', JSON.stringify({ link, accountId: account?.id || '', captionLen: targetCaption.length, isReel, autoAction: autoDecision?.action || '' }));
   return {
     ok: true,
+    resolvedCaption: targetCaption,
+    autoDecision,
     beforeMetrics: liveMetrics,
     executedAt: new Date().toISOString(),
-    message: '改帖已保存成功',
+    message: autoDecision?.summary ? `改帖成功（${autoDecision.summary}）` : '改帖已保存成功',
   };
 }
 
