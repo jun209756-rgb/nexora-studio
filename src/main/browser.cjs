@@ -9300,7 +9300,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               });
               throw editErr;
             }
-            const errMsg = safeError(editErr).slice(0, 300);
+            const errMsg = (editErr && editErr.userMessage ? String(editErr.userMessage) : safeError(editErr)).slice(0, 300);
+            logger?.warn?.('改帖失败详情', JSON.stringify({ taskId: task.id, editId: editRow.id, link: rec.link, message: errMsg, rawError: String(editErr?.message || editErr || '').slice(0, 300) }));
             store.update('记录改帖失败', s => {
               const row = (s.postEdits || []).find(e => e.id === editRow.id);
               if (row) { row.status = 'failed'; row.error = errMsg; }

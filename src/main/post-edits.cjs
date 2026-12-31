@@ -278,9 +278,10 @@ function createPostEditScheduler({
   }
 
   function onBrowserTaskDone(task) {
-    if (!task) return;
+    if (!task) return Promise.resolve();
     if (task.editId) inFlight.delete(task.editId);
     if (!closed) setImmediate(() => { tick().catch(() => {}); });
+    return Promise.resolve();
   }
 
   function close() {
