@@ -1,5 +1,5 @@
 'use strict';
-// V8.1.82:
+// V8.1.83:
 // 1) Muse 免费账号池：沙盒 URL 白名单、提示词本机隐私脱敏、代理凭据加密脱敏、
 //    实时配额与限流自动切换、无缝接入 AIService（零 API Key 可用）。
 // 2) 自动改帖策略：发帖后多选时间点定时多轮改帖、观看量(views)采集、
@@ -59,11 +59,11 @@ function makeStore(extra = {}) {
   };
 }
 
-test('V8.1.82: 版本号升级至 8.1.82', () => {
-  assert.equal(pkg.version, '8.1.82');
+test('V8.1.83: 版本号升级至 8.1.83', () => {
+  assert.equal(pkg.version, '8.1.83');
 });
 
-test('V8.1.82 Muse 隐私硬隔离: URL 白名单、本机信息脱敏、代理凭据加密保存与日志脱敏', () => {
+test('V8.1.83 Muse 隐私硬隔离: URL 白名单、本机信息脱敏、代理凭据加密保存与日志脱敏', () => {
   // 1) 官方域名白名单
   assert.equal(isAllowedMuseUrl('https://muse.ai'), true);
   assert.equal(isAllowedMuseUrl('https://www.meta.ai/chat'), true);
@@ -107,7 +107,7 @@ test('V8.1.82 Muse 隐私硬隔离: URL 白名单、本机信息脱敏、代理�
   }
 });
 
-test('V8.1.82 Muse 免费账号池: 额度统计、多账号轮询、限流自动切换，且零 API Key 下无缝驱动 AIService', async () => {
+test('V8.1.83 Muse 免费账号池: 额度统计、多账号轮询、限流自动切换，且零 API Key 下无缝驱动 AIService', async () => {
   const store = makeStore();
   let now = Date.parse('2026-12-31T18:00:00.000Z');
   const calls = [];
@@ -156,7 +156,7 @@ test('V8.1.82 Muse 免费账号池: 额度统计、多账号轮询、限流自�
   pool.close();
 });
 
-test('V8.1.82 观看量采集 + 自动改帖规则: 达标前加减 3-5 个表情，达到 10000 观看量自动追加带链接引导语', () => {
+test('V8.1.83 观看量采集 + 自动改帖规则: 达标前加减 3-5 个表情，达到 10000 观看量自动追加带链接引导语', () => {
   // 1) Reels HTML 与 DOM 均支持观看量 (views) 解析
   const reelUrl = 'https://www.facebook.com/reel/1108338042218931/';
   const html = `<html><body><script type="application/json">${JSON.stringify({
@@ -217,7 +217,7 @@ test('V8.1.82 观看量采集 + 自动改帖规则: 达标前加减 3-5 个表�
   assert.equal(demo[2].reachedThreshold, true);
 });
 
-test('V8.1.82 端到端自动改帖调度: 第1轮未达标加表情，第2轮达10000观看量自动挂引导语并取消第3轮', async t => {
+test('V8.1.83 端到端自动改帖调度: 第1轮未达标加表情，第2轮达10000观看量自动挂引导语并取消第3轮', async t => {
   const reelUrl = 'https://www.facebook.com/reel/1108338042218931/';
   const baseCaption = '早安祝福，愿平安喜乐';
   let liveViews = 3500;
@@ -375,7 +375,7 @@ test('V8.1.82 端到端自动改帖调度: 第1轮未达标加表情，第2轮�
   assert.equal(diff.delta.views, 12800 - 3500);
 });
 
-test('V8.1.82 兼容性: 缺少 musePool / autoEditConfig 的旧版工作区状态可无损迁移校验通过', () => {
+test('V8.1.83 兼容性: 缺少 musePool / autoEditConfig 的旧版工作区状态可无损迁移校验通过', () => {
   const legacy = defaultState();
   delete legacy.musePool;
   delete legacy.autoEditConfig;

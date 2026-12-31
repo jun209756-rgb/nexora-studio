@@ -11,8 +11,14 @@ function recordCaptionOf(r) {
   return r.contentSnapshot?.caption || '无文字正文';
 }
 
-function recordImageOf(r) {
-  return r?.thumb || r?.contentSnapshot?.mediaId || r?.contentSnapshot?.media || '';
+function recordImageOf(r, postMap) {
+  if (!r) return '';
+  const c = r.contentSnapshot || {};
+  const direct = r.thumbMedia || c.thumbMedia || (c.mime?.startsWith('image/') ? c.mediaId : '') || r.thumb || '';
+  if (direct) return direct;
+  const post = r.post && postMap ? postMap.get(r.post) : null;
+  if (!post) return '';
+  return post.thumbMedia || (post.mediaMime?.startsWith('image/') ? post.mediaId : '') || '';
 }
 
 function formatCountdown(iso, nowMs) {
@@ -68,6 +74,7 @@ export function EditOverviewView({ query = '', openModal, navigate }) {
   );
 
   // 把每条参与过改帖的帖文与它的全部改帖记录聚合成一行总览
+  const postMap = useMemo(() => new Map((state.posts || []).map(p => [p.id, p])), [state.posts]);
   const items = useMemo(() => {
     const recordMap = new Map((state.records || []).map(r => [r.id, r]));
     const grouped = new Map();
@@ -299,7 +306,7 @@ export function EditOverviewView({ query = '', openModal, navigate }) {
                 <tr>
                   <td style={{ minWidth: 240, maxWidth: 320 }}>
                     <button type="button" className="asset-cell" onClick={() => openModal({ type: 'recordDetail', record: r })}>
-                      <Media id={recordImageOf(r)} style={{ width: 64, height: 64 }} />
+                      <Media id={recordImageOf(r, postMap)} style={{ width: 76, height: 76 }} />
                       <span>
                         <strong className="clamp2">{recordCaptionOf(r)}</strong>
                         <small className="muted">发布：{displayDate(r.published, tz)}</small>

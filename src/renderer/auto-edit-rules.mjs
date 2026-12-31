@@ -10,6 +10,8 @@ export const {
   parseEmojiPaste,
   parseCaptionLines,
   generateFrontLoadedRoute,
+  buildRouteStepsForPost,
+  normalizeCustomRouteSteps,
   defaultAutoEditConfig,
   normalizeAutoEditConfig,
   formatOffsetLabel,

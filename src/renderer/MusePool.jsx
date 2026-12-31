@@ -318,6 +318,10 @@ export function MusePoolView() {
               <input type="checkbox" checked={snap.assistEdit !== false} onChange={e => savePoolConfig({ assistEdit: e.target.checked })} />
               <span>改帖辅助定位</span>
             </label>
+            <label className="mp-hero-check" title="开启后每次改帖直接优先交给 Muse 自主看页面、识别任意语言并完成点击改帖，失败再自动回退内置引擎">
+              <input type="checkbox" checked={snap.museAgentFirst !== false} onChange={e => savePoolConfig({ museAgentFirst: e.target.checked })} />
+              <span>🤖 改帖优先由 Muse 自主操控浏览器</span>
+            </label>
             <label className="mp-hero-check">
               <input type="checkbox" checked={snap.allowScreenshot !== false} onChange={e => savePoolConfig({ allowScreenshot: e.target.checked })} />
               <span>仅传 Facebook 非敏感页标框图</span>

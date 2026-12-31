@@ -18,14 +18,15 @@ const UNPIN_RE = /取消置顶|取消置頂|取消釘選|unpin/i;
 const PIN_CONFIRM_RE = /^(?:置顶|置頂|釘選|确认|確認|确定|確定|pin|confirm)$/i;
 const PINNED_BADGE_RE = /已置顶|已置頂|已釘選|置顶评论|置頂留言|釘選留言|pinned comment|pinned/i;
 
-const POST_MENU_RE = /此帖子的操作|此貼文的操作|此贴文的操作|可对.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?\s*的操作|此视频的(?:操作|更多选项)|此影片的(?:操作|更多選項)|更多选项|更多選項|actions for this (?:post|reel|video)|more options|reel options|video options|^更多$|^more$|^options$|^操作$/i;
-const COMMENT_ONLY_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|comment actions|此评论|此留言|this comment/i;
-const NAV_MENU_EXCLUDE_RE = /你的个人主页|你的帳號|your profile|account|菜单|menu|messenger|通知|notifications|搜索|search|快捷方式|shortcuts|切换|switch|关闭|close|静音|mute|音量|volume|全屏|full ?screen|播放|play|暂停|pause|字幕|caption|点赞|赞|like|评论|留言|comment|分享|share|转发|send|收藏|save/i;
-const EDIT_POST_MENU_RE = /^(?:编辑帖子|編輯貼文|编辑帖文|编辑视频|編輯影片|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑说明|编辑描述|编辑内容|编辑标题|編輯標題|edit post|edit video|edit reels?|edit description|edit caption)$/i;
-const EDIT_POST_LOOSE_RE = /编辑帖子|編輯貼文|编辑帖文|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|编辑视频|編輯影片|编辑说明|编辑描述|edit post|edit reels?|edit video|edit description|edit caption/i;
-const SAVE_EDIT_RE = /^(?:保存|儲存|保存更改|儲存變更|更新|完成|save|save changes|update|done)$/i;
-const MBS_SAVE_EDIT_RE = /^(?:发布|發佈|保存|儲存|保存更改|儲存變更|更新|完成|publish|save|save changes|update|done)$/i;
-const MBS_MANAGE_MENU_RE = /^(?:管理帖子|管理貼文|manage post)$/i;
+const POST_MENU_RE = /此帖子的操作|此貼文的操作|此贴文的操作|可对.*(?:帖子|貼文|贴文).*操作|可對.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?\s*的操作|此视频的(?:操作|更多选项)|此影片的(?:操作|更多選項)|更多选项|更多選項|actions for this (?:post|reel|video)|more options|reel options|video options|действия для этой публикации|дополнительные параметры|radnje za ovu objavu|više opcija|acciones para esta publicación|más opciones|actions pour cette publication|aktionen für diesen beitrag|この投稿のアクション|이 게시물에 대한 작업|^更多$|^more$|^options$|^操作$|^ещё$|^još$/i;
+const COMMENT_ONLY_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|評論操作|comment actions|此评论|此留言|此評論|this comment/i;
+const NAV_MENU_EXCLUDE_RE = /你的个人主页|你的帳號|your profile|account|菜单|選單|menu|messenger|通知|notifications|搜索|搜尋|search|快捷方式|shortcuts|切换|切換|switch|关闭|關閉|close|静音|靜音|mute|音量|volume|全屏|全螢幕|full ?screen|播放|play|暂停|暫停|pause|字幕|caption|点赞|讚|赞|like|评论|留言|評論|comment|分享|share|转发|轉發|send|收藏|save/i;
+const INSIGHTS_BTN_RE = /查看成效分析|成效分析|查看洞察報告|檢視洞察報告|洞察報告|查看数据|查看數據|see insights|view insights|post insights|reel insights|insights and ads|посмотреть статистику|статистика|prikaži uvide|vidi uvide|statistika|ver estadísticas|ver insights|voir les statistiques|insights ansehen|インサイトを見る|인사이트 보기|ดูข้อมูลเชิงลึก|xem thông tin chi tiết/i;
+const EDIT_POST_MENU_RE = /^(?:编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑视频|編輯影片|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑说明|編輯說明|编辑描述|編輯描述|编辑内容|編輯內容|编辑标题|編輯標題|edit post|edit video|edit reels?|edit description|edit caption|редактировать публикацию|редактировать видео|редактировать ролик|izmeni objavu|uredi objavu|измени објаву|editar publicación|editar reel|editar video|modifier la publication|modifier le reel|beitrag bearbeiten|reel bearbeiten|editar publicação|投稿を編集|リールを編集|게시물 수정|릴스 수정|แก้ไขโพสต์|chỉnh sửa bài viết)$/i;
+const EDIT_POST_LOOSE_RE = /编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑视频|編輯影片|编辑说明|編輯說明|编辑描述|編輯描述|edit post|edit reels?|edit video|edit description|edit caption|редактировать публикацию|izmeni objavu|uredi objavu|editar publicación|modifier la publication|beitrag bearbeiten|editar publicação|投稿を編集|게시물 수정|แก้ไขโพสต์|chỉnh sửa bài viết/i;
+const SAVE_EDIT_RE = /^(?:保存|儲存|保存更改|儲存變更|更改|變更|更新|完成|save|save changes|update|done|сохранить|обновить|sačuvaj|spremi|сачувај|guardar|enregistrer|speichern|salvar|保存する|저장|บันทึก|lưu)$/i;
+const MBS_SAVE_EDIT_RE = /^(?:发布|發佈|保存|儲存|保存更改|儲存變更|更改|變更|更新|完成|publish|save|save changes|update|done|опубликовать|сохранить|sačuvaj|spremi|publicar|guardar|publier|enregistrer|veröffentlichen|speichern|公開|保存|게시|저장|เผยแพร่|บันทึก|đăng|lưu)$/i;
+const MBS_MANAGE_MENU_RE = /^(?:管理帖子|管理貼文|manage post|управление публикацией|upravljaj objavom|administrar publicación|gérer la publication|beitrag verwalten)$/i;
 
 function actionError(message) {
   const err = new Error(message);
@@ -126,7 +127,7 @@ async function clickVisibleButtonMatching(page, patternSources, { scopeSelector 
     }
     let disabledMatch = null;
     for (const root of roots) {
-      const nodes = [...root.querySelectorAll('button, [role="button"], [role="menuitem"], input[type="submit"]')].filter(isVis);
+      const nodes = [...root.querySelectorAll('button, [role="button"], [role="menuitem"], input[type="submit"], a[href]')].filter(isVis);
       for (const re of regexes) {
         for (const el of nodes) {
           if (excludeSelector && el.closest(excludeSelector)) continue;
@@ -1043,22 +1044,75 @@ async function editFacebookPostInBrowser({
     }
   };
 
-  // Muse 多步自主接管兜底：当 Facebook 改版导致常规菜单/编辑页找不到时，
-  // 交由 Muse 代理按自然语言目标自主完成「打开菜单 -> 点编辑帖子 -> 填文案 -> 点保存」全流程。
-  const tryMuseAutonomousEdit = async (failReason) => {
+  // V8.1.83: Reels / 专页帖专用「查看成效分析 -> 帖子成效分析 -> 点 ... -> 编辑帖子 -> /post/edit/」多语言路线，
+  // 同时顺手从「帖子成效分析」页面补抓真实浏览量/观看量！
+  const tryOpenEditViaInsights = async () => {
+    const insBtn = await clickVisibleButtonMatching(page, [INSIGHTS_BTN_RE.source]);
+    if (!insBtn.clicked) return { entered: false, editClick: { menuOpen: false, clicked: false, items: [] } };
+    await step(task, page, `已点击「${insBtn.text || '查看成效分析'}」，正在进入帖子成效分析页…`);
+    await sleep(2600);
+    // 顺手尝试从成效分析页读取浏览量/观看量
+    if (!liveMetrics || liveMetrics.views == null) {
+      const insViews = await page.evaluate(() => {
+        /*READ_INSIGHTS_VIEWS*/
+        const text = String(document.body?.innerText || '');
+        const m = text.match(/(?:浏览量|瀏覽量|觀看次數|观看次数|views|plays|просмотры|pregledi)\s*[\r\n:：\s]*([0-9][0-9.,\s]*[万萬千kKmMbB]?)/i);
+        if (!m) return null;
+        let raw = String(m[1] || '').replace(/[\s,]/g, '');
+        let mult = 1;
+        if (/[万萬]$/.test(raw)) { mult = 10000; raw = raw.slice(0, -1); }
+        else if (/[千kK]$/.test(raw)) { mult = 1000; raw = raw.slice(0, -1); }
+        else if (/[mM]$/.test(raw)) { mult = 1000000; raw = raw.slice(0, -1); }
+        const n = Number(raw);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n * mult) : null;
+      }).catch(() => null);
+      if (insViews != null) {
+        liveMetrics = { ...(liveMetrics || {}), views: insViews };
+      }
+    }
+    // 在「帖子成效分析」左侧帖文预览卡片点「…」→「编辑帖子」
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const mc = await openPostActionMenu(page, { isReel: false, skipIndex: attempt });
+      if (!mc.clicked) {
+        if (attempt === 0) { await sleep(1200); continue; }
+        break;
+      }
+      await sleep(900);
+      let ec = await clickEditInPostMenu(page);
+      if (!ec.menuOpen && page.mouse?.click && mc.bx > 0) {
+        await page.mouse.click(mc.bx, mc.by).catch(() => {});
+        await sleep(900);
+        ec = await clickEditInPostMenu(page);
+      }
+      if (ec.clicked) {
+        logger?.info?.('通过「查看成效分析」成功进入编辑帖子', JSON.stringify({ link, insBtn: insBtn.text || '', editText: ec.text || '' }));
+        return { entered: true, editClick: ec };
+      }
+      if (ec.menuOpen && page.keyboard?.press) {
+        await page.keyboard.press('Escape').catch(() => {});
+        await sleep(350);
+      }
+    }
+    return { entered: true, editClick: { menuOpen: false, clicked: false, items: [] } };
+  };
+
+  // Muse 多步自主接管：真正像真人一样看懂任意语言（简/繁/英/俄/塞等）与新布局，自主完成改帖并保存！
+  const tryMuseAutonomousEdit = async (failReason, { proactive = false } = {}) => {
     if (!ai || typeof ai.hasAssistKey !== 'function' || !ai.hasAssistKey()) return null;
     const assistDisabled = (() => { try { return store?.read?.()?.musePool?.enabled === true && store?.read?.()?.musePool?.assistEdit === false; } catch { return false; } })();
     if (assistDisabled) return null;
-    await step(task, page, '🤖 常规路径未匹配，正在交给 Muse 智能自主理解页面并完成改帖保存…');
+    await step(task, page, proactive
+      ? '🤖 Muse AI 正在接管浏览器：自动识别当前语言与页面布局并执行改帖…'
+      : '🤖 常规路径未匹配，正在交给 Muse 智能自主理解页面并完成改帖保存…');
     const agentRes = await runMuseAgentLoop({
       page,
       ai,
-      goal: '打开当前 Facebook 帖文或 Reels 的编辑界面（如点右上角「…」→「编辑帖子 / 编辑 Reel」进入编辑弹窗或 /post/edit/ 编辑 Reels 页面），在正文/描述框（「描述一下你的 Reels...」或正文文本框）填入 __TARGET_TEXT__，然后点击底部「保存 / Save」并确认保存完成。',
-      purpose: 'Muse 自主完成改帖并保存',
+      goal: '不管当前页面是简体中文、繁体中文、英文还是其他任何语言，完成当前 Facebook 帖文或 Reels 的正文修改并保存：1) 如果菜单里直接有「编辑帖子 / 編輯貼文 / Edit post / Edit reel」，点击进入编辑框；2) 如果是 Reels 页面且「…」菜单里没有编辑项，先点击页面上的「查看成效分析 / 查看洞察報告 / See insights / View insights」按钮进入帖子成效分析页，再点击左侧帖文卡片右上角「…」→「编辑帖子 / 編輯貼文 / Edit post」进入 /post/edit/ 编辑 Reels 页面；3) 在正文/描述框填入 __TARGET_TEXT__；4) 点击底部「保存 / 儲存 / 更改 / Save / Publish」并确认保存完成。',
+      purpose: proactive ? 'Muse AI 自主接管浏览器改帖' : 'Muse 自主兜底完成改帖并保存',
       targetText: targetCaption,
-      maxSteps: 7,
+      maxSteps: 10,
       forbidNote: '严禁点击移至垃圾箱、移至私密文件夹、删除、速推、广告、退出登录或关闭放弃',
-      forbidRe: /删除|垃圾箱|回收站|私密文件夹|delete|trash|archive|速推|boost|退出|log\s*out|放弃|discard/i,
+      forbidRe: /删除|刪除|垃圾箱|回收站|私密文件夹|私密資料夾|delete|trash|archive|速推|加強推廣|boost|退出|登出|log\s*out|放弃|放棄|discard/i,
       verifyDone: async (p, hist) => {
         const typed = hist.some(h => h.action === 'type');
         const clickedAfterType = hist.some((h, idx) => h.action === 'click' && idx > hist.findIndex(x => x.action === 'type'));
@@ -1078,7 +1132,7 @@ async function editFacebookPostInBrowser({
       sleep,
     });
     if (agentRes?.ok) {
-      logger?.info?.('Muse 多步智能代理完成改帖', JSON.stringify({ link, steps: agentRes.steps?.length || 0, provider: agentRes.provider || '', failReason }));
+      logger?.info?.('Muse 多步智能代理完成改帖', JSON.stringify({ link, proactive, steps: agentRes.steps?.length || 0, provider: agentRes.provider || '', failReason }));
       return {
         ok: true,
         viaMuseAgent: true,
@@ -1092,91 +1146,132 @@ async function editFacebookPostInBrowser({
     return null;
   };
 
-  // 4. 打开帖文/Reels「…」操作菜单并点击「编辑帖子 / 编辑 Reel」（DOM 优先，未命中时自动调用 Muse / AI 视觉辅助）
-  await step(task, page, isReel ? '正在打开 Reels「…」更多菜单，寻找「编辑 Reel / 编辑帖子」…' : '正在打开帖文操作菜单，寻找「编辑帖子」…');
+  // V8.1.83: 当用户启用了「Muse 免费账号池」且开启 AI 优先接管浏览器（默认开启）且有就绪 Muse 账号时，
+  // 直接先由 Muse 像真人一样理解页面并完成操作；若 Muse 未完成再自动无缝回退到「查看成效分析 / DOM / MBS」多路兜底！
+  const musePoolState = (() => { try { return store?.read?.()?.musePool || null; } catch { return null; } })();
+  const shouldRunMuseFirst = Boolean(
+    musePoolState?.enabled === true
+    && musePoolState?.assistEdit !== false
+    && musePoolState?.museAgentFirst !== false
+    && ai?.musePool?.hasAvailableAccount?.()
+  );
+  if (shouldRunMuseFirst) {
+    const museFirstRes = await tryMuseAutonomousEdit('muse-first', { proactive: true });
+    if (museFirstRes) return museFirstRes;
+    // 若 Muse 未能完成，先回到原帖链接再由确定性多语言路线继续接力，确保改帖成功率
+    const afterMuseUrl = String(page.url?.() || '');
+    if (!sameFacebookPostUrl(afterMuseUrl, link) && !/\/post\/edit\b/i.test(afterMuseUrl)) {
+      await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      await sleep(1800);
+    }
+  }
+
+  // 4. 打开帖文/Reels「…」操作菜单并点击「编辑帖子 / 编辑 Reel」；若菜单无编辑项（如 Reels），自动走「查看成效分析 -> ... -> 编辑帖子」
   let editClick = { menuOpen: false, clicked: false, items: [] };
   let lastMenuClick = { clicked: false, totalCandidates: 0, candidateLabels: [], sampleButtons: [] };
   const allSeenItems = [];
 
-  for (let waitRound = 0; waitRound < 3; waitRound++) {
-    lastMenuClick = await openPostActionMenu(page, { isReel, skipIndex: 0 });
-    if (lastMenuClick.clicked) break;
-    await sleep(1000);
-  }
+  // 如果当前已经在 /post/edit/ 页面（例如 Muse 已帮点进编辑页），直接跳过菜单进入填文案+保存！
+  const alreadyOnEditPage = /\/post\/edit\b/i.test(String(page.url?.() || ''));
+  if (!alreadyOnEditPage) {
+    // 4a. Reels 场景优先尝试直接点「查看成效分析」或先检查「…」菜单
+    await step(task, page, isReel ? '正在寻找 Reels「编辑帖子」入口（支持「查看成效分析」与「…」菜单）…' : '正在打开帖文操作菜单，寻找「编辑帖子」…');
 
-  if (!lastMenuClick.clicked) {
-    const aiMenu = await tryAiAssistClick({
-      goal: isReel
-        ? '找到当前 Reels 视频右侧或底部的「更多 / …」三点操作菜单按钮（用于打开编辑 Reel 菜单）'
-        : '找到当前主帖文右上角的「… / 此帖子的操作」三点操作菜单按钮（用于打开编辑帖子菜单）',
-      purpose: '改帖定位操作菜单按钮',
-      forbidNote: '严禁点击评论区里单条评论的三点菜单、顶部导航栏、删除、速推或退出按钮',
-      forbidRe: /评论|留言|comment|删除|delete|速推|boost|退出|log\s*out/i,
-    });
-    if (aiMenu.ok) {
-      lastMenuClick = { clicked: true, bx: aiMenu.cx, by: aiMenu.cy, totalCandidates: 1, candidateLabels: ['ai-assist-menu'] };
-    }
-  }
-
-  if (!lastMenuClick.clicked) {
-    const mbsDone = await tryMbsFallback('menu-not-found');
-    if (mbsDone) return mbsDone;
-    const museDone = await tryMuseAutonomousEdit('menu-not-found');
-    if (museDone) return museDone;
-    logger?.warn?.('改帖未找到操作菜单按钮', JSON.stringify({ link, curUrl, isReel, sampleButtons: lastMenuClick.sampleButtons || [] }));
-    throw actionError('未在帖文页面找到「…」操作菜单按钮（可能帖文已删除、无权限查看或该页面布局暂未识别）。');
-  }
-
-  const maxCandidates = Math.min(3, Math.max(1, Number(lastMenuClick.totalCandidates) || 1));
-  for (let idx = 0; idx < maxCandidates; idx++) {
-    const mc = idx === 0 ? lastMenuClick : await openPostActionMenu(page, { isReel, skipIndex: idx });
-    if (!mc.clicked) break;
-    await sleep(900);
-    let ec = await clickEditInPostMenu(page);
-    if (!ec.menuOpen && page.mouse?.click && mc.bx > 0) {
-      await page.mouse.click(mc.bx, mc.by).catch(() => {});
-      await sleep(900);
-      ec = await clickEditInPostMenu(page);
-    }
-    if (Array.isArray(ec.items) && ec.items.length) {
-      for (const it of ec.items) if (!allSeenItems.includes(it)) allSeenItems.push(it);
-    }
-    editClick = ec;
-    if (ec.clicked) break;
-    if (ec.menuOpen) {
-      const aiEditItem = await tryAiAssistClick({
-        goal: '在当前已展开的操作菜单中，找到并点击「编辑帖子 / 编辑 Reel / 编辑视频 / Edit post / Edit reel」菜单项',
-        purpose: '改帖定位编辑菜单项',
-        forbidNote: '严禁点击删除、移至回收站、隐藏、速推、广告、取消关注或举报',
-        forbidRe: /删除|回收站|delete|trash|remove|hide|隐藏|速推|boost|举报|report/i,
-      });
-      if (aiEditItem.ok) {
-        editClick = { menuOpen: true, clicked: true, text: 'ai-edit-item', bx: aiEditItem.cx, by: aiEditItem.cy, items: allSeenItems };
-        break;
-      }
-      if (page.keyboard?.press) {
-        await page.keyboard.press('Escape').catch(() => {});
-        await sleep(350);
+    if (isReel) {
+      // Reels 往往「…」里没有编辑帖子，但右侧直接有「查看成效分析」（截图1->2->3）
+      const insTry = await tryOpenEditViaInsights();
+      if (insTry.editClick?.clicked) {
+        editClick = insTry.editClick;
+      } else if (insTry.entered) {
+        // 如果进了成效分析但没点开编辑，先退回原链接继续走后续路径
+        await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        await sleep(1800);
       }
     }
-  }
 
-  if (!editClick.menuOpen) {
-    const mbsDone = await tryMbsFallback('menu-not-open');
-    if (mbsDone) return mbsDone;
-    const museDone = await tryMuseAutonomousEdit('menu-not-open');
-    if (museDone) return museDone;
-    logger?.warn?.('改帖点击菜单后未展开', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [] }));
-    throw actionError('点击「…」后操作菜单未展开，无法进入编辑。');
-  }
-  if (!editClick.clicked) {
-    const mbsDone = await tryMbsFallback('edit-item-missing');
-    if (mbsDone) return mbsDone;
-    const museDone = await tryMuseAutonomousEdit('edit-item-missing');
-    if (museDone) return museDone;
-    logger?.warn?.('改帖菜单中未看到编辑选项', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [], menuItems: allSeenItems }));
-    const itemsHint = allSeenItems.length ? `（菜单仅显示：${allSeenItems.slice(0, 6).join(' / ')}）` : '';
-    throw actionError(`帖文菜单中没有「编辑帖子 / 编辑 Reel」选项${itemsHint}，可能当前账号无该专页编辑权限或 Facebook 限制了此帖编辑。`);
+    if (!editClick.clicked) {
+      for (let waitRound = 0; waitRound < 3; waitRound++) {
+        lastMenuClick = await openPostActionMenu(page, { isReel, skipIndex: 0 });
+        if (lastMenuClick.clicked) break;
+        await sleep(1000);
+      }
+
+      if (!lastMenuClick.clicked) {
+        const aiMenu = await tryAiAssistClick({
+          goal: isReel
+            ? '找到当前 Reels 页面上的「查看成效分析 / See insights」按钮或「更多 / …」三点操作菜单按钮'
+            : '找到当前主帖文右上角的「… / 此帖子的操作」三点操作菜单按钮（用于打开编辑帖子菜单）',
+          purpose: '改帖定位操作菜单按钮',
+          forbidNote: '严禁点击评论区里单条评论的三点菜单、顶部导航栏、删除、速推或退出按钮',
+          forbidRe: /评论|留言|comment|删除|delete|速推|boost|退出|log\s*out/i,
+        });
+        if (aiMenu.ok) {
+          lastMenuClick = { clicked: true, bx: aiMenu.cx, by: aiMenu.cy, totalCandidates: 1, candidateLabels: ['ai-assist-menu'] };
+        }
+      }
+
+      if (lastMenuClick.clicked) {
+        const maxCandidates = Math.min(3, Math.max(1, Number(lastMenuClick.totalCandidates) || 1));
+        for (let idx = 0; idx < maxCandidates; idx++) {
+          const mc = idx === 0 ? lastMenuClick : await openPostActionMenu(page, { isReel, skipIndex: idx });
+          if (!mc.clicked) break;
+          await sleep(900);
+          let ec = await clickEditInPostMenu(page);
+          if (!ec.menuOpen && page.mouse?.click && mc.bx > 0) {
+            await page.mouse.click(mc.bx, mc.by).catch(() => {});
+            await sleep(900);
+            ec = await clickEditInPostMenu(page);
+          }
+          if (Array.isArray(ec.items) && ec.items.length) {
+            for (const it of ec.items) if (!allSeenItems.includes(it)) allSeenItems.push(it);
+          }
+          editClick = ec;
+          if (ec.clicked) break;
+          if (ec.menuOpen) {
+            const aiEditItem = await tryAiAssistClick({
+              goal: '在当前已展开的操作菜单中，找到并点击「编辑帖子 / 編輯貼文 / 编辑 Reel / Edit post / Edit reel」菜单项',
+              purpose: '改帖定位编辑菜单项',
+              forbidNote: '严禁点击删除、移至回收站、隐藏、速推、广告、取消关注或举报',
+              forbidRe: /删除|刪除|回收站|delete|trash|remove|hide|隐藏|速推|boost|举报|report/i,
+            });
+            if (aiEditItem.ok) {
+              editClick = { menuOpen: true, clicked: true, text: 'ai-edit-item', bx: aiEditItem.cx, by: aiEditItem.cy, items: allSeenItems };
+              break;
+            }
+            if (page.keyboard?.press) {
+              await page.keyboard.press('Escape').catch(() => {});
+              await sleep(350);
+            }
+          }
+        }
+      }
+
+      // 普通专页帖若菜单没看到「编辑帖子」，也再尝试一次「查看成效分析 -> ... -> 编辑帖子」
+      if (!editClick.clicked && !isReel) {
+        const insFallback = await tryOpenEditViaInsights();
+        if (insFallback.editClick?.clicked) editClick = insFallback.editClick;
+      }
+
+      if (!editClick.clicked) {
+        if (!shouldRunMuseFirst) {
+          const museDone = await tryMuseAutonomousEdit(!lastMenuClick.clicked ? 'menu-not-found' : (!editClick.menuOpen ? 'menu-not-open' : 'edit-item-missing'));
+          if (museDone) return museDone;
+        }
+        const mbsDone = await tryMbsFallback(!lastMenuClick.clicked ? 'menu-not-found' : 'edit-item-missing');
+        if (mbsDone) return mbsDone;
+        if (!lastMenuClick.clicked) {
+          logger?.warn?.('改帖未找到操作菜单按钮', JSON.stringify({ link, curUrl, isReel, sampleButtons: lastMenuClick.sampleButtons || [] }));
+          throw actionError('未在帖文页面找到「查看成效分析」或「…」操作菜单按钮（可能帖文已删除、无权限查看或该页面布局暂未识别）。');
+        }
+        if (!editClick.menuOpen) {
+          logger?.warn?.('改帖点击菜单后未展开', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [] }));
+          throw actionError('点击「…」后操作菜单未展开，无法进入编辑。');
+        }
+        logger?.warn?.('改帖菜单中未看到编辑选项', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [], menuItems: allSeenItems }));
+        const itemsHint = allSeenItems.length ? `（菜单仅显示：${allSeenItems.slice(0, 6).join(' / ')}）` : '';
+        throw actionError(`帖文菜单中没有「编辑帖子 / 编辑 Reel」选项${itemsHint}，可能当前账号无该专页编辑权限或 Facebook 限制了此帖编辑。`);
+      }
+    }
   }
 
   // 5. 等待编辑弹窗或 /post/edit/ 整页编辑输入框打开
@@ -1320,6 +1415,7 @@ module.exports = {
   PIN_MENU_RE,
   POST_MENU_RE,
   COMMENT_ONLY_MENU_RE,
+  INSIGHTS_BTN_RE,
   EDIT_POST_MENU_RE,
   EDIT_POST_LOOSE_RE,
   SAVE_EDIT_RE,

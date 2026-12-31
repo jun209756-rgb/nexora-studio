@@ -34,11 +34,11 @@ function makeRng(seed = 79) {
   };
 }
 
-test('V8.1.82 版本号为 8.1.82', () => {
-  assert.equal(pkg.version, '8.1.82');
+test('V8.1.83 版本号为 8.1.83', () => {
+  assert.equal(pkg.version, '8.1.83');
 });
 
-test('V8.1.82 爆款跑量保护：1小时内点赞达标跳过不改、未达标正常改、增速达标也保护、达最终引流阈值仍正常挂链接', () => {
+test('V8.1.83 爆款跑量保护：1小时内点赞达标跳过不改、未达标正常改、增速达标也保护、达最终引流阈值仍正常挂链接', () => {
   const nowMs = Date.parse('2026-12-31T20:00:00Z');
   const rule = normalizeAutoEditConfig({
     enabled: true,
@@ -130,7 +130,7 @@ test('V8.1.82 爆款跑量保护：1小时内点赞达标跳过不改、未达�
   assert.equal(seq[3].isPostThresholdEmojiDemo, true);
 });
 
-test('V8.1.82 Meta Business Suite 兜底改帖 + 中文群帖菜单正则 + Lexical 键盘重填激活保存按钮 + 跑量保护早退', async () => {
+test('V8.1.83 Meta Business Suite 兜底改帖 + 中文群帖菜单正则 + Lexical 键盘重填激活保存按钮 + 跑量保护早退', async () => {
   assert.equal(POST_MENU_RE.test('可对Манастир Тумане у мом срцу的这篇帖子执行的操作'), true);
   assert.equal(MBS_SAVE_EDIT_RE.test('发布'), true);
   assert.equal(MBS_SAVE_EDIT_RE.test('Publish'), true);
@@ -281,7 +281,7 @@ test('V8.1.82 Meta Business Suite 兜底改帖 + 中文群帖菜单正则 + Lexi
   assert.equal(openedMenu, false);
 });
 
-test('V8.1.82 改帖记录支持编辑（post-edits:update）+ 新设置字段校验 + Reels 观看量新字段解析', async t => {
+test('V8.1.83 改帖记录支持编辑（post-edits:update）+ 新设置字段校验 + Reels 观看量新字段解析', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8179-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -336,7 +336,7 @@ test('V8.1.82 改帖记录支持编辑（post-edits:update）+ 新设置字段�
   assert.deepEqual([parsed.likes, parsed.comments, parsed.shares], [1546, 649, 19]);
 });
 
-test('V8.1.82 多账号轮询采集 + 后台静默采集（不弹浏览器窗口）', async t => {
+test('V8.1.83 多账号轮询采集 + 后台静默采集（不弹浏览器窗口）', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8179-col-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -423,7 +423,7 @@ test('V8.1.82 多账号轮询采集 + 后台静默采集（不弹浏览器窗口
   assert.equal(recs.find(r => r.id === 'r2').views, 8800);
 });
 
-test('V8.1.82 AI 内容增长作战室支持直接调用 Muse 免费账号池 + 已彻底去除美国/VPN 文案', async t => {
+test('V8.1.83 AI 内容增长作战室支持直接调用 Muse 免费账号池 + 已彻底去除美国/VPN 文案', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8179-muse-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });

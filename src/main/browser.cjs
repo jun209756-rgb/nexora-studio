@@ -9362,12 +9362,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             const prevMetrics = prevHistory
               ? { likes: prevHistory.likes ?? null, comments: prevHistory.comments ?? null, shares: prevHistory.shares ?? null, views: prevHistory.views ?? null, capturedAt: prevHistory.time || prevHistory.captured || '' }
               : (liveRec.captured ? { likes: liveRec.likes ?? null, comments: liveRec.comments ?? null, shares: liveRec.shares ?? null, views: liveRec.views ?? null, capturedAt: liveRec.captured } : null);
-            // V8.1.81: 计算「距上次改帖/上次检查」的对比基线数据：
-            // 优先取本条任务上次推迟检查时保存的 lastCheckMetrics；否则取同帖文最近一次已成功改帖的基线；再否则默认为 0（从发布起算增长）。
+            // V8.1.81 / V8.1.83: 计算「距上次改帖/上次检查」的对比基线数据与时间：
+            // 优先取本条任务上次推迟检查时保存的 lastCheckMetrics；否则取同帖文最近一次已成功改帖的基线；再否则默认为 0（从发布时间起算）。
             const liveRow = (latestState.postEdits || []).find(e => e.id === editRow.id) || editRow;
             let lastBaselineMetrics = null;
+            let lastBaselineAt = '';
             if (liveRow?.lastCheckMetrics && (liveRow.lastCheckMetrics.likes != null || liveRow.lastCheckMetrics.views != null || liveRow.lastCheckMetrics.comments != null || liveRow.lastCheckMetrics.shares != null)) {
               lastBaselineMetrics = liveRow.lastCheckMetrics;
+              lastBaselineAt = liveRow.lastCheckMetrics.capturedAt || '';
             } else {
               const priorEdits = (latestState.postEdits || [])
                 .filter(e => e && e.id !== editRow.id && e.recordId === editRow.recordId && (e.status === 'succeeded' || e.lastCheckMetrics))
@@ -9375,10 +9377,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               const latestPrior = priorEdits[0] || null;
               if (latestPrior?.lastCheckMetrics && (latestPrior.lastCheckMetrics.likes != null || latestPrior.lastCheckMetrics.views != null)) {
                 lastBaselineMetrics = latestPrior.lastCheckMetrics;
+                lastBaselineAt = latestPrior.executedAt || latestPrior.lastCheckMetrics.capturedAt || '';
               } else if (latestPrior?.beforeMetrics && (latestPrior.beforeMetrics.likes != null || latestPrior.beforeMetrics.views != null)) {
                 lastBaselineMetrics = latestPrior.beforeMetrics;
+                lastBaselineAt = latestPrior.executedAt || latestPrior.beforeMetrics.capturedAt || '';
               } else {
                 lastBaselineMetrics = { likes: 0, comments: 0, shares: 0, views: 0 };
+                lastBaselineAt = liveRec.published || '';
               }
             }
             const decision = evaluateAutoEditDecision({
@@ -9390,6 +9395,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               nowMs: clock(),
               prevMetrics,
               lastBaselineMetrics,
+              lastBaselineAt,
+              fixedCaption: liveRow?.fixedCaption || '',
             });
             return { nextCaption: decision.nextCaption, decision };
           } : null;

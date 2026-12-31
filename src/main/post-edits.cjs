@@ -5,7 +5,7 @@
 const crypto = require('node:crypto');
 const { effectiveMaxBrowsersForState, rankHealthyAccountsForPage } = require('./domain.cjs');
 const { normalizeMetricsSnapshot, normalizePostEdit } = require('./post-edit-summary.cjs');
-const { normalizeAutoEditConfig, ruleMatchesRecord, formatOffsetLabel } = require('./auto-edit-rules.cjs');
+const { normalizeAutoEditConfig, ruleMatchesRecord, formatOffsetLabel, buildRouteStepsForPost } = require('./auto-edit-rules.cjs');
 
 function text(v) { return String(v ?? '').trim(); }
 
@@ -344,7 +344,19 @@ function createPostEditScheduler({
     let saved = null;
     store.update('更新自动改帖规则配置', s => {
       const prev = normalizeAutoEditConfig(s.autoEditConfig);
-      saved = normalizeAutoEditConfig({ ...prev, ...(patch && typeof patch === 'object' ? patch : {}) });
+      const merged = { ...prev, ...(patch && typeof patch === 'object' ? patch : {}) };
+      if (
+        patch && typeof patch === 'object'
+        && Object.hasOwn(patch, 'offsetsMinutes')
+        && !Object.hasOwn(patch, 'routeRounds')
+        && !Object.hasOwn(patch, 'perPostRandomize')
+      ) {
+        if (Array.isArray(patch.offsetsMinutes) && patch.offsetsMinutes.length) {
+          merged.routeRounds = patch.offsetsMinutes.length;
+        }
+        merged.perPostRandomize = false;
+      }
+      saved = normalizeAutoEditConfig(merged);
       s.autoEditConfig = saved;
     });
     logger?.info?.('post-edit:auto-config', JSON.stringify({
@@ -374,7 +386,20 @@ function createPostEditScheduler({
     const cfg = configOverride && typeof configOverride === 'object'
       ? normalizeAutoEditConfig({ ...baseCfg, ...configOverride })
       : baseCfg;
-    if (!cfg.offsetsMinutes.length) throw new Error('请至少选择一个发帖后的自动改帖时间点。');
+    if (!cfg.offsetsMinutes.length && !(cfg.customRouteSteps || []).length) throw new Error('请至少选择一个发帖后的自动改帖时间点。');
+    // 若调用方显式只传了固定 offsetsMinutes 且未声明 perPostRandomize/routeRounds，或 offsetsMinutes 与 routeRounds 长度不一致且未显式覆盖，保留其精确时间点
+    const overrideRequestsRandomRoute = Boolean(
+      configOverride && typeof configOverride === 'object'
+      && (Object.hasOwn(configOverride, 'routeRounds') || configOverride.perPostRandomize === true)
+    );
+    const explicitFixedOverride = Boolean(
+      configOverride && typeof configOverride === 'object'
+      && Object.hasOwn(configOverride, 'offsetsMinutes')
+      && !Object.hasOwn(configOverride, 'perPostRandomize')
+      && !Object.hasOwn(configOverride, 'routeRounds')
+    );
+    const offsetsMismatchedWithoutOverride = !overrideRequestsRandomRoute && cfg.offsetsMinutes.length !== cfg.routeRounds;
+    const honorPerPostRandomize = !explicitFixedOverride && !offsetsMismatchedWithoutOverride && cfg.perPostRandomize !== false;
 
     const nowMs = clock();
     const nowIso = new Date(nowMs).toISOString();
@@ -412,9 +437,13 @@ function createPostEditScheduler({
         const baseCaption = (rec.contentSnapshot && rec.contentSnapshot.known !== false && typeof rec.contentSnapshot.caption === 'string')
           ? rec.contentSnapshot.caption
           : currentCaptionOfRecord(rec);
-        const totalRounds = cfg.offsetsMinutes.length;
+        // V8.1.83: 每条帖文独立生成路线步骤（含次数上下随机浮动与时间浮动；若用户手动编辑了路线预览步骤，则按编辑后的步骤执行）
+        const postSteps = buildRouteStepsForPost(cfg, { honorPerPostRandomize });
+        const totalRounds = postSteps.length;
 
-        cfg.offsetsMinutes.forEach((offsetMinutes, idx) => {
+        postSteps.forEach((stepItem, idx) => {
+          const offsetMinutes = stepItem.offsetMinutes;
+          const fixedCaption = stepItem.locked && stepItem.caption ? stepItem.caption : '';
           const targetMs = anchorMs + offsetMinutes * 60000;
           if (skipPastOffsets && targetMs < nowMs - 60000) {
             skipped++;
@@ -439,7 +468,8 @@ function createPostEditScheduler({
             status: targetMs <= nowMs ? 'queued' : 'scheduled',
             baseCaption,
             previousCaption: currentCaptionOfRecord(rec),
-            newCaption: '',
+            newCaption: fixedCaption,
+            fixedCaption,
             beforeMetrics: normalizeMetricsSnapshot({
               likes: rec.likes,
               comments: rec.comments,
@@ -455,6 +485,7 @@ function createPostEditScheduler({
               promoCtaPosition: cfg.promoCtaPosition,
               stopAfterThreshold: cfg.stopAfterThreshold,
               deferOnGrowthEnabled: cfg.deferOnGrowthEnabled,
+              deferWindowMinutes: cfg.deferWindowMinutes,
               deferGrowthMetric: cfg.deferGrowthMetric,
               deferGrowthDelta: cfg.deferGrowthDelta,
               deferDelayMinutes: cfg.deferDelayMinutes,
@@ -473,7 +504,9 @@ function createPostEditScheduler({
             roundIndex: idx + 1,
             totalRounds,
             offsetMinutes,
-            triggerSummary: `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：达标前${cfg.captionTable.some(x => x.enabled !== false) ? '无正文自动文案+表情、已有正文追加表情' : `自动加减 ${cfg.emojiMinCount}-${cfg.emojiMaxCount} 个表情`}，达标加引导语`,
+            triggerSummary: fixedCaption
+              ? `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)} · 手动编辑路线）`
+              : `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：达标前${cfg.captionTable.some(x => x.enabled !== false) ? '无正文随机文案+表情、已有正文追加表情' : `自动加减 ${cfg.emojiMinCount}-${cfg.emojiMaxCount} 个表情`}，达标加引导语`,
             batchId,
           });
           s.postEdits.push(row);

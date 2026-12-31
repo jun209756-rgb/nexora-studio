@@ -107,7 +107,7 @@ async function scanAgentObservation(page) {
       .slice(0, 8);
 
     const nodes = [...document.querySelectorAll(
-      'button, [role="button"], [role="menuitem"], [role="switch"], [role="tab"], [role="textbox"], [contenteditable="true"], [data-lexical-editor="true"], textarea, input[type="text"], a[role="menuitem"]'
+      'button, [role="button"], [role="menuitem"], [role="switch"], [role="tab"], [role="textbox"], [contenteditable="true"], [data-lexical-editor="true"], textarea, input[type="text"], a[role="menuitem"], a[href]'
     )];
 
     const out = [];
@@ -120,6 +120,7 @@ async function scanAgentObservation(page) {
       const role = String(el.getAttribute?.('role') || '').toLowerCase();
       const isEditor = tag === 'textarea' || tag === 'input' || role === 'textbox' || el.getAttribute?.('contenteditable') === 'true' || el.getAttribute?.('data-lexical-editor') === 'true';
       if (el.closest?.('[role="banner"]') && !isEditor) continue;
+      if (tag === 'a' && !role && (r.width > vw * 0.85 || r.height > vh * 0.6)) continue;
       const aria = String(el.getAttribute?.('aria-label') || el.getAttribute?.('placeholder') || el.getAttribute?.('aria-placeholder') || '').replace(/\s+/g, ' ').trim().slice(0, 60);
       const text = String(el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 60);
       if (!aria && !text && !isEditor) continue;
@@ -144,7 +145,7 @@ async function scanAgentObservation(page) {
         w: Math.round(r.width),
         h: Math.round(r.height),
       });
-      if (out.length >= 36) break;
+      if (out.length >= 65) break;
     }
 
     return {
@@ -350,6 +351,12 @@ async function runMuseAgentLoop({
           await page.keyboard.press('Shift+Enter').catch(() => {});
           await sleep(60);
         }
+      }
+      // V8.1.83: 补发 Space + Backspace 真实硬件键击，确保改短或纯表情时 Facebook Lexical 立刻激活「保存」按钮
+      if (typeof page.keyboard?.type === 'function' && typeof page.keyboard?.press === 'function') {
+        await page.keyboard.type(' ').catch(() => {});
+        await sleep(120);
+        await page.keyboard.press('Backspace').catch(() => {});
       }
       await sleep(600);
       recordAiVisionRequest({ store, logger, record: { purpose, provider: aiResp?.provider || '', model: aiResp?.model || '', durationMs: Date.now() - startedAt, ok: true, outcome: 'agent-type', cx: parsed.cx, cy: parsed.cy, markId: parsed.markId, accountId, accountName, pageUrl: obs.url, reason: parsed.reason } });

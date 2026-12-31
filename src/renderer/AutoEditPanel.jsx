@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMuse, Button, Badge, Field, Note, Icon } from './ui.jsx';
 import {
   THRESHOLD_METRICS,
+  ROUTE_PACES,
   PRESET_OFFSETS_MINUTES,
   DEFAULT_EMOJI_TABLE,
   parseEmojiPaste,
@@ -13,6 +14,7 @@ import {
 } from './auto-edit-rules.mjs';
 
 const QUICK_ROUTE_ROUNDS = [5, 10, 15, 20, 30, 50];
+const SELECTABLE_ROUTE_MODES = ['balanced', 'random', 'even', 'back_fast', 'wave'];
 
 function splitSpanMinutes(totalMinutes) {
   const m = Math.max(5, Math.min(43200, Math.round(Number(totalMinutes) || 1440)));
@@ -43,19 +45,25 @@ export function AutoEditRuleEditor({
   const [sampleCaption, setSampleCaption] = useState(initialSampleCaption);
   const [previewOpen, setPreviewOpen] = useState(true);
   const [previewSeed, setPreviewSeed] = useState(0);
+  const [editingStepIdx, setEditingStepIdx] = useState(-1);
+  const [stepEditVal, setStepEditVal] = useState('60');
+  const [stepEditUnit, setStepEditUnit] = useState('min');
+  const [stepEditCaption, setStepEditCaption] = useState('');
 
   const patch = next => onChange(normalizeAutoEditConfig({ ...cfg, ...next }));
 
-  function applyRoutePreset({ rounds = cfg.routeRounds, totalMinutes = cfg.routeTotalMinutes } = {}) {
+  function applyRoutePreset({ rounds = cfg.routeRounds, pace = cfg.routePace || 'balanced', totalMinutes = cfg.routeTotalMinutes } = {}) {
     const safeRounds = Math.max(1, Math.min(60, Math.round(Number(rounds) || 10)));
     const safeMins = Math.max(5, Math.min(43200, Math.round(Number(totalMinutes) || 1440)));
-    const nextOffsets = generateFrontLoadedRoute({ rounds: safeRounds, pace: 'balanced', totalMinutes: safeMins, jitter: true });
+    const nextOffsets = generateFrontLoadedRoute({ rounds: safeRounds, pace, totalMinutes: safeMins, jitter: true });
+    setEditingStepIdx(-1);
     patch({
       routeRounds: safeRounds,
-      routePace: 'balanced',
+      routePace: pace,
       routeTotalMinutes: safeMins,
       routeTotalHours: Math.max(1, Math.round(safeMins / 60)),
       offsetsMinutes: nextOffsets,
+      customRouteSteps: [],
     });
   }
 
@@ -75,9 +83,55 @@ export function AutoEditRuleEditor({
     return previewAutoEditSequence({
       rule: cfg,
       sampleCaption,
-      rounds: cfg.offsetsMinutes.length,
+      rounds: (cfg.customRouteSteps && cfg.customRouteSteps.length) ? cfg.customRouteSteps.length : cfg.offsetsMinutes.length,
     });
   }, [cfg, sampleCaption, previewOpen, previewSeed]);
+
+  const hasCustomEditedSteps = (cfg.customRouteSteps || []).some(s => s.locked);
+
+  function startEditPreviewStep(idx, st) {
+    const sp = splitSpanMinutes(st.offsetMinutes || cfg.offsetsMinutes[idx] || 60);
+    setEditingStepIdx(idx);
+    setStepEditVal(sp.val);
+    setStepEditUnit(sp.unit);
+    const existing = cfg.customRouteSteps?.[idx];
+    setStepEditCaption(existing?.locked && existing?.caption ? existing.caption : (st.nextCaption || ''));
+  }
+
+  function saveEditPreviewStep(idx) {
+    const raw = Number(stepEditVal);
+    if (!Number.isFinite(raw) || raw <= 0) return;
+    const mult = stepEditUnit === 'day' ? 1440 : (stepEditUnit === 'hour' ? 60 : 1);
+    const mins = Math.max(1, Math.min(43200, Math.round(raw * mult)));
+    // 把当前整条路线固化到 customRouteSteps，并更新被编辑的那一轮
+    const baseSteps = (cfg.customRouteSteps && cfg.customRouteSteps.length === cfg.offsetsMinutes.length)
+      ? cfg.customRouteSteps.map(s => ({ ...s }))
+      : cfg.offsetsMinutes.map(m => ({ offsetMinutes: m, caption: '', locked: false }));
+    if (idx >= 0 && idx < baseSteps.length) {
+      baseSteps[idx] = {
+        offsetMinutes: mins,
+        caption: String(stepEditCaption || '').replace(/\r\n/g, '\n').trim(),
+        locked: true,
+      };
+    }
+    baseSteps.sort((a, b) => a.offsetMinutes - b.offsetMinutes);
+    patch({
+      customRouteSteps: baseSteps,
+      offsetsMinutes: baseSteps.map(s => s.offsetMinutes),
+      routeRounds: baseSteps.length,
+    });
+    setEditingStepIdx(-1);
+  }
+
+  function resetOnePreviewStep(idx) {
+    const baseSteps = (cfg.customRouteSteps || []).map(s => ({ ...s }));
+    if (idx >= 0 && idx < baseSteps.length) {
+      baseSteps[idx] = { ...baseSteps[idx], caption: '', locked: false };
+    }
+    const stillAnyLocked = baseSteps.some(s => s.locked);
+    patch({ customRouteSteps: stillAnyLocked ? baseSteps : [] });
+    setEditingStepIdx(-1);
+  }
 
   function toggleOffset(min) {
     const exists = cfg.offsetsMinutes.includes(min);
@@ -263,6 +317,17 @@ export function AutoEditRuleEditor({
                 <small className="muted">次</small>
               </div>
             </Field>
+            <Field label="路线模式（节奏分布）">
+              <select
+                aria-label="改帖路线模式"
+                value={SELECTABLE_ROUTE_MODES.includes(cfg.routePace) ? cfg.routePace : 'balanced'}
+                onChange={e => applyRoutePreset({ pace: e.target.value })}
+              >
+                {SELECTABLE_ROUTE_MODES.map(k => (
+                  <option key={k} value={k}>{ROUTE_PACES[k]?.label || k}</option>
+                ))}
+              </select>
+            </Field>
             <Field label="总跨度（自填数字 + 选单位）">
               <div className="row nowrap" style={{ gap: 6, alignItems: 'center' }}>
                 <input
@@ -289,6 +354,37 @@ export function AutoEditRuleEditor({
             <Button variant="small primary" icon="spark" onClick={() => applyRoutePreset({})}>
               🎲 重新随机生成路线
             </Button>
+          </div>
+
+          {/* V8.1.83: 每条帖文独立随机浮动次数与时间，避免全部专页发帖走同一套机械路线 */}
+          <div className="ae-perpost-bar">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={cfg.perPostRandomize !== false}
+                disabled={hasCustomEditedSteps}
+                onChange={e => patch({ perPostRandomize: e.target.checked })}
+              />
+              <span><strong>🎲 每条帖文独立随机上下浮动次数与时间</strong></span>
+            </label>
+            <small className="muted">次数上下浮动 ±</small>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              style={{ width: 58 }}
+              aria-label="每条帖文次数浮动百分比"
+              disabled={cfg.perPostRandomize === false || hasCustomEditedSteps}
+              value={cfg.roundsJitterPct ?? 20}
+              onChange={e => patch({ roundsJitterPct: Math.max(0, Math.min(50, Number(e.target.value) || 0)) })}
+            />
+            <small className="muted">%（例：设 30 次时每条帖文随机 24~36 次，且各自独立生成随机时间点）</small>
+            {hasCustomEditedSteps && (
+              <>
+                <Badge tone="green">已启用手动编辑路线（排程按下方编辑结果执行）</Badge>
+                <Button variant="small ghost" onClick={() => patch({ customRouteSteps: [] })}>清除手动编辑恢复自动浮动</Button>
+              </>
+            )}
           </div>
 
           <div className="ae-route-timeline">
@@ -343,7 +439,7 @@ export function AutoEditRuleEditor({
           </div>
         </details>
 
-        {/* V8.1.81: 紧跟「手动点选或添加自定义时间点」下方直接展示改帖路线预览 */}
+        {/* V8.1.81 / V8.1.83: 紧跟「手动点选或添加自定义时间点」下方直接展示改帖路线预览，支持逐轮手动编辑并按编辑结果执行 */}
         <div className="ae-preview-box ae-route-preview">
           <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
             <strong style={{ fontSize: 13 }}>🗺️ 改帖路线预览（共 {cfg.offsetsMinutes.length} 轮{cfg.promoCtaText.trim() ? ' + 达标挂引导语' : ''}）</strong>
@@ -362,27 +458,77 @@ export function AutoEditRuleEditor({
           </div>
           {previewOpen && (
             <div className="ae-preview-list ae-preview-scroll">
-              {routePreviewSteps.map(st => (
-                <div key={st.round} className={`ae-preview-step ${st.reachedThreshold ? 'hit' : ''}`}>
-                  <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-                    <Badge tone={st.reachedThreshold ? 'green' : st.action === 'caption_emoji_combo' ? 'purple' : 'blue'}>
-                      {st.isPostThresholdEmojiDemo
-                        ? '达标后继续微调表情'
-                        : st.isThresholdDemo
-                          ? '🚀 达标自动加引导语'
-                          : `第 ${st.round}/${cfg.offsetsMinutes.length} 次 · ${formatOffsetLabel(st.offsetMinutes || cfg.offsetsMinutes[st.round - 1] || 60)}`}
-                    </Badge>
-                    <small className="muted">{st.summary}</small>
+              {routePreviewSteps.map((st, idx) => {
+                const isNormalRound = !st.isThresholdDemo && !st.isPostThresholdEmojiDemo;
+                const isEditingThis = isNormalRound && editingStepIdx === idx;
+                return (
+                  <div key={st.round} className={`ae-preview-step ${st.reachedThreshold ? 'hit' : ''}`}>
+                    <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+                      <Badge tone={st.reachedThreshold ? 'green' : st.isCustomEdited ? 'green' : st.action === 'caption_emoji_combo' ? 'purple' : 'blue'}>
+                        {st.isPostThresholdEmojiDemo
+                          ? '达标后继续微调表情'
+                          : st.isThresholdDemo
+                            ? '🚀 达标自动加引导语'
+                            : `第 ${st.round}/${cfg.offsetsMinutes.length} 次 · ${formatOffsetLabel(st.offsetMinutes || cfg.offsetsMinutes[idx] || 60)}`}
+                      </Badge>
+                      {st.isCustomEdited && <Badge tone="blue">✏️ 已手动编辑</Badge>}
+                      <small className="muted">{st.summary}</small>
+                      <span className="spacer" />
+                      {isNormalRound && (
+                        <Button
+                          variant="small ghost"
+                          icon="edit"
+                          onClick={() => (isEditingThis ? setEditingStepIdx(-1) : startEditPreviewStep(idx, st))}
+                        >
+                          {isEditingThis ? '收起编辑' : '编辑'}
+                        </Button>
+                      )}
+                    </div>
+                    {!isEditingThis && <div className="ae-preview-caption">{st.nextCaption}</div>}
+                    {isEditingThis && (
+                      <div className="ae-step-editor">
+                        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+                          <small className="muted">执行时间：</small>
+                          <input
+                            type="number"
+                            min={1}
+                            max={43200}
+                            style={{ width: 76 }}
+                            aria-label="编辑本轮时间数值"
+                            value={stepEditVal}
+                            onChange={e => setStepEditVal(e.target.value)}
+                          />
+                          <select style={{ width: 92 }} aria-label="编辑本轮时间单位" value={stepEditUnit} onChange={e => setStepEditUnit(e.target.value)}>
+                            <option value="min">分钟后</option>
+                            <option value="hour">小时后</option>
+                            <option value="day">天后</option>
+                          </select>
+                          <small className="muted">（保存后排程将严格按你编辑的时间与文案改帖）</small>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={stepEditCaption}
+                          onChange={e => setStepEditCaption(e.target.value)}
+                          placeholder="输入本轮要改成的精确文案（留空表示只锁定时间，文案仍自动随机生成）"
+                        />
+                        <div className="row wrap" style={{ gap: 6 }}>
+                          <Button variant="small primary" icon="check" onClick={() => saveEditPreviewStep(idx)}>保存本轮</Button>
+                          <Button variant="small ghost" onClick={() => setEditingStepIdx(-1)}>取消</Button>
+                          {st.isCustomEdited && (
+                            <Button variant="small ghost" onClick={() => resetOnePreviewStep(idx)}>恢复随机</Button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="ae-preview-caption">{st.nextCaption}</div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
-      {/* 2. 改前采数判定（极简核心）：增长达标就推迟 + 点赞/互动达标自动加引导语 */}
+      {/* 2. 改前采数判定（极简核心）：距离上次改帖时间窗口内增长达标就推迟 + 点赞/互动达标自动加引导语 */}
       <div className="ae-section">
         <strong>② 改前采数判定（增长好先推迟 · 达标自动加引导语）</strong>
 
@@ -396,7 +542,17 @@ export function AutoEditRuleEditor({
             <span><strong>⏩ 增长良好先不改，自动往后推迟</strong></span>
           </label>
           <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
-            <small className="muted">改前采数对比上次改帖/检查，若新增</small>
+            <small className="muted">距离上次改帖</small>
+            <input
+              type="number"
+              min={1}
+              max={10080}
+              style={{ width: 72 }}
+              aria-label="距离上次改帖时间窗口（分钟）"
+              value={cfg.deferWindowMinutes ?? 60}
+              onChange={e => patch({ deferWindowMinutes: Math.max(1, Math.min(10080, Number(e.target.value) || 60)) })}
+            />
+            <small className="muted">分钟内，新增</small>
             <select
               style={{ width: 96 }}
               value={cfg.deferGrowthMetric || 'likes'}
@@ -429,7 +585,7 @@ export function AutoEditRuleEditor({
             <small className="muted">分钟</small>
           </div>
           <small className="muted" style={{ display: 'block', marginTop: 6 }}>
-            推迟后会自动刷新对比基线，并顺延该帖后续轮次；若总数据已达到下方引导语阈值，则会优先加上带链接引导语。
+            改前先采集最新数据：若在设定时间内增长达到阈值（超过窗口按同比例折算流速），本次先不改并自动推迟，同时刷新基线与顺延后续轮次；总数据达下方引导语阈值时优先挂带链接引导语。
           </small>
         </div>
 
@@ -708,6 +864,8 @@ export function AutoEditConsoleCard({ selectedRecords = [], onOpenOverview = nul
   const metricLabel = THRESHOLD_METRICS[draft.thresholdMetric] || '观看量';
   const enabledEmojis = draft.emojiTable.filter(x => x.enabled !== false).length;
   const enabledCaptions = (draft.captionTable || []).filter(x => x.enabled !== false).length;
+  const museReadyCount = Number(state.musePoolStatus?.summary?.readyCount) || 0;
+  const museActive = Boolean(state.musePoolStatus?.enabled && museReadyCount > 0 && state.musePoolStatus?.assistEdit !== false);
 
   return (
     <section className="collection-console ae-console">
@@ -715,8 +873,11 @@ export function AutoEditConsoleCard({ selectedRecords = [], onOpenOverview = nul
         <span className="ae-console-icon"><Icon name="spark" size={24} /></span>
         <div className="stack" style={{ gap: 3, flex: '1 1 320px' }}>
           <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-            <strong style={{ fontSize: 15 }}>随机改帖 & 自动改帖中心（先密后疏路线 + 文案/表情组合 + 达标挂链接）</strong>
+            <strong style={{ fontSize: 15 }}>随机改帖 & 自动改帖中心（多模式路线 + 随机浮动 + 达标挂链接）</strong>
             <Badge tone={savedConfig.enabled ? 'green' : ''}>{savedConfig.enabled ? '新帖自动生效中' : '按需点击启动'}</Badge>
+            <Badge tone={museActive ? 'purple' : 'orange'}>
+              {museActive ? `🤖 Muse AI 接管就绪（${museReadyCount} 个账号）` : '🤖 Muse 未就绪（内置多语言引擎运行）'}
+            </Badge>
           </div>
           <small className="muted">
             路线：{draft.offsetsMinutes.length} 次（{draft.offsetsMinutes.slice(0, 5).map(formatOffsetLabel).join(' → ')}{draft.offsetsMinutes.length > 5 ? ' …' : ''}） · 文案表 {enabledCaptions} 条 + 表情表 {enabledEmojis} 个 · 达 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} {draft.promoCtaText.trim() ? '挂带链接引导语' : '（未填引导语）'}

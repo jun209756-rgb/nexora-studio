@@ -36,7 +36,7 @@ function normalizePostEdit(raw = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const status = EDIT_STATUSES.includes(r.status) ? r.status : 'scheduled';
   const editKind = r.editKind === 'auto_rule' ? 'auto_rule' : 'manual';
-  const triggeredAction = ['emoji_adjust', 'caption_emoji_combo', 'promo_cta', 'promo_emoji_adjust', 'hot_skip', 'growth_defer'].includes(r.triggeredAction) ? r.triggeredAction : '';
+  const triggeredAction = ['emoji_adjust', 'caption_emoji_combo', 'promo_cta', 'promo_emoji_adjust', 'hot_skip', 'growth_defer', 'custom_route_caption'].includes(r.triggeredAction) ? r.triggeredAction : '';
   const rawRound = Number(r.roundIndex);
   const rawTotal = Number(r.totalRounds);
   const rawOffset = Number(r.offsetMinutes);
@@ -60,6 +60,7 @@ function normalizePostEdit(raw = {}) {
     baseCaption: typeof r.baseCaption === 'string' ? r.baseCaption : '',
     previousCaption: typeof r.previousCaption === 'string' ? r.previousCaption : '',
     newCaption: typeof r.newCaption === 'string' ? r.newCaption : '',
+    fixedCaption: typeof r.fixedCaption === 'string' ? r.fixedCaption : '',
     beforeMetrics: normalizeMetricsSnapshot(r.beforeMetrics),
     ruleSnapshot: r.ruleSnapshot && typeof r.ruleSnapshot === 'object' && !Array.isArray(r.ruleSnapshot) ? r.ruleSnapshot : null,
     roundIndex: Number.isFinite(rawRound) && rawRound >= 1 ? Math.trunc(rawRound) : 0,

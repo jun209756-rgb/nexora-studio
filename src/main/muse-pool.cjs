@@ -155,6 +155,7 @@ function defaultMusePoolState() {
     preferOverApiKeys: true,
     assistPublish: true,
     assistEdit: true,
+    museAgentFirst: true,
     allowScreenshot: true,
     accounts: [],
   };
@@ -182,6 +183,7 @@ function normalizeMusePoolState(raw = {}) {
     preferOverApiKeys: raw.preferOverApiKeys !== false,
     assistPublish: raw.assistPublish !== false,
     assistEdit: raw.assistEdit !== false,
+    museAgentFirst: raw.museAgentFirst !== false,
     allowScreenshot: raw.allowScreenshot !== false,
     accounts: accounts.slice(0, 100),
   };
@@ -347,6 +349,7 @@ function createMusePoolService({
       if (Object.hasOwn(patch, 'preferOverApiKeys')) pool.preferOverApiKeys = patch.preferOverApiKeys !== false;
       if (Object.hasOwn(patch, 'assistPublish')) pool.assistPublish = patch.assistPublish !== false;
       if (Object.hasOwn(patch, 'assistEdit')) pool.assistEdit = patch.assistEdit !== false;
+      if (Object.hasOwn(patch, 'museAgentFirst')) pool.museAgentFirst = patch.museAgentFirst !== false;
       if (Object.hasOwn(patch, 'allowScreenshot')) pool.allowScreenshot = patch.allowScreenshot !== false;
       if (Object.hasOwn(patch, 'portalUrl')) pool.portalUrl = validateMusePortalUrl(patch.portalUrl);
     });
@@ -478,6 +481,7 @@ function createMusePoolService({
         sandbox: true,
         webSecurity: true,
         allowRunningInsecureContent: false,
+        backgroundThrottling: false,
         devTools: false,
       },
     });
@@ -507,18 +511,32 @@ function createMusePoolService({
       return { action: 'deny' };
     });
 
-    // 关闭窗口时不销毁会话，自动隐藏转入后台保活并立即检测登录状态
+    // 关闭窗口时不销毁会话，自动隐藏转入后台保活并立即/延迟复检登录状态（等待 SPA 渲染完）
+    const scheduleInspect = () => {
+      inspectWindowLogin(id).catch(() => {});
+      for (const delay of [1500, 4000, 8000]) {
+        const tm = setTimeout(() => {
+          if (!closing && windows.get(id) === win && !win.isDestroyed()) {
+            inspectWindowLogin(id).catch(() => {});
+          }
+        }, delay);
+        tm.unref?.();
+      }
+    };
     win.on('close', event => {
       if (closing || win.__museDestroying) return;
       event.preventDefault();
       win.hide();
-      inspectWindowLogin(id).catch(() => {});
+      scheduleInspect();
     });
     win.on('closed', () => {
       if (windows.get(id) === win) windows.delete(id);
     });
     win.webContents.on('did-finish-load', () => {
-      inspectWindowLogin(id).catch(() => {});
+      scheduleInspect();
+    });
+    win.webContents.on('did-navigate-in-page', () => {
+      scheduleInspect();
     });
 
     windows.set(id, win);
@@ -563,9 +581,14 @@ function createMusePoolService({
           row.status = 'error';
           row.statusMessage = '当前网络暂不可访问 Muse，请检查网络连接或独立代理';
         } else if (probe.hasComposer) {
+          const wasReady = row.status === 'ready';
           row.status = 'ready';
           row.statusMessage = '已登录就绪（后台独立沙盒会话）';
           row.lastError = '';
+          // V8.1.83: 首次检测到账号在登录弹窗里成功登录 Muse，若总开关仍未打开则自动启用，避免已登录却一直不调用
+          if (!wasReady && p.enabled !== true) {
+            p.enabled = true;
+          }
         } else if (probe.hasLoginForm) {
           row.status = 'needs_login';
           row.statusMessage = '尚未登录，请点击「打开登录」在弹窗内完成登录';
@@ -604,9 +627,23 @@ function createMusePoolService({
 
   async function askViaWindow(acc, sanitizedPrompt, { imageBase64 = '', mimeType = 'image/jpeg', expectJson = true, timeoutMs = 0 } = {}) {
     const win = await ensureSandboxWindow(acc.id, { show: false });
-    const probe = await inspectWindowLogin(acc.id);
-    if (probe && !probe.hasComposer) {
-      if (probe.isRegionBlocked) throw Object.assign(new Error('当前网络暂不可访问 Muse，请检查网络连接或代理设置。'), { code: 'region_blocked' });
+    // V8.1.83: 重启软件后首次唤醒后台 Muse 窗口，SPA 对话框渲染需 2~6 秒；等待最多 12 秒，绝不在页面刚打开时误判成未登录！
+    let probe = null;
+    let loginFormHits = 0;
+    const composerDeadline = Date.now() + 12000;
+    while (Date.now() < composerDeadline) {
+      probe = await inspectWindowLogin(acc.id);
+      if (probe?.hasComposer) break;
+      if (probe?.isRegionBlocked) {
+        throw Object.assign(new Error('当前网络暂不可访问 Muse，请检查网络连接或代理设置。'), { code: 'region_blocked' });
+      }
+      if (probe?.hasLoginForm) {
+        loginFormHits++;
+        if (loginFormHits >= 5) break;
+      }
+      await new Promise(r => setTimeout(r, 550));
+    }
+    if (!probe?.hasComposer) {
       throw Object.assign(new Error('Muse 账号会话未登录或已失效，请重新打开登录窗口。'), { code: 'needs_login' });
     }
 
