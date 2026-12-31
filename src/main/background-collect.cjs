@@ -79,8 +79,8 @@ function parseFeedback(feedback) {
     }
   }
   const normal = {
-    likes: firstNonNull(numberValue(deepGet(feedback, 'reaction_count', 'count')), numberValue(deepGet(feedback, 'unified_reactors', 'count'))),
-    comments: firstNonNull(numberValue(deepGet(feedback, 'comment_count', 'total_count')), numberValue(deepGet(feedback, 'comment_rendering_instance', 'comments', 'total_count')), numberValue(deepGet(feedback, 'comments_count_summary_renderer', 'feedback', 'comment_rendering_instance', 'comments', 'total_count')), numberValue(feedback.total_comment_count)),
+    likes: firstNonNull(numberValue(deepGet(feedback, 'reaction_count', 'count')), numberValue(deepGet(feedback, 'unified_reactors', 'count')), numberValue(deepGet(feedback, 'reactors', 'count')), numberValue(deepGet(feedback, 'likers', 'count'))),
+    comments: firstNonNull(numberValue(deepGet(feedback, 'comment_count', 'total_count')), numberValue(deepGet(feedback, 'comment_rendering_instance', 'comments', 'total_count')), numberValue(deepGet(feedback, 'comments_count_summary_renderer', 'feedback', 'comment_rendering_instance', 'comments', 'total_count')), numberValue(deepGet(feedback, 'top_level_comments', 'total_count')), numberValue(feedback.total_comment_count)),
     shares: firstNonNull(numberValue(deepGet(feedback, 'share_count', 'count')), numberValue(feedback.share_count_reduced)),
   };
   for (const [key, value] of Object.entries(normal)) if (fields[key] == null) fields[key] = value;
@@ -95,7 +95,7 @@ function postIdFromUrl(url) {
   try {
     const u = new URL(url), q = u.searchParams;
     for (const key of ['story_fbid', 'fbid', 'v']) { const v = q.get(key); if (v && /^\d+$/.test(v)) return v; }
-    for (const re of [/\/reel\/(\d+)/, /\/videos\/(\d+)/, /\/posts\/(\d+)/, /\/photos\/(?:[^/]+\/)*(\d+)/, /\/watch\/(\d+)/]) {
+    for (const re of [/\/reels?\/(\d+)/, /\/videos\/(?:[^/]+\/)?(\d+)/, /\/posts\/(\d+)/, /\/photos\/(?:[^/]+\/)*(\d+)/, /\/watch\/(\d+)/]) {
       const m = u.pathname.match(re); if (m) return m[1];
     }
   } catch {}
@@ -109,13 +109,59 @@ function guessType(url) {
   if (path.includes('/groups/')) return 'GROUP';
   return 'POST';
 }
+const URL_KEYS = ['url', 'permalink_url', 'story_permalink_url', 'canonical_url', 'wwwURL', 'shareable_url'];
+const NESTED_VIDEO_PATHS = [
+  ['video', 'id'], ['video', 'video_id'],
+  ['playback_video', 'id'],
+  ['media', 'id'],
+  ['short_form_video_context', 'video', 'id'],
+  ['short_form_video_context', 'playback_video', 'id'],
+  ['creation_story', 'short_form_video_context', 'video', 'id'],
+  ['creation_story', 'short_form_video_context', 'playback_video', 'id'],
+];
+const NESTED_STORY_PATHS = [
+  ['creation_story', 'id'], ['creation_story', 'legacy_fbid'],
+  ['story', 'id'], ['story', 'legacy_fbid'],
+];
 function checkAncestorsForId(ancestors, targetId) {
   if (!targetId) return false;
-  for (const node of ancestors.slice(-6).reverse()) {
+  for (const node of ancestors.slice(-12).reverse()) {
     if (!node || typeof node !== 'object') continue;
     for (const key of ID_KEYS) if (String(node[key] ?? '') === targetId) return true;
-    for (const key of ['url', 'permalink_url', 'story_permalink_url']) {
+    for (const key of URL_KEYS) {
       const v = node[key]; if (typeof v === 'string' && v.includes(targetId)) return true;
+    }
+    for (const p of [...NESTED_VIDEO_PATHS, ...NESTED_STORY_PATHS]) {
+      if (String(deepGet(node, ...p) ?? '') === targetId) return true;
+    }
+  }
+  return false;
+}
+function checkAncestorsForConflictingId(ancestors, targetId, kind) {
+  if (!targetId) return false;
+  const isVideo = kind === 'REELS' || kind === 'VIDEO';
+  const explicitKeys = isVideo ? ['videoID', 'video_id'] : ['storyFBID', 'story_fbid', 'post_id'];
+  for (const node of ancestors.slice(-12).reverse()) {
+    if (!node || typeof node !== 'object') continue;
+    for (const key of explicitKeys) {
+      const v = String(node[key] ?? '').trim();
+      if (/^\d{6,}$/.test(v) && v !== targetId) return true;
+    }
+    if (isVideo) {
+      for (const p of NESTED_VIDEO_PATHS) {
+        const v = String(deepGet(node, ...p) ?? '').trim();
+        if (/^\d{6,}$/.test(v) && v !== targetId) return true;
+      }
+    }
+    for (const key of URL_KEYS) {
+      const raw = node[key];
+      if (typeof raw !== 'string' || !raw.includes('facebook.com')) continue;
+      if (isVideo) {
+        const g = guessType(raw);
+        if (g !== 'REELS' && g !== 'VIDEO') continue;
+      }
+      const pid = postIdFromUrl(raw);
+      if (pid && /^\d{6,}$/.test(pid) && pid !== targetId) return true;
     }
   }
   return false;
@@ -176,16 +222,23 @@ class FacebookHTMLParser {
       return;
     }
     if (!obj || typeof obj !== 'object') return;
-    const parents = [...ancestors.slice(-6), obj];
+    const parents = [...ancestors.slice(-11), obj];
     const postMatch = checkAncestorsForId(parents, this.targetId);
+    const conflictingId = !postMatch && checkAncestorsForConflictingId(parents, this.targetId, this.kind);
     const postTime = locateTimestamp(parents);
     const renderer = obj.comet_ufi_summary_and_actions_renderer;
     if (renderer && typeof renderer === 'object' && renderer.feedback) {
-      this.add({...parseFeedback(renderer.feedback), source: 'comet_ufi_json', path: path + '.comet_ufi_summary_and_actions_renderer', postMatch, postTime});
+      this.add({...parseFeedback(renderer.feedback), source: 'comet_ufi_json', path: path + '.comet_ufi_summary_and_actions_renderer', postMatch, conflictingId, postTime});
     }
     const reelBtn = obj.fb_reel_react_button, fb = obj.feedback;
     if (reelBtn && typeof reelBtn === 'object' && fb && typeof fb === 'object') {
-      this.add({likes: numberValue(deepGet(reelBtn, 'story', 'feedback', 'unified_reactors', 'count')), comments: numberValue(fb.total_comment_count), shares: numberValue(fb.share_count_reduced), source: 'FBReels_json', path, postMatch, postTime});
+      const pf = parseFeedback(fb);
+      this.add({
+        likes: firstNonNull(numberValue(deepGet(reelBtn, 'story', 'feedback', 'unified_reactors', 'count')), numberValue(deepGet(reelBtn, 'story', 'feedback', 'reaction_count', 'count')), pf.likes),
+        comments: firstNonNull(numberValue(fb.total_comment_count), pf.comments),
+        shares: firstNonNull(numberValue(fb.share_count_reduced), pf.shares),
+        source: 'FBReels_json', path, postMatch, conflictingId, postTime,
+      });
     }
     const ur = obj.ufi_renderer;
     if (ur && typeof ur === 'object') {
@@ -193,11 +246,11 @@ class FacebookHTMLParser {
       if (inner && typeof inner === 'object') {
         const m = parseFeedback(inner);
         m.comments = firstNonNull(numberValue(deepGet(outer, 'total_comment_count')), m.comments);
-        this.add({...m, source: 'ufi_renderer_json', path, postMatch, postTime});
+        this.add({...m, source: 'ufi_renderer_json', path, postMatch, conflictingId, postTime});
       }
     }
     if ((obj.reaction_count && typeof obj.reaction_count === 'object') || (obj.unified_reactors && typeof obj.unified_reactors === 'object') || (obj.share_count && typeof obj.share_count === 'object' && obj.comment_rendering_instance && typeof obj.comment_rendering_instance === 'object')) {
-      this.add({...parseFeedback(obj), source: 'raw_feedback_json', path, postMatch, postTime});
+      this.add({...parseFeedback(obj), source: 'raw_feedback_json', path, postMatch, conflictingId, postTime});
     }
     // Independent publish-time walk: only times near a node that can be
     // tied to this post (or, for the photo viewer, the main media node).
@@ -257,7 +310,7 @@ class FacebookHTMLParser {
     while ((m = re.exec(String(html || '')))) scripts.push(m[1]);
     this.scriptCount = scripts.length;
     for (const raw of scripts) {
-      if (!/(comet_ufi_summary_and_actions_renderer|fb_reel_react_button|share_count_reduced|reaction_count|ufi_renderer|creation_time|publish_time)/.test(raw)) continue;
+      if (!/(comet_ufi_summary_and_actions_renderer|fb_reel_react_button|share_count_reduced|reaction_count|unified_reactors|ufi_renderer|creation_time|publish_time)/.test(raw)) continue;
       let data = null;
       try { data = JSON.parse(raw); } catch { continue; }
       if (data != null) this.walkJson(data, 'json');
@@ -275,23 +328,44 @@ class FacebookHTMLParser {
 // throwing when the trio is incomplete. Used to fill gaps in a record the
 // browser already matched by DOM, where the page is loaded and logged in.
 // To avoid mixing in another post's numbers, it only trusts candidates
-// tied to this post's ID — or a single candidate when the page has just
-// one. Never throws.
+// tied to this post's ID — or a single unambiguous non-conflicting
+// candidate when the page has no conflicting IDs. Never throws.
 function extractPartialMetrics(html, url) {
   const parser = new FacebookHTMLParser(url || '');
   try { parser.walkHtml(html); } catch { /* best-effort */ }
-  const empty = {likes: null, comments: null, shares: null, matchedId: false, source: '', candidateCount: parser.candidates.length};
-  const complete = parser.candidates.filter(c => c.likes != null && c.comments != null && c.shares != null);
-  const pool = complete.length ? complete : parser.candidates;
-  const matched = pool.filter(c => c.postMatch);
-  let use = [];
-  if (matched.length) use = matched;
-  else if (pool.length === 1) use = pool;
-  else return empty;
+  const empty = {likes: null, comments: null, shares: null, matchedId: false, conflictingId: false, unambiguous: false, source: '', candidateCount: parser.candidates.length};
+  const isComplete = c => c.likes != null && c.comments != null && c.shares != null;
   const score = c => [c.likes, c.comments, c.shares].filter(v => v != null).length * 15 + (c.postMatch ? 200 : 0) + (c.source === 'FBReels_json' ? 40 : c.source === 'comet_ufi_json' ? 30 : c.source === 'ufi_renderer_json' ? 25 : 7) + (c.postTime != null ? 3 : 0) - (/attached_story|comment_list|comment_replies|feedbackcomment/i.test(c.path || '') ? 200 : 0);
-  const best = use.slice().sort((x, y) => score(y) - score(x))[0];
+  const allMatched = parser.candidates.filter(c => c.postMatch);
+  if (allMatched.length) {
+    const completeMatched = allMatched.filter(isComplete);
+    const pool = (completeMatched.length ? completeMatched : allMatched).slice().sort((x, y) => score(y) - score(x));
+    const best = pool[0];
+    let likes = best.likes ?? null, comments = best.comments ?? null, shares = best.shares ?? null;
+    // Same postId may split counts across sibling JSON fragments; fill only null fields without conflict.
+    if (likes == null || comments == null || shares == null) {
+      const others = allMatched.slice().sort((x, y) => score(y) - score(x));
+      const fillField = key => {
+        const vals = [...new Set(others.map(c => c[key]).filter(v => v != null))];
+        return vals.length === 1 ? vals[0] : null;
+      };
+      if (likes == null) likes = fillField('likes');
+      if (comments == null) comments = fillField('comments');
+      if (shares == null) shares = fillField('shares');
+    }
+    return {likes, comments, shares, matchedId: true, conflictingId: false, unambiguous: true, source: best.source || '', candidateCount: parser.candidates.length};
+  }
+  const anyConflicting = parser.candidates.some(c => c.conflictingId);
+  const nonConflicting = parser.candidates.filter(c => !c.conflictingId);
+  if (!nonConflicting.length) return {...empty, conflictingId: anyConflicting};
+  const complete = nonConflicting.filter(isComplete);
+  const pool = complete.length ? complete : nonConflicting;
+  const distinctTrios = new Set(pool.map(c => [c.likes, c.comments, c.shares].join('/')));
+  if (distinctTrios.size !== 1) return empty;
+  if (anyConflicting) return {...empty, conflictingId: true};
+  const best = pool.slice().sort((x, y) => score(y) - score(x))[0];
   if (!best) return empty;
-  return {likes: best.likes ?? null, comments: best.comments ?? null, shares: best.shares ?? null, matchedId: !!best.postMatch, source: best.source || '', candidateCount: parser.candidates.length};
+  return {likes: best.likes ?? null, comments: best.comments ?? null, shares: best.shares ?? null, matchedId: false, conflictingId: false, unambiguous: true, source: best.source || '', candidateCount: parser.candidates.length};
 }
 
 module.exports = {extractPartialMetrics, inCollectRange, FacebookHTMLParser, postIdFromUrl, guessType, validatePostUrl};

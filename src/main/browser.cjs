@@ -2419,7 +2419,48 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         throw new AbortCollect();
       }
       phase = 'article-match';
-      let thumbnail = '', lastError = null;
+      let thumbnail = '', lastError = null, usedHtmlFallback = false;
+      // V8.1.76: Facebook Reels（/reel/<id>）与部分视频详情页不渲染 [role="article"] DOM，
+      // 导致 articleScan 拿到 articleCount=0 并直接失败。这里复用已登录账号浏览器页面内的
+      // extractPartialMetrics 做安全回退：先严格核对 finalUrl 与目标帖文 ID 一致，再只采信
+      // matchedId===true 或「无 DOM 帖文且单候选无冲突 ID」的解析结果，绝不写入推荐帖文数字。
+      const tryInPageHtmlFallback = async () => {
+        const finalUrl = pageUrlOf(page);
+        if (!officialFacebookURL(finalUrl)) return null;
+        const reqId = postIdentity(original.link);
+        const finId = postIdentity(finalUrl);
+        let resolvedLink = original.link;
+        if (reqId) {
+          if (!finId || !samePost(original.link, finalUrl)) return null;
+        } else {
+          try {
+            const u = new URL(original.link);
+            if (!(u.hostname === 'fb.watch' || /\/share\//.test(u.pathname)) || !finId) return null;
+            resolvedLink = finalUrl;
+          } catch { return null; }
+        }
+        const html = await page.content();
+        const extra = extractPartialMetrics(html, resolvedLink);
+        const hasAny = ['likes', 'comments', 'shares'].some(k => extra[k] != null);
+        if (!hasAny) return null;
+        const isReelOrVideo = finId.type === 'video' || /\/(?:reel|reels|videos)\//i.test(finalUrl);
+        const noDomArticles = !(scan?.articles?.length) && !scan?.hasFeed;
+        const trusted = extra.matchedId === true
+          || (isReelOrVideo && noDomArticles && extra.unambiguous === true && !extra.conflictingId);
+        if (!trusted) return null;
+        return {
+          selection: {link: resolvedLink, matchMethod: (isReelOrVideo ? 'reel-page-html:' : 'page-html:') + (extra.source || 'json')},
+          metrics: {
+            likes: extra.likes ?? null,
+            comments: extra.comments ?? null,
+            shares: extra.shares ?? null,
+            approximate: {},
+            evidence: {htmlSource: [extra.source || 'page-html']},
+            conflicts: [],
+          },
+          extra,
+        };
+      };
       for (let attempt = 0; attempt < 5; attempt++) {
         checkCanceled(task); if (attempt) await sleep(1000); scanAttempts++;
         try {
@@ -2435,6 +2476,28 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const {articles: ignored, ...overview} = collectionScanSummary(original.link, pageUrlOf(page), scan || {});
           logger?.info('互动采集扫描诊断', JSON.stringify({taskId: task.id, recordId: id, attempt: scanAttempts, reason: (logger?.clean || redact)(e.message || String(e)).slice(0, 350), ...overview}));
           if (/其他帖文|官方 HTTPS|多个帖文区域/.test(e.message || '')) break;
+          // Reels 页面本身没有 [role="article"]：第 2 次扫描起即可尝试页面 JSON 解析，三项齐全立即结束等待。
+          if (attempt >= 1 && !(scan?.articles?.length) && guessType(pageUrlOf(page) || original.link) === 'REELS') {
+            try {
+              const fb = await tryInPageHtmlFallback();
+              if (fb && ['likes', 'comments', 'shares'].every(k => fb.metrics[k] != null)) {
+                selection = fb.selection; metrics = fb.metrics; lastError = null; usedHtmlFallback = true;
+                logger?.info('互动采集页面解析回退成功', JSON.stringify({taskId: task.id, recordId: id, scanAttempts, matchMethod: selection.matchMethod, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, matchedId: !!fb.extra.matchedId, source: fb.extra.source || '', candidateCount: fb.extra.candidateCount || 0}));
+                break;
+              }
+            } catch {}
+          }
+        }
+      }
+      if (lastError && !/其他帖文|官方 HTTPS|多个帖文区域/.test(lastError.message || '')) {
+        try {
+          const fb = await tryInPageHtmlFallback();
+          if (fb) {
+            selection = fb.selection; metrics = fb.metrics; lastError = null; usedHtmlFallback = true;
+            logger?.info('互动采集页面解析回退成功', JSON.stringify({taskId: task.id, recordId: id, scanAttempts, matchMethod: selection.matchMethod, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, matchedId: !!fb.extra.matchedId, source: fb.extra.source || '', candidateCount: fb.extra.candidateCount || 0}));
+          }
+        } catch (e) {
+          logger?.info('互动采集页面解析回退失败', JSON.stringify({taskId: task.id, recordId: id, error: (logger?.clean || redact)(e?.message || String(e)).slice(0, 200)}));
         }
       }
       if (lastError) throw new UserActionError(lastError.message || '帖文数据识别失败。', 'failed');
@@ -2444,10 +2507,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       // its own HTML with the in-page parser and fill in whatever
       // the DOM missed — never overwriting a value the DOM did read.
       // V8.1.12: 这是账号浏览器内的页面解析，不是匿名采集，保留。
-      if (['likes', 'comments', 'shares'].some(k => metrics[k] == null)) {
+      if (!usedHtmlFallback && ['likes', 'comments', 'shares'].some(k => metrics[k] == null)) {
         try {
           const html = await page.content();
-          const extra = extractPartialMetrics(html, original.link);
+          const extra = extractPartialMetrics(html, selection?.link || original.link);
           const merged = {};
           for (const k of ['likes', 'comments', 'shares']) if (metrics[k] == null && extra[k] != null) merged[k] = extra[k];
           if (Object.keys(merged).length) {
