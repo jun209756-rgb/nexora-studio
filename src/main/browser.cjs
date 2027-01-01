@@ -1624,6 +1624,21 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       await closeContextOnly(otherId);
       return true;
     }
+    // V8.1.88: 若存在闲置的后台无头/静默浏览器（例如静默定时采集遇到 loginState=unknown 提前中止后残留），立刻回收释放并发名额
+    for (const [otherId, ctx] of [...contexts.entries()]) {
+      if (otherId === String(excludingId || '')) continue;
+      if (contextHeadless.get(otherId) !== true) continue;
+      if (hasDraft(otherId) || hasReviewWindowForAccount(otherId) || isAccountBusyInQueue(otherId)) continue;
+      if (!ctx || isContextClosed(ctx)) {
+        contexts.delete(otherId);
+        contextHeadless.delete(otherId);
+        purgeRegistryForAccount(otherId);
+        continue;
+      }
+      cancelDelayedAutoClose(otherId, 'reclaimed-idle-headless');
+      await closeContextOnly(otherId);
+      return true;
+    }
     return false;
   }
   // Global browser queue (V8.1.4 task 6): at most maxBrowsers tasks run
@@ -1744,6 +1759,41 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     task.steps = [...(task.steps || []).slice(-39), entry];
     change(task, {message: entry.label, currentStep: entry.label});
     logger?.info('浏览器步骤', JSON.stringify({taskId:task.id,jobId:task.jobId,accountId:task.accountId,step:entry.label}));
+    // V8.1.88: 将发帖/改帖/建专页的每一秒关键浏览器动作同步写入「Muse AI 调用与浏览器操控日志」时间轴（自动去重避免与 Muse 代理点击日志重复）
+    try {
+      const tType = String(task?.type || '');
+      if (
+        ai?.musePool
+        && typeof ai.musePool.recordCallLog === 'function'
+        && ['publish', 'edit-post', 'create-page', 'nurture-post', 'recover-link'].includes(tType)
+        && !/^(?:🤖\s*Muse|🔌\s*Muse\s*MCP|🔌\s*已切换至\s*Muse\s*MCP)/i.test(entry.label)
+        && state()?.musePool?.enabled === true
+      ) {
+        const metaMap = {
+          publish: { action: 'publish_step', purpose: '自动发帖步骤', engine: '发帖浏览器' },
+          'edit-post': { action: 'edit_step', purpose: '自动改帖步骤', engine: '改帖浏览器' },
+          'create-page': { action: 'page_create_step', purpose: '自动建专页步骤', engine: '建专页浏览器' },
+          'nurture-post': { action: 'publish_step', purpose: '养号发帖步骤', engine: '养号浏览器' },
+          'recover-link': { action: 'browser_step', purpose: '核查帖文链接', engine: '核查浏览器' },
+        };
+        const m = metaMap[tType] || { action: 'browser_step', purpose: '浏览器操作', engine: '浏览器引擎' };
+        const fbAcc = task?.accountId ? (state().accounts || []).find(x => x.id === task.accountId) : null;
+        ai.musePool.recordCallLog({
+          at: entry.at,
+          accountId: task?.accountId || '',
+          accountName: m.engine,
+          provider: 'browser-step',
+          purpose: m.purpose,
+          action: m.action,
+          summary: entry.label,
+          targetAccount: fbAcc?.name || task?.accountId || '',
+          pageUrl: page && !isPageClosed(page) ? pageUrlOf(page) : '',
+          ok: true,
+          code: 'ok',
+          latencyMs: 0,
+        });
+      }
+    } catch {}
     // V8.1.7: 页面已关闭时跳过可视化步骤 (只记步骤, 不对已关闭
     // 对象调 evaluate), 步骤本身照常记录。
     if (page && !isPageClosed(page)) {
@@ -9259,7 +9309,12 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         await captureAvatar(task);
       } else if (task.type === 'collect') {
         try { await collectRecords(task, task.recordIds, task.collectOptions || {}); }
-        finally { if (task.status !== 'needs_user') await maybeCloseCollectBrowser(task).catch(() => {}); }
+        finally {
+          // V8.1.88: 后台静默无头采集无论成功、失败还是 needs_user 都必须立即释放无头上下文，防止占满 2 个窗口上限导致后续账号采集全部失败！
+          if (task.status !== 'needs_user' || task.collectOptions?.silent === true) {
+            await maybeCloseCollectBrowser(task).catch(() => {});
+          }
+        }
       }
       else if (task.type === 'recover-link') { await recoverOpenedLink(task); await maybeAutoClosePostBrowser(task); }
       else if (task.type === 'recheck-link') { await recheckPublishedLink(task); await maybeAutoClosePostBrowser(task); }

@@ -21,24 +21,28 @@ function explainCallLogForUser(log) {
 
   if (ok) {
     const labelMap = {
-      click: '点击按钮',
-      type: '填写正文',
-      key: '键盘操作',
-      scroll: '滚动页面',
-      wait: '智能等待',
-      done: '自主完成',
-      test: '测试通过',
-      growth: '分析完成',
-      ask: 'AI 决策成功',
-      mcp_mission: 'MCP 自主完成',
-      mcp_tool: 'MCP 工具操控',
-      mcp_edit: 'MCP 改帖成功',
-      mcp_inspect: 'MCP 查看页面',
-      mcp_screenshot: 'MCP 截屏观察',
-      mcp_approve: 'MCP 批准过帖',
+      click: '🖱️ 点击按钮',
+      type: '⌨️ 填写正文',
+      key: '⌨️ 键盘操作',
+      scroll: '↕️ 滚动页面',
+      wait: '⏳ 智能等待',
+      done: '🎉 自主完成',
+      test: '✅ 测试通过',
+      growth: '📊 增长分析',
+      ask: '🤖 AI 决策',
+      mcp_mission: '🔌 MCP 完成',
+      mcp_tool: '🛠️ MCP 操控',
+      mcp_edit: '✍️ MCP 改帖',
+      mcp_inspect: '🔍 MCP 看页',
+      mcp_screenshot: '📸 MCP 截屏',
+      mcp_approve: '✅ MCP 过帖',
+      publish_step: '🚀 发帖操作',
+      edit_step: '✏️ 改帖操作',
+      page_create_step: '📄 建专页',
+      browser_step: '🌐 浏览器动作',
     };
     return {
-      tone: 'green',
+      tone: action === 'publish_step' || action === 'edit_step' ? 'blue' : 'green',
       badge: labelMap[action] || '成功',
       whatDid: summary || '已成功完成本次操作',
       cause: '',
@@ -53,6 +57,24 @@ function explainCallLogForUser(log) {
       whatDid: '',
       cause: '旧版本误把发给 Muse 的提示词示例当成了回复，还没等 Muse 回答就提前结束了。',
       solution: 'V8.1.86 已彻底修复；点击右上角「清空日志」，然后对上方 Muse 账号点一次「测试」或重新执行改帖即可。',
+    };
+  }
+  if (code === 'composer_not_found' || /当前页面未见聊天输入框|未在聊天对话页/.test(combined)) {
+    return {
+      tone: 'orange',
+      badge: '未在聊天页',
+      whatDid: '',
+      cause: '你的 Muse 账号其实已经登录，但当前停在任务详情/侧栏等子页面，底部聊天输入框未显示。',
+      solution: '点击该账号右侧「查看窗口」，点回 Muse 主聊天页（或新建一条对话）看到底部输入框后，再点「测试」即可通过。',
+    };
+  }
+  if (code === 'mcp_first_tool_timeout') {
+    return {
+      tone: 'orange',
+      badge: 'MCP 未触发已快切',
+      whatDid: '',
+      cause: summary || '下达任务后在限定时间内未收到 Muse 的 MCP 工具回调（已秒切回内置极速引擎继续完成）。',
+      solution: '如果刚刷新了临时公网地址或更换了密钥，请点上方「一键复制 Muse 配置指令」发给 Muse 重新绑定，并在 Muse 右侧把域名设为「始终允许」。',
     };
   }
   if (code === 'needs_login' || /未登录|已失效|重新打开登录|登录已过期/.test(combined)) {
@@ -289,16 +311,20 @@ export function MusePoolView() {
 
   const [filterStatus, setFilterStatus] = useState('all');
   const [search, setSearch] = useState('');
-  const [logFilter, setLogFilter] = useState('all'); // 'all' | 'ok' | 'fail' | 'browser'
+  const [logFilter, setLogFilter] = useState('all'); // 'all' | 'ops' | 'mcp' | 'ai' | 'ok' | 'fail'
+  const [logSearch, setLogSearch] = useState('');
   const [editModal, setEditModal] = useState(null); // null | { mode: 'add' } | { mode: 'edit', account }
   const [busyId, setBusyId] = useState('');
   const [startingAll, setStartingAll] = useState(false);
 
-  // V8.1.87: Muse MCP 自主操控服务本地状态
+  // V8.1.87 / V8.1.88: Muse MCP 自主操控服务本地状态（含一键刷新临时地址 + 一键复制接入/换密配置指令）
   const mcp = state.museMcpStatus || { running: false, tunnel: { mode: snap.mcpTunnelMode || 'quick', status: 'stopped' }, toolCount: 18, zeroLocalData: true };
   const [mcpBusy, setMcpBusy] = useState(false);
+  const [mcpRefreshingTunnel, setMcpRefreshingTunnel] = useState(false);
   const [mcpToken, setMcpToken] = useState('');
   const [showMcpToken, setShowMcpToken] = useState(false);
+  const [showConnectPrompt, setShowConnectPrompt] = useState(false);
+  const [mcpCredsNotice, setMcpCredsNotice] = useState('');
   const [tunnelModeDraft, setTunnelModeDraft] = useState(snap.mcpTunnelMode || mcp.tunnel?.mode || 'quick');
   const [fixedUrlDraft, setFixedUrlDraft] = useState(snap.mcpFixedPublicUrl || '');
   const [tunnelTokenDraft, setTunnelTokenDraft] = useState('');
@@ -322,6 +348,27 @@ export function MusePoolView() {
       notify(e.message || '启动 Muse MCP 服务失败', 'error');
     } finally {
       setMcpBusy(false);
+    }
+  }
+
+  async function handleRefreshMcpTunnel() {
+    setMcpRefreshingTunnel(true);
+    try {
+      const mode = tunnelModeDraft || mcp.tunnel?.mode || 'quick';
+      const res = await perform('muse-mcp:refresh-tunnel', { tunnelMode: mode, fixedPublicUrl: fixedUrlDraft.trim() });
+      if (res?.token) setMcpToken(res.token);
+      const nextUrl = res?.publicMcpUrl || res?.tunnel?.publicMcpUrl || '';
+      if (nextUrl) {
+        setMcpCredsNotice(`已刷新全新的临时公网地址：${nextUrl}。请点下方「一键复制 Muse 配置指令」粘贴发给 Muse 更新连接！`);
+        notify(`已生成全新临时 MCP 地址：${nextUrl}`);
+      } else {
+        setMcpCredsNotice('正在重新分配全新的临时公网地址，几秒后地址出现即可点下方按钮一键复制发给 Muse！');
+        notify('正在重建全新 Cloudflare 临时公网通道，请稍候 3~5 秒…');
+      }
+    } catch (e) {
+      notify(e.message || '刷新临时公网地址失败', 'error');
+    } finally {
+      setMcpRefreshingTunnel(false);
     }
   }
 
@@ -365,7 +412,7 @@ export function MusePoolView() {
   async function handleRegenMcpToken() {
     const ok = await confirm({
       title: '刷新 Muse MCP 访问密钥？',
-      message: '将生成全新的高强度 Bearer 密钥，旧密钥会自动保留 24 小时平滑宽限期，不会立刻把正在干活的 Muse 踢下线。',
+      message: '将生成全新的高强度 Bearer 密钥（旧密钥自动保留 24 小时平滑宽限期）。刷新后请点下方「一键复制 Muse 配置指令」发给 Muse 更新密钥。',
       confirmLabel: '确认刷新密钥',
     });
     if (!ok) return;
@@ -374,11 +421,28 @@ export function MusePoolView() {
       const res = await perform('muse-mcp:regen-token', {});
       if (res?.token) setMcpToken(res.token);
       setShowMcpToken(true);
-      notify('已生成新密钥（旧密钥保留 24 小时过渡期）');
+      setMcpCredsNotice('你刚刚更换了新的访问密钥（旧密钥保留 24 小时过渡期）。请点下方「一键复制 Muse 配置指令」直接粘贴发给 Muse 更新！');
+      notify('已生成新密钥！请点下方「一键复制 Muse 配置指令」发给 Muse 更新');
     } catch (e) {
       notify(e.message || '刷新失败', 'error');
     } finally {
       setMcpBusy(false);
+    }
+  }
+
+  async function handleCopyConnectPrompt(isUpdate = false) {
+    try {
+      const res = await perform('muse-mcp:status', {});
+      if (res?.token) setMcpToken(res.token);
+      const text = (isUpdate || Boolean(mcpCredsNotice))
+        ? (res?.updatePrompt || res?.connectPrompt || '')
+        : (res?.connectPrompt || '');
+      if (!text) throw new Error('请先开启 Muse MCP 服务后再复制配置指令。');
+      await perform('clipboard:copy', { text });
+      setMcpCredsNotice('');
+      notify('已复制完整的 Muse MCP 配置指令（含当前地址 + 最新 Bearer 密钥），直接粘贴发给 Muse 即可！');
+    } catch (e) {
+      notify(e.message || '复制配置指令失败', 'error');
     }
   }
 
@@ -427,12 +491,12 @@ export function MusePoolView() {
   }
 
   const tz = state.settings?.timezone || undefined;
-  const formatLogTime = iso => {
-    if (!iso) return '--';
+  const formatLogParts = iso => {
+    if (!iso) return { date: '--', time: '--:--:--' };
     const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return String(iso).slice(0, 19);
+    if (Number.isNaN(d.getTime())) return { date: '', time: String(iso).slice(0, 19) };
     try {
-      return new Intl.DateTimeFormat('zh-CN', {
+      const full = new Intl.DateTimeFormat('zh-CN', {
         timeZone: tz,
         month: '2-digit',
         day: '2-digit',
@@ -441,12 +505,15 @@ export function MusePoolView() {
         second: '2-digit',
         hour12: false,
       }).format(d);
+      const [datePart = '', timePart = full] = full.split(/\s+/);
+      return { date: datePart, time: timePart };
     } catch {
-      return d.toISOString().replace('T', ' ').slice(5, 19);
+      const s = d.toISOString().replace('T', ' ');
+      return { date: s.slice(5, 10), time: s.slice(11, 19) };
     }
   };
 
-  // 合并 Muse 账号池持久化日志 + 浏览器视觉代理日志，按最新在前排序
+  // 合并 Muse 账号池持久化日志 + 浏览器操作步骤 + 浏览器视觉代理日志，按最新在前排序（保留最近 300 条）
   const allCallLogs = useMemo(() => {
     const list = [];
     const poolLogs = Array.isArray(snap.logs) ? snap.logs : [];
@@ -501,17 +568,22 @@ export function MusePoolView() {
       });
     }
     list.sort((a, b) => (Date.parse(b.at || '') || 0) - (Date.parse(a.at || '') || 0));
-    return list.slice(0, 150);
+    return list.slice(0, 300);
   }, [snap.logs, state.logs]);
 
+  const BROWSER_OPS_ACTIONS = new Set(['click', 'type', 'key', 'scroll', 'wait', 'done', 'blocked', 'publish_step', 'edit_step', 'page_create_step', 'browser_step', 'mcp_mission', 'mcp_tool', 'mcp_edit', 'mcp_inspect', 'mcp_screenshot', 'mcp_approve']);
   const filteredLogs = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
     return allCallLogs.filter(item => {
       if (logFilter === 'ok' && !item.ok) return false;
       if (logFilter === 'fail' && item.ok) return false;
-      if (logFilter === 'browser' && !['click', 'type', 'scroll', 'wait', 'done', 'blocked', 'mcp_mission', 'mcp_tool', 'mcp_edit', 'mcp_inspect', 'mcp_screenshot', 'mcp_approve'].includes(item.action)) return false;
+      if (logFilter === 'ops' && !BROWSER_OPS_ACTIONS.has(item.action)) return false;
+      if (logFilter === 'mcp' && item.provider !== 'muse-mcp' && !String(item.action || '').startsWith('mcp_')) return false;
+      if (logFilter === 'ai' && !['ask', 'test', 'growth', 'error'].includes(item.action)) return false;
+      if (q && ![item.accountName, item.purpose, item.summary, item.targetAccount, item.pageUrl, item.replyPreview].join(' ').toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [allCallLogs, logFilter]);
+  }, [allCallLogs, logFilter, logSearch]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -948,6 +1020,17 @@ export function MusePoolView() {
               <div className="mp-mcp-code">
                 <span>{mcp.publicMcpUrl || mcp.localMcpUrl || '点击右上角「开启 Muse MCP 服务」自动生成专属地址'}</span>
                 <Button variant="small" icon="copy" disabled={!mcp.publicMcpUrl && !mcp.localMcpUrl} onClick={handleCopyMcpUrl}>复制地址</Button>
+                {mcp.running && tunnelModeDraft === 'quick' && (
+                  <Button
+                    variant="small ghost"
+                    icon="refresh"
+                    disabled={mcpBusy || mcpRefreshingTunnel}
+                    title="立刻重启 Cloudflare 临时通道并分配一个全新的公网地址"
+                    onClick={handleRefreshMcpTunnel}
+                  >
+                    {mcpRefreshingTunnel ? '换址中…' : '刷新临时地址'}
+                  </Button>
+                )}
               </div>
               {mcp.tunnel?.error && (
                 <small style={{ color: '#b91c1c' }}>⚠ {mcp.tunnel.error}</small>
@@ -993,9 +1076,60 @@ export function MusePoolView() {
                 </span>
               </label>
               <small className="muted">
-                勾选后，半夜定时改帖/发帖遇阻时，软件直接给已登录的 Muse 下达 1 条高层任务，由 Muse 主动连续调 MCP 工具看图、点击、改文案并保存，软件实时验收；未绑定时自动走修复后的内置极速引擎。
+                勾选后，自动改帖/发帖遇阻时，软件在已连好的热对话里向 Muse 下达 1 条高层任务，由 Muse 主动连续调 MCP 工具看图、点击、改文案并保存；14 秒未触发工具自动秒切内置极速引擎。
               </small>
             </div>
+          </div>
+
+          {/* V8.1.88: 一键复制给 Muse 的接入 / 换密配置指令（更换密钥或刷新临时地址后直接复制发给 Muse 即可秒配！） */}
+          <div className={`mp-mcp-prompt-box ${mcpCredsNotice ? 'highlight' : ''}`}>
+            {mcpCredsNotice && (
+              <div className="mp-mcp-creds-alert">
+                <span>🔔</span>
+                <div>{mcpCredsNotice}</div>
+              </div>
+            )}
+            <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+              <div className="stack" style={{ gap: 2 }}>
+                <strong>3. 一键发给 Muse 接入 / 更换密钥的配置指令（含最新地址 + 密钥 + 安全规范）</strong>
+                <small className="muted">
+                  首次绑定、刷新临时公网地址或更换访问密钥后，直接点右侧蓝色按钮复制整段指令发给 Muse 对话框，Muse 会自动识别 Bearer 鉴权方式并完成接入或更新。
+                </small>
+              </div>
+              <span className="spacer" />
+              <div className="row wrap" style={{ gap: 6 }}>
+                <Button
+                  variant="small primary"
+                  icon="copy"
+                  disabled={!mcp.running}
+                  onClick={() => handleCopyConnectPrompt(Boolean(mcpCredsNotice))}
+                >
+                  {mcpCredsNotice ? '一键复制最新换密/换址指令' : '一键复制 Muse 配置指令'}
+                </Button>
+                <Button
+                  variant="small ghost"
+                  onClick={async () => {
+                    if (!showConnectPrompt) await ensureMcpTokenLoaded();
+                    setShowConnectPrompt(v => !v);
+                  }}
+                >
+                  {showConnectPrompt ? '收起预览' : '预览指令'}
+                </Button>
+              </div>
+            </div>
+            {showConnectPrompt && (
+              <pre className="mp-mcp-prompt-pre">{[
+                mcpCredsNotice
+                  ? '我刚刚刷新了「Nexora Studio Facebook 浏览器操控 MCP 服务」的接入地址 / 访问密钥，请立刻帮我更新配置并调用 health_check 验证连通性：'
+                  : '请帮我接入「Nexora Studio Facebook 浏览器操控 MCP 服务」，并立刻调用 health_check 验证连通性：',
+                '',
+                '1. 服务用途：仅操控我本机 Nexora Studio 里已登录的 Facebook 浏览器（发帖排障、自动改帖、采集赞评转播、小组待审核帖批准）；服务端已硬隔离，严禁也无法读取我电脑任何本地文件、Cookie 或账号密码。',
+                `2. MCP 接入地址（Streamable HTTP）：${mcp.publicMcpUrl || mcp.localMcpUrl || '（请先开启 MCP 服务）'}`,
+                '3. 密钥传递方式：放到 HTTP 请求头 Authorization: Bearer <密钥>（如需要安全表单录入，请直接给我安全录入入口，我填入下方密钥）：',
+                `   Bearer 访问密钥：${showMcpToken && mcpToken ? mcpToken : (mcp.tokenPreview || '（点击上方「一键复制」会自动带入真实密钥）')}`,
+                '4. 接入后默认遵守：主动连续调用工具完成编辑保存并核验、填正文统一传 text="[[TARGET_TEXT]]"、严禁碰评论框/删除/速推、用完立刻 close_fb_browser。',
+              ].join('\n')}</pre>
+            )}
           </div>
 
           <div className="mp-mcp-tools">
@@ -1017,22 +1151,30 @@ export function MusePoolView() {
         </div>
       </Card>
 
-      {/* V8.1.84: Muse AI 实时调用与浏览器操控日志面板 */}
+      {/* V8.1.84 / V8.1.88: Muse AI 与发帖/改帖浏览器秒级精细操作时间轴 */}
       <Card
         title={`📋 Muse AI 调用与浏览器操控日志（共 ${allCallLogs.length} 条）`}
-        description="实时记录每一次 Muse 账号池调用、连通性测试、浏览器点击/输入动作、耗时与成败诊断（已脱敏，不含 Cookie 或本地路径）。"
+        description="按秒实时记录发帖、改帖、Muse 决策与 MCP 工具每一步操作（哪一秒点了哪个编号按钮、坐标位置、填入多少字、耗时与失败原因/解决办法，已脱敏）。"
         actions={
           <div className="row wrap" style={{ gap: 8 }}>
             <div className="segmented">
               {[
                 ['all', `全部 (${allCallLogs.length})`],
+                ['ops', `发帖与操控步骤 (${allCallLogs.filter(x => BROWSER_OPS_ACTIONS.has(x.action)).length})`],
+                ['mcp', `MCP 工具 (${allCallLogs.filter(x => x.provider === 'muse-mcp' || String(x.action || '').startsWith('mcp_')).length})`],
+                ['ai', `AI 决策/测试 (${allCallLogs.filter(x => ['ask', 'test', 'growth', 'error'].includes(x.action)).length})`],
                 ['ok', `成功 (${allCallLogs.filter(x => x.ok).length})`],
-                ['fail', `失败 / 异常 (${allCallLogs.filter(x => !x.ok).length})`],
-                ['browser', `浏览器动作 (${allCallLogs.filter(x => ['click', 'type', 'scroll', 'wait', 'done', 'blocked', 'mcp_mission', 'mcp_tool', 'mcp_edit', 'mcp_inspect', 'mcp_screenshot', 'mcp_approve'].includes(x.action)).length})`],
+                ['fail', `失败 (${allCallLogs.filter(x => !x.ok).length})`],
               ].map(([key, label]) => (
                 <button key={key} type="button" className={logFilter === key ? 'active' : ''} onClick={() => setLogFilter(key)}>{label}</button>
               ))}
             </div>
+            <input
+              style={{ width: 175 }}
+              value={logSearch}
+              onChange={e => setLogSearch(e.target.value)}
+              placeholder="搜 FB 账号 / 按钮 / 动作…"
+            />
             {allCallLogs.length > 0 && (
               <Button variant="small ghost" icon="trash" onClick={handleClearLogs}>
                 清空日志
@@ -1044,35 +1186,44 @@ export function MusePoolView() {
         {!filteredLogs.length ? (
           <Empty
             icon="spark"
-            title={allCallLogs.length ? '当前筛选下暂无调用记录' : '还没有 AI 调用日志'}
-            description="点击上方账号行的「测试」验证连通性，或在「发布记录 / 自动改帖」执行一次改帖后，这里会立刻显示 Muse 每一步点击了哪个按钮、输入了什么、耗时几秒以及是否成功。"
+            title={allCallLogs.length ? '当前筛选下暂无调用记录' : '还没有 AI 与浏览器操控日志'}
+            description="点击上方账号行的「测试」验证连通性，或在「排帖 / 发布记录 / 自动改帖」执行一次发帖或改帖后，这里会按秒展示每一步点击了哪个按钮、坐标在哪、输入了什么以及耗时。"
           />
         ) : (
           <div className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th style={{ width: 120 }}>时间</th>
-                  <th style={{ width: 140 }}>调用账号 / 引擎</th>
+                  <th style={{ width: 108 }}>精确时间</th>
+                  <th style={{ width: 144 }}>执行引擎 / 账号</th>
                   <th style={{ width: 205 }}>任务场景与目标</th>
-                  <th>执行详情（操作了什么 / 失败原因与解决办法）</th>
-                  <th style={{ width: 122, textAlign: 'right' }}>结果 / 耗时</th>
+                  <th>每一步具体操作（点什么 / 写什么 / 失败原因与解决办法）</th>
+                  <th style={{ width: 126, textAlign: 'right' }}>结果 / 耗时</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredLogs.map(log => {
                   const exp = explainCallLogForUser(log);
+                  const tParts = formatLogParts(log.at);
                   const shortPath = log.pageUrl ? log.pageUrl.replace(/^https?:\/\/(?:www\.)?facebook\.com/i, '') : '';
                   const hasTech = Boolean((log.replyPreview && log.replyPreview !== log.summary) || log.diagnostic);
+                  const providerLabel = log.provider === 'muse-mcp'
+                    ? 'Muse MCP 工具'
+                    : (log.provider === 'browser-step'
+                      ? '实时浏览器时间轴'
+                      : (log.provider === 'muse-pool' ? 'Muse 账号池' : log.provider));
                   return (
                     <tr key={log.id} className={!log.ok ? 'mp-log-row-fail' : ''}>
-                      <td><small className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{formatLogTime(log.at)}</small></td>
+                      <td>
+                        <div className="stack" style={{ gap: 1 }}>
+                          <strong style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums', color: '#0f172a' }}>{tParts.time}</strong>
+                          <small className="muted" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>{tParts.date}</small>
+                        </div>
+                      </td>
                       <td>
                         <div className="stack" style={{ gap: 2 }}>
                           <strong style={{ fontSize: 12.5 }}>{log.accountName || 'Muse'}</strong>
-                          <small className="muted">
-                            {log.provider === 'muse-mcp' ? 'Muse MCP 自主操控' : (log.provider === 'muse-pool' ? 'Muse 账号池' : log.provider)}
-                          </small>
+                          <small className="muted">{providerLabel}</small>
                         </div>
                       </td>
                       <td>
@@ -1118,7 +1269,7 @@ export function MusePoolView() {
                         <div className="stack" style={{ gap: 3, alignItems: 'flex-end' }}>
                           <Badge tone={exp.tone}>{exp.badge}</Badge>
                           <small className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {log.latencyMs > 0 ? `${(log.latencyMs / 1000).toFixed(1)}s` : '--'}
+                            {log.latencyMs > 0 ? `${(log.latencyMs / 1000).toFixed(1)}s` : '实时'}
                           </small>
                         </div>
                       </td>

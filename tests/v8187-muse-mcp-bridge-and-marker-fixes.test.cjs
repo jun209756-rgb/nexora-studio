@@ -48,8 +48,9 @@ function httpJson(url, { method = 'GET', headers = {}, body = null } = {}) {
   });
 }
 
-test('V8.1.87 版本号为 8.1.87', () => {
-  assert.equal(pkg.version, '8.1.87');
+test('V8.1.87 版本号不低于 8.1.87', () => {
+  const [maj, min, pat] = String(pkg.version || '').split('.').map(Number);
+  assert.ok(maj > 8 || (maj === 8 && min > 1) || (maj === 8 && min === 1 && pat >= 87), `unexpected version ${pkg.version}`);
 });
 
 test('V8.1.87 零本地数据隔离 Muse MCP 服务端：鉴权、宽限轮换、18个安全工具与安全拦截', async t => {
@@ -289,11 +290,11 @@ test('V8.1.87 根治旧版 3 个致命 Bug：绝不再删尾标]、自动新对�
   assert.ok(poolSrc.includes('pickReplyJsonFromText(afterText, promptJsonSet)'), '通道 A 绝不能再用 beforeJsonSet 过滤相同有效 JSON 回复');
   assert.ok(sanitizePromptForMuse('测试', { mode: 'mcp_mission' }).includes('严禁点击删除'));
 
-  // 2. browser-muse-agent.cjs 弹窗作用域 + 噪声过滤 + 22 控件瘦身 + 首步 freshChat
+  // 2. browser-muse-agent.cjs 弹窗作用域 + 噪声过滤 + 22 控件瘦身 + 热对话复用防踢出
   assert.ok(agentSrc.includes('AGENT_NOISE_CONTROL_RE'));
   assert.ok(agentSrc.includes('scopedToDialog: Boolean(topDialog)'));
   assert.ok(agentSrc.includes('obs.candidates.slice(0, 22)'));
-  assert.ok(agentSrc.includes('freshChat: i === 0'));
+  assert.ok(agentSrc.includes('freshChat: false'));
 
   // 3. 前端与主进程 MCP 接线完整且无地区/VPN限制文案
   assert.ok(uiSrc.includes('Muse MCP 自主操控服务'));

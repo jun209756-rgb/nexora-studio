@@ -461,6 +461,12 @@ async function dispatch(method,p){
       return st;
     }
     case 'muse-mcp:regen-token':{const st=museMcp.regenerateToken();notify();return st;}
+    case 'muse-mcp:refresh-tunnel':{
+      const cur=store.read().musePool||{};
+      const st=await museMcp.refreshTunnel({mode:p.tunnelMode||cur.mcpTunnelMode||'quick',fixedPublicUrl:p.fixedPublicUrl!==undefined?String(p.fixedPublicUrl||''):(cur.mcpFixedPublicUrl||'')});
+      notify();
+      return st;
+    }
     case 'muse-mcp:clear-grace':{const st=museMcp.clearGraceTokens();notify();return st;}
     case 'muse-mcp:save-tunnel-token':{const st=museMcp.saveTunnelToken(p.tunnelToken||'');notify();return st;}
     case 'muse-mcp:download-cloudflared':{const res=await museMcp.downloadCloudflared();notify();return res;}

@@ -17,11 +17,11 @@ const {
 } = require('../src/main/muse-pool.cjs');
 const { runMuseAgentLoop } = require('../src/main/browser-muse-agent.cjs');
 
-test('V8.1.87 版本号为 8.1.87', () => {
-  assert.equal(pkg.version, '8.1.87');
+test('V8.1.88 版本号为 8.1.88', () => {
+  assert.equal(pkg.version, '8.1.88');
 });
 
-test('V8.1.87 括号配平 JSON 提取器支持嵌套对象、Markdown 代码块与历史 JSON 去重', () => {
+test('V8.1.88 括号配平 JSON 提取器支持嵌套对象、Markdown 代码块与历史 JSON 去重', () => {
   const proseReply = [
     '好的，我已经看完页面控件，接下来请点击查看成效分析按钮：',
     '```json',
@@ -51,7 +51,7 @@ test('V8.1.87 括号配平 JSON 提取器支持嵌套对象、Markdown 代码块
   assert.ok(!sanitized.includes('12345'));
 });
 
-test('V8.1.87 Muse 账号池实时记录成功/失败调用日志、诊断详情、测试计数与清空日志', async t => {
+test('V8.1.88 Muse 账号池实时记录成功/失败调用日志、诊断详情、测试计数与清空日志', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8184-logs-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -115,7 +115,7 @@ test('V8.1.87 Muse 账号池实时记录成功/失败调用日志、诊断详情
   assert.equal(cleared.logs.length, 0);
 });
 
-test('V8.1.87 Muse 多步浏览器代理：文字优先免传图提速 + 逐步骤写入 Muse 调用日志', async t => {
+test('V8.1.88 Muse 多步浏览器代理：文字优先免传图提速 + 逐步骤写入 Muse 调用日志', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8184-agent-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -207,7 +207,7 @@ test('V8.1.87 Muse 多步浏览器代理：文字优先免传图提速 + 逐步�
   assert.equal(typedText, '极速改帖文案 ✨🔥');
   assert.equal(screenshotCalls, 0, '页面已有 >=4 个可读控件时应走文字优先极速模式，避免上传截图拖慢 Muse');
   assert.ok(receivedImgFlags.every(f => f === false));
-  assert.ok(receivedTimeouts.every(ms => ms === 22000), '单步限时应为 22 秒，绝不卡死 45 秒');
+  assert.ok(receivedTimeouts.every(ms => ms >= 15000 && ms <= 22000), '单步限时应在 15~22 秒极速区间，绝不卡死 45 秒');
 
   // 验证 Muse 账号池日志已记录点击、输入等具体浏览器动作
   const snap = pool.getSnapshot();
@@ -216,7 +216,7 @@ test('V8.1.87 Muse 多步浏览器代理：文字优先免传图提速 + 逐步�
   assert.ok(snap.logs.some(l => l.action === 'click' && l.summary.includes('保存')), '日志应记录点击保存');
 });
 
-test('V8.1.87 源码与前端面板校验：AI 调用日志卡片、实时查看窗口开关与四层输入引擎', () => {
+test('V8.1.88 源码与前端面板校验：AI 调用日志卡片、实时查看窗口开关与四层输入引擎', () => {
   const musePoolSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-pool.cjs'), 'utf8');
   const museUiSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'MusePool.jsx'), 'utf8');
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.cjs'), 'utf8');

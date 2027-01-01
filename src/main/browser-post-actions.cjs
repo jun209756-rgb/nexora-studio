@@ -290,7 +290,7 @@ async function commentAndPinOnPostInBrowser({
       const agentPin = await runMuseAgentLoop({
         page,
         ai,
-        goal: '打开当前 Facebook 帖文或 Reels 的评论区，在评论输入框中填入 __TARGET_TEXT__ 并发送，然后找到刚发的这条评论，点击其「…」菜单并选择「置顶评论 / Pin comment」（如果菜单里有置顶选项）。',
+        goal: '打开当前 Facebook 帖文或 Reels 的评论区，在评论输入框中填入 [[TARGET_TEXT]] 并发送，然后找到刚发的这条评论，点击其「…」菜单并选择「置顶评论 / Pin comment」（如果菜单里有置顶选项）。',
         purpose: 'Muse 自主发表并置顶留言',
         targetText: cleanComment,
         maxSteps: 6,
@@ -1229,7 +1229,7 @@ async function editFacebookPostInBrowser({
     const agentRes = await runMuseAgentLoop({
       page,
       ai,
-      goal: '不管当前页面是简体中文、繁体中文、英文还是其他任何语言，完成当前 Facebook 帖文或 Reels 的正文修改并保存：1) 如果菜单里直接有「编辑帖子 / 編輯貼文 / Edit post / Edit reel」，点击进入编辑框；2) 如果是 Reels 页面且「…」菜单里没有编辑项，先点击页面上的「查看成效分析 / 查看洞察報告 / See insights / View insights」按钮进入帖子成效分析页，再点击左侧帖文卡片右上角「…」→「编辑帖子 / 編輯貼文 / Edit post」进入 /post/edit/ 编辑 Reels 页面；3) 在正文/描述框填入 __TARGET_TEXT__；4) 点击底部「保存 / 儲存 / 更改 / Save / Publish」并确认保存完成。',
+      goal: '不管当前页面是简体中文、繁体中文、英文还是其他任何语言，完成当前 Facebook 帖文或 Reels 的正文修改并保存：1) 如果菜单里直接有「编辑帖子 / 編輯貼文 / Edit post / Edit reel」，点击进入编辑框；2) 如果是 Reels 页面且「…」菜单里没有编辑项，先点击页面上的「查看成效分析 / 查看洞察報告 / See insights / View insights」按钮进入帖子成效分析页，再点击左侧帖文卡片右上角「…」→「编辑帖子 / 編輯貼文 / Edit post」进入 /post/edit/ 编辑 Reels 页面；3) 在正文/描述框填入 [[TARGET_TEXT]]；4) 点击底部「保存 / 儲存 / 更改 / Save / Publish」并确认保存完成。',
       purpose: proactive ? 'Muse AI 自主接管浏览器改帖' : 'Muse 自主兜底完成改帖并保存',
       targetText: targetCaption,
       maxSteps: 10,

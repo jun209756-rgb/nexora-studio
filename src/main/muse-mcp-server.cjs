@@ -33,6 +33,8 @@ const {
 const {
   EXTRA_AGENT_DANGER_RE,
   COMMENT_INPUT_GUARD_RE,
+  isPlaceholderCaptionText,
+  resolveSafeTargetCaption,
   scanAgentObservation,
 } = require('./browser-muse-agent.cjs');
 
@@ -115,6 +117,26 @@ function findCloudflaredExecutable({ dataDir = '', resourcesPath = '' } = {}) {
     } catch {}
   }
   return '';
+}
+
+function buildMuseMcpConnectPrompt({ publicMcpUrl = '', localMcpUrl = '', token = '', isUpdate = false } = {}) {
+  const url = publicMcpUrl || localMcpUrl || '（请先开启 Muse MCP 服务并等待生成地址）';
+  const tok = token || '（请在软件中点击复制最新密钥）';
+  const head = isUpdate
+    ? '我刚刚刷新了「Nexora Studio Facebook 浏览器操控 MCP 服务」的接入地址 / 访问密钥，请立刻帮我更新配置并调用 health_check 验证连通性：'
+    : '请帮我接入「Nexora Studio Facebook 浏览器操控 MCP 服务」，并立刻调用 health_check 验证连通性：';
+  return [
+    head,
+    '',
+    '1. 服务用途：仅操控我本机 Nexora Studio 里已登录的 Facebook 浏览器（发帖排障、自动改帖、采集赞评转播、小组待审核帖批准）；服务端已硬隔离，严禁也无法读取我电脑任何本地文件、Cookie 或账号密码。',
+    `2. MCP 接入地址（Streamable HTTP）：${url}`,
+    '3. 密钥传递方式：放到 HTTP 请求头 Authorization: Bearer <密钥>（如需要安全表单录入，请直接给我安全录入入口，我填入下方密钥）：',
+    `   Bearer 访问密钥：${tok}`,
+    '4. 接入后默认遵守：',
+    '   - 执行改帖/发帖任务时请主动连续调用 inspect_fb_page / screenshot_fb_page / click_fb_element / type_fb_caption / edit_fb_post_by_link 直到核验保存完成，不要中途停下反问；',
+    '   - 改帖需要写入软件指定的目标正文时，直接传 text="[[TARGET_TEXT]]"（软件本地会自动填入完整文案与表情）；',
+    '   - 严禁往底部评论框填改帖文案；严禁点击删除/垃圾箱/私密文件夹/速推/广告/退出登录/支付；用完立刻调用 close_fb_browser。',
+  ].join('\n');
 }
 
 function buildMuseMcpSopPrompt({ publicMcpUrl = '', localMcpUrl = '' } = {}) {
@@ -256,7 +278,7 @@ const MCP_TOOL_DEFINITIONS = Object.freeze([
   },
   {
     name: 'type_fb_caption',
-    description: '清空并向 Facebook 正文编辑框写入多行与表情文案，自动激活 Lexical 保存按钮并回读核对。改帖任务严禁往底部评论框打字；自动派单任务可将 text 设为 "__TARGET_TEXT__" 由本地精确填入完整文案。',
+    description: '清空并向 Facebook 正文编辑框写入多行与表情文案，自动激活 Lexical 保存按钮并回读核对。改帖任务严禁往底部评论框打字；自动派单任务可将 text 设为 "[[TARGET_TEXT]]" 由本地精确填入完整文案。',
     inputSchema: {
       type: 'object',
       required: ['text'],
@@ -264,7 +286,7 @@ const MCP_TOOL_DEFINITIONS = Object.freeze([
         session_id: { type: 'string' },
         account_id: { type: 'string' },
         mark_id: { type: 'integer', description: '正文编辑框的 mark_id（从 inspect_fb_page 获取）' },
-        text: { type: 'string', description: '要填入的完整正文（或 "__TARGET_TEXT__"）' },
+        text: { type: 'string', description: '要填入的完整正文（自动派单任务填 "[[TARGET_TEXT]]"）' },
         replace: { type: 'boolean', description: '是否先清空原正文，默认 true' },
         allow_comment_box: { type: 'boolean', description: '默认 false（严禁误写进评论框）' },
       },
@@ -908,19 +930,31 @@ function createMuseMcpServer({
         }
 
         const isSaveLike = /保存|儲存|更改|更新|发布|發佈|save|update|publish/i.test(label);
+        // V8.1.88: 保存前防呆检查，严禁把未替换占位符 TARGET_TEXT 保存到 Facebook！
+        if (isSaveLike && target.targetText && !isPlaceholderCaptionText(target.targetText)) {
+          const preSaveObs = await scanAgentObservation(target.page, { allowCommentBox: Boolean(target.allowCommentBox) }).catch(() => null);
+          if (preSaveObs && isPlaceholderCaptionText(preSaveObs.uiState?.editorPreview || '')) {
+            recordMcpLog({ toolName, action: 'blocked', summary: '保存前拦截：正文框里仍是占位符 TARGET_TEXT，已阻止点击保存', accountId: target.accountId, pageUrl: target.page.url?.() || '', ok: false, code: 'blocked', latencyMs: Date.now() - startedAt });
+            throw new Error('安全拦截：检测到正文框内容为占位符 TARGET_TEXT，请先重新调用 type_fb_caption 写入真实文案再保存！');
+          }
+        }
         await clickCoordinatesVisibly(target.page, Math.round(cx), Math.round(cy), { settings: state.settings || {}, label: `Muse MCP 点击：${label.slice(0, 24)}`, sleep });
-        await sleep(isSaveLike ? 2000 : 1000);
+        await sleep(isSaveLike ? 1400 : 650);
         const curUrl = String(target.page.url?.() || '');
-        recordMcpLog({ toolName, action: 'click', summary: `Muse 通过 MCP 点击了按钮「${label.slice(0, 36)}」`, accountId: target.accountId, pageUrl: curUrl, latencyMs: Date.now() - startedAt });
+        const markTag = Number.isInteger(markId) && markId >= 1 ? `#${markId} ` : '';
+        recordMcpLog({ toolName, action: 'click', summary: `点击按钮 ${markTag}「${label.slice(0, 36)}」@ (${Math.round(cx)}, ${Math.round(cy)})${safeArgs.reason ? ` · ${String(safeArgs.reason).slice(0, 48)}` : ''}`, accountId: target.accountId, pageUrl: curUrl, latencyMs: Date.now() - startedAt });
         notifyToolActivity({ toolName, sessionId: target.sessionId, accountId: target.accountId, summary: `点击「${label.slice(0, 24)}」` });
         return { content: [{ type: 'text', text: JSON.stringify({ ok: true, clicked: label, cx: Math.round(cx), cy: Math.round(cy), url: curUrl }) }] };
       }
 
       if (toolName === 'type_fb_caption') {
         const target = await resolvePageTarget(safeArgs, { autoOpen: false });
-        const rawText = String(safeArgs.text || '');
-        const finalText = (rawText === '__TARGET_TEXT__' && target.targetText) ? target.targetText : rawText;
-        if (!finalText.trim()) throw new Error('待输入文案不能为空。');
+        const resolvedCap = resolveSafeTargetCaption(safeArgs.text, target.targetText);
+        if (!resolvedCap.ok) {
+          recordMcpLog({ toolName, action: 'blocked', summary: resolvedCap.reason || '拦截无效/占位符文案输入', accountId: target.accountId, pageUrl: target.page.url?.() || '', ok: false, code: 'blocked', latencyMs: Date.now() - startedAt });
+          throw new Error(resolvedCap.reason || '待输入文案不能为空或占位符。');
+        }
+        const finalText = resolvedCap.text;
         const allowComment = Boolean(safeArgs.allow_comment_box && target.allowCommentBox);
 
         let candidate = null;
@@ -944,13 +978,13 @@ function createMuseMcpServer({
         }
 
         await clickCoordinatesVisibly(target.page, Math.round(candidate.cx), Math.round(candidate.cy), { settings: state.settings || {}, label: 'Muse MCP 聚焦正文框', sleep });
-        await sleep(220);
+        await sleep(160);
         if (safeArgs.replace !== false && target.page.keyboard?.press) {
           for (let clr = 0; clr < 2; clr++) {
             await target.page.keyboard.press('Control+a').catch(() => {});
-            await sleep(90);
+            await sleep(60);
             await target.page.keyboard.press('Backspace').catch(() => {});
-            await sleep(140);
+            await sleep(90);
           }
         }
         const lines = finalText.replace(/\r\n/g, '\n').split('\n');
@@ -958,19 +992,20 @@ function createMuseMcpServer({
           if (lines[li] && target.page.keyboard?.insertText) await target.page.keyboard.insertText(lines[li]).catch(() => {});
           if (li < lines.length - 1 && target.page.keyboard?.press) {
             await target.page.keyboard.press('Shift+Enter').catch(() => {});
-            await sleep(60);
+            await sleep(50);
           }
         }
         // 真实硬件键击激活 Lexical 脏状态，确保「保存」按钮立刻点亮
         if (typeof target.page.keyboard?.type === 'function' && typeof target.page.keyboard?.press === 'function') {
           await target.page.keyboard.type(' ').catch(() => {});
-          await sleep(120);
+          await sleep(100);
           await target.page.keyboard.press('Backspace').catch(() => {});
         }
-        await sleep(550);
+        await sleep(380);
         const postObs = await scanAgentObservation(target.page, { allowCommentBox: allowComment });
         target.lastCandidates = postObs.candidates || [];
-        recordMcpLog({ toolName, action: 'type', summary: `Muse 通过 MCP 写入新正文（共 ${finalText.length} 字），保存按钮状态：${postObs.uiState?.saveBtnStatus || 'unknown'}`, accountId: target.accountId, pageUrl: postObs.url, latencyMs: Date.now() - startedAt });
+        const capPreview = finalText.replace(/\s+/g, ' ').slice(0, 28);
+        recordMcpLog({ toolName, action: 'type', summary: `向正文框 #${candidate.id || '?'} @ (${Math.round(candidate.cx)}, ${Math.round(candidate.cy)}) 写入新正文（共 ${finalText.length} 字：「${capPreview}${finalText.length > 28 ? '…' : ''}」），保存按钮：${postObs.uiState?.saveBtnStatus || 'unknown'}`, accountId: target.accountId, pageUrl: postObs.url, latencyMs: Date.now() - startedAt });
         notifyToolActivity({ toolName, sessionId: target.sessionId, accountId: target.accountId, summary: `填写正文 ${finalText.length} 字` });
         return {
           content: [{
@@ -992,7 +1027,7 @@ function createMuseMcpServer({
           throw new Error('安全拦截：仅允许导航至官方 https://*.facebook.com 网址。');
         }
         await target.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-        await sleep(1500);
+        await sleep(1100);
         const curUrl = String(target.page.url?.() || url);
         recordMcpLog({ toolName, action: 'mcp_tool', summary: `跳转 Facebook 页面 ${curUrl}`, accountId: target.accountId, pageUrl: curUrl, latencyMs: Date.now() - startedAt });
         notifyToolActivity({ toolName, sessionId: target.sessionId, accountId: target.accountId, summary: `跳转到 ${curUrl}` });
@@ -1012,8 +1047,9 @@ function createMuseMcpServer({
           });
           for (const el of scrollables.slice(0, 4)) el.scrollTop += d;
         }, delta).catch(() => {});
-        await sleep(600);
-        notifyToolActivity({ toolName, sessionId: target.sessionId, accountId: target.accountId, summary: `滚动页面 ${dir}` });
+        await sleep(420);
+        recordMcpLog({ toolName, action: 'scroll', summary: `向${dir === 'up' ? '上' : '下'}滚动页面 ${amount}px`, accountId: target.accountId, pageUrl: target.page.url?.() || '', latencyMs: Date.now() - startedAt });
+        notifyToolActivity({ toolName, sessionId: target.sessionId, accountId: target.accountId, summary: `向${dir === 'up' ? '上' : '下'}滚动 ${amount}px` });
         return { content: [{ type: 'text', text: JSON.stringify({ ok: true, direction: dir, amount }) }] };
       }
 
@@ -1022,7 +1058,8 @@ function createMuseMcpServer({
         const key = String(safeArgs.key || '').trim();
         if (!ALLOWED_MCP_KEYS.has(key)) throw new Error(`不支持的按键：${key}`);
         if (target.page.keyboard?.press) await target.page.keyboard.press(key);
-        await sleep(500);
+        await sleep(360);
+        recordMcpLog({ toolName, action: 'key', summary: `按下键盘「${key}」键`, accountId: target.accountId, pageUrl: target.page.url?.() || '', latencyMs: Date.now() - startedAt });
         notifyToolActivity({ toolName, sessionId: target.sessionId, accountId: target.accountId, summary: `按键 ${key}` });
         return { content: [{ type: 'text', text: JSON.stringify({ ok: true, key }) }] };
       }
@@ -1561,6 +1598,25 @@ function createMuseMcpServer({
     return { ok: true, path: dest, status: getStatus({ includeToken: true }) };
   }
 
+  async function refreshTunnel({ mode = '', fixedPublicUrl = '', waitMs = 12000 } = {}) {
+    if (!httpServer || !boundPort) {
+      throw new Error('请先开启 Muse MCP 服务，再刷新临时公网地址。');
+    }
+    const nextMode = ['quick', 'named', 'local'].includes(String(mode || '')) ? String(mode) : (tunnelState.mode || 'quick');
+    const prevUrl = tunnelState.publicMcpUrl || '';
+    startTunnelProcess({ mode: nextMode, fixedPublicUrl });
+    if (nextMode === 'quick') {
+      const deadline = Date.now() + Math.max(3000, Math.min(20000, Number(waitMs) || 12000));
+      while (Date.now() < deadline) {
+        if (tunnelState.status === 'connected' && tunnelState.publicMcpUrl && tunnelState.publicMcpUrl !== prevUrl) break;
+        if (tunnelState.status === 'error' || tunnelState.status === 'unavailable') break;
+        await sleep(300);
+      }
+    }
+    emit();
+    return getStatus({ includeToken: true });
+  }
+
   function getStatus({ includeToken = false } = {}) {
     const sec = readSecrets();
     const token = sec.token || ensureBearerToken();
@@ -1592,7 +1648,11 @@ function createMuseMcpServer({
         error: tunnelState.error,
         lastHealAt: tunnelState.lastHealAt,
       },
-      ...(includeToken ? { token } : { tokenPreview: token ? `${token.slice(0, 10)}…${token.slice(-4)}` : '' }),
+      ...(includeToken ? {
+        token,
+        connectPrompt: buildMuseMcpConnectPrompt({ publicMcpUrl, localMcpUrl, token, isUpdate: false }),
+        updatePrompt: buildMuseMcpConnectPrompt({ publicMcpUrl, localMcpUrl, token, isUpdate: true }),
+      } : { tokenPreview: token ? `${token.slice(0, 10)}…${token.slice(-4)}` : '' }),
       sopPrompt: buildMuseMcpSopPrompt({ publicMcpUrl, localMcpUrl }),
     };
   }
@@ -1608,6 +1668,7 @@ function createMuseMcpServer({
     start,
     stop,
     close,
+    refreshTunnel,
     getStatus,
     regenerateToken,
     clearGraceTokens,
@@ -1628,6 +1689,7 @@ module.exports = {
   isAllowedFacebookMcpUrl,
   sanitizeMcpText,
   findCloudflaredExecutable,
+  buildMuseMcpConnectPrompt,
   buildMuseMcpSopPrompt,
   createMuseMcpServer,
 };

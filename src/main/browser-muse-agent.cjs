@@ -23,6 +23,30 @@ const {
 const EXTRA_AGENT_DANGER_RE = /移至垃圾箱|移至回收站|move\s*to\s*trash|delete\s*permanently|永久删除|移至私密文件夹|move\s*to\s*archive|archive/i;
 const TEMPLATE_PLACEHOLDER_REASON_RE = /^(?:中文原因|中文简述|中文说明|简述原因|一句话说明|具体实际障碍|<[^>]{1,32}>)$/;
 const COMMENT_INPUT_GUARD_RE = /搜索|搜尋|search|评论|評論|留言|回复|回覆|回应|回應|comment|reply|answer|komentar|комментар|respuesta|répondre|kommentieren|コメント|댓글|以.{1,48}的身份/i;
+// V8.1.88: 识别并拦截所有占位符变体（防止 Muse 网页把 __TARGET_TEXT__ 渲染成 Markdown 粗体 "TARGET_TEXT" 后被原样写入帖文！）
+const PLACEHOLDER_CAPTION_RE = /^[\s_\*\[\]{}<>"'`]*(?:TARGET[\s_-]*TEXT|NEW[\s_-]*CAPTION|CAPTION[\s_-]*PLACEHOLDER|POST[\s_-]*TEXT)[\s_\*\[\]{}<>"'`]*$/i;
+
+function isPlaceholderCaptionText(raw) {
+  const s = String(raw ?? '').trim();
+  return Boolean(s && PLACEHOLDER_CAPTION_RE.test(s));
+}
+
+function resolveSafeTargetCaption(requestedText, targetText = '') {
+  const locked = String(targetText ?? '');
+  const req = String(requestedText ?? '');
+  // 硬锁定：只要当前任务明确指定了目标文案 targetText（例如改帖/发帖/置顶留言），一律强制写入本地精确目标文案，
+  // 彻底杜绝任何模型把占位符（如 TARGET_TEXT / __TARGET_TEXT__ / [[TARGET_TEXT]]）或翻译篡改写入 Facebook！
+  if (locked.trim()) {
+    return { ok: true, text: locked, source: 'locked-target' };
+  }
+  if (!req.trim()) {
+    return { ok: false, text: '', reason: '待输入文案不能为空' };
+  }
+  if (isPlaceholderCaptionText(req)) {
+    return { ok: false, text: '', reason: '拦截了未替换的占位符文本（TARGET_TEXT），已阻止写入 Facebook 帖文' };
+  }
+  return { ok: true, text: req, source: 'requested' };
+}
 // V8.1.87: 过滤背景导航、广告与评论区点赞/回复/举报等噪声按钮，让控件表干净精简，避免把 48 个无关元素塞给 Muse！
 const AGENT_NOISE_CONTROL_RE = /^(?:赞|讚|点赞|like|踩评论|回复|回覆|reply|隐藏|隱藏|hide|查看翻译|查看翻譯|查看原文|发消息|發訊息|移除预览|移除預覽|取消静音|取消靜音|搜索\s*reels|调整大小|調整大小|暂停动图|暫停動圖|上一条快拍|下一条快拍|上一行|下一行|广告主|赞助内容|贊助內容|广告管理工具|广告中心|创作者面板|商企面板|Meta\s*Business\s*Suite|Meta\s*AI|动态|動態|小组|小組|快速访问列表|直播视频|创建快拍|创建\s*Reels|展开|展開)$/i;
 const AGENT_NOISE_ARIA_RE = /留下心情|更改赞心情|移除赞|赞，\d|点赞，\d|评论，\d|分享，\d|踩评论|删除、隐藏或举报此项|查看身份徽章|赞助内容|广告主|用虚拟形象贴图评论|用动图评论|用贴图评论|插入表情|附加照片或视频|切换到其他个人主页|查看更多探索内容|暂停动图|上一条快拍|下一条快拍|上一行|下一行|取消静音|搜索\s*Reels|调整大小|隐藏.{1,40}的帖子/i;
@@ -306,17 +330,33 @@ async function runMuseAgentLoop({
 
   const PAGE_TYPE_HINTS = {
     group_post_modal: '当前打开的是「小组帖文详情弹窗」（还没进入编辑模式！严禁碰底部评论框，请先点击弹窗内右上角的「… / 更多 / 此帖子的操作」按钮，再在展开菜单里点「编辑帖子」）',
-    edit_post_dialog: '当前已进入「编辑帖子弹窗」，直接对正文输入框执行 type 填入 __TARGET_TEXT__，然后点击底部「保存 / Save」按钮',
-    post_edit_page: '当前已在整页「编辑 Reels / 编辑帖子」（/post/edit/），直接在描述框执行 type 填入 __TARGET_TEXT__，再点击底部「保存 / 更改 / Save」按钮',
+    edit_post_dialog: '当前已进入「编辑帖子弹窗」，直接对正文输入框执行 type 填入 [[TARGET_TEXT]]，然后点击底部「保存 / Save」按钮',
+    post_edit_page: '当前已在整页「编辑 Reels / 编辑帖子」（/post/edit/），直接在描述框执行 type 填入 [[TARGET_TEXT]]，再点击底部「保存 / 更改 / Save」按钮',
     reel_view: '当前在 Reels 播放页，先点击「查看成效分析 / See insights」按钮（或右上角「…」寻找编辑帖子）',
     reel_insights: '当前在「帖子成效分析页」，请点击左侧帖文预览卡片右上角的「…」菜单，再点击「编辑帖子」',
-    mbs_composer: '当前在 Meta Business Suite 编辑页，直接在正文框执行 type 填入 __TARGET_TEXT__，再点「发布 / 保存」',
+    mbs_composer: '当前在 Meta Business Suite 编辑页，直接在正文框执行 type 填入 [[TARGET_TEXT]]，再点「发布 / 保存」',
     post_detail: '当前在普通帖文详情页，先点主帖右上角「…」菜单，再点「编辑帖子」',
   };
 
-  // V8.1.87: 闭环 MCP 自主接管模式 —— 当用户已开启本机 Muse MCP 隧道服务且勾选「我已在 Muse 绑定本软件 MCP」时，
-  // 不再每点一个按钮就向 Muse 聊天框一问一答，而是把当前已打开的实时标签页注册为安全 MCP 会话，
-  // 直接向 Muse 下达一条高层任务目标，由 Muse 通过官方 MCP 工具主动看图/检视/点击/改文案并保存，软件实时验收！
+  // V8.1.88: 若当前已打开小组帖文详情弹窗且内容被向下滚动，先自动滚回顶部，让右上角「…」按钮第 1 步直接露出来，省掉额外一步滚动！
+  try {
+    await page.evaluate(() => {
+      const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width >= 260 && r.height >= 180;
+      });
+      const topDlg = dialogs.length ? dialogs[dialogs.length - 1] : null;
+      if (!topDlg) return;
+      for (const el of [topDlg, ...topDlg.querySelectorAll('div')]) {
+        if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight + 20) {
+          const st = getComputedStyle(el);
+          if (st && (st.overflowY === 'auto' || st.overflowY === 'scroll')) el.scrollTop = 0;
+        }
+      }
+    }).catch(() => {});
+  } catch {}
+
+  // V8.1.87 / V8.1.88: 闭环 MCP 自主接管模式 —— 复用热对话、14 秒无工具秒切兜底、每步实时刷新页面浮层提示！
   const mcpServer = ai?.museMcp || null;
   const poolSnap = (() => { try { return store?.read?.()?.musePool || ai?.musePool?.getSnapshot?.() || {}; } catch { return {}; } })();
   const mcpStatus = mcpServer && typeof mcpServer.getStatus === 'function' ? mcpServer.getStatus() : null;
@@ -360,18 +400,20 @@ async function runMuseAgentLoop({
             reason: ev.summary || '',
             provider: 'muse-mcp',
           });
+          // V8.1.88: 每次 MCP 工具动作实时更新 Facebook 画面左上角状态条，不再一直停在「正交由 Muse 主动调工具…」
+          void step(task, page, `🔌 Muse MCP 第 ${mcpActions.length} 步：${ev.summary || ev.toolName}…`).catch(() => {});
         }
       })
       : () => {};
     try {
-      await step(task, page, `🔌 已切换至 Muse MCP 自主操控模式（会话 ${sessionReg.sessionId}），正交由 Muse 主动调工具完成任务…`);
+      await step(task, page, `🔌 已切换至 Muse MCP 自主操控模式（会话 ${sessionReg.sessionId}），等待 Muse 主动调工具…`);
       const missionPrompt = [
-        '请立即使用你已连接的 Nexora Studio MCP 工具主动操控当前已打开的 Facebook 浏览器完成以下任务（不要问我下一步，自己连续调用工具直到确认完成）：',
+        '请立即使用你已连接的 Nexora Studio MCP 工具主动操控当前已打开的 Facebook 浏览器完成以下任务（不要反问，立刻调用第一个 MCP 工具直到确认保存完成）：',
         `任务目标：${goal}`,
         `实时浏览器会话 ID：${sessionReg.sessionId}（账号：${accountName || accountId || '当前账号'}，当前网址：${liveUrl}）`,
         forbidNote ? `安全红线：严禁读取任何本机文件；严禁往底部评论框打字；${forbidNote}` : '安全红线：严禁读取任何本机文件；严禁往底部评论框打字；严禁点击删除/垃圾箱/私密文件夹/速推/广告/退出登录/支付。',
-        targetText ? '需要替换/填入正文时，调用 type_fb_caption 并把 text 设为 "__TARGET_TEXT__"（软件本地会原样填入完整文案与表情并校验保存）。' : '',
-        '推荐工具顺序：先调 inspect_fb_page(session_id) 查看当前页面与激活弹窗按钮（看不清就调 screenshot_fb_page）→ 再调 click_fb_element / type_fb_caption 完成编辑与保存 → 再次 inspect_fb_page 确认保存弹窗已关闭且修改生效后，直接回复 {"action":"done","reason":"已完成"}。',
+        targetText ? '需要替换/填入正文时，调用 type_fb_caption 并把 text 设为 "[[TARGET_TEXT]]"（软件本地会自动精确填入完整文案与表情，绝不会写占位符）。' : '',
+        '推荐工具顺序：先调 inspect_fb_page(session_id) 查看激活弹窗按钮（看不清再调 screenshot_fb_page）→ 再调 click_fb_element / type_fb_caption 完成编辑与保存 → 再次 inspect_fb_page 确认保存弹窗已关闭后，回复 {"action":"done","reason":"已完成"}。',
       ].filter(Boolean).join('\n');
 
       const missionRes = await ai.musePool.dispatchMission({
@@ -379,8 +421,9 @@ async function runMuseAgentLoop({
         purpose: `${purpose}（MCP 自主接管）`,
         targetAccount: accountName || accountId || '',
         pageUrl: liveUrl,
-        timeoutMs: 36000,
-        maxActiveMs: 95000,
+        timeoutMs: 24000,
+        firstToolTimeoutMs: 14000,
+        maxActiveMs: 90000,
         getLastToolAt: () => mcpServer.getLastActivityAt?.(sessionReg.sessionId) || 0,
         watchDone: async () => {
           if (typeof verifyDone !== 'function') return false;
@@ -397,7 +440,7 @@ async function runMuseAgentLoop({
         recordAiVisionRequest({ store, logger, record: { purpose, provider: 'muse-mcp', model: missionRes.accountName || 'Muse MCP', durationMs: Date.now() - missionStartedAt, ok: true, outcome: 'agent-done', accountId, accountName, pageUrl: page.url?.() || liveUrl, reason: `MCP 自主调用 ${mcpActions.length} 次工具完成` } });
         return { ok: true, viaMcp: true, steps: mcpActions, reason: missionRes.reason || 'mcp-mission-done', provider: 'muse-mcp', model: missionRes.accountName || 'Muse MCP' };
       }
-      logger?.info?.('Muse MCP 自动派单未直接闭环，平滑降级至内置极速引擎', JSON.stringify({ sessionId: sessionReg.sessionId, reason: missionRes?.reason || '', toolCalls: mcpActions.length }));
+      logger?.info?.('Muse MCP 自动派单未直接闭环，平滑降级至内置极速引擎', JSON.stringify({ sessionId: sessionReg.sessionId, reason: missionRes?.reason || '', diagnostic: missionRes?.diagnostic || '', toolCalls: mcpActions.length }));
     } catch (mcpErr) {
       logger?.warn?.('Muse MCP 自动派单异常，自动回退内置引擎', JSON.stringify({ error: String(mcpErr?.message || mcpErr).slice(0, 180) }));
     } finally {
@@ -470,19 +513,19 @@ async function runMuseAgentLoop({
       uiState.saveBtnStatus && uiState.saveBtnStatus !== 'none' ? `保存按钮:${uiState.saveBtnStatus}` : '',
     ].filter(Boolean).join('；');
 
-    // V8.1.87: 极简高信噪比提示词（相比旧版 4,084 字瘦身 70%+，且不含任何字面可被 JSON.parse 误读的示例对象！）
+    // V8.1.87 / V8.1.88: 极简高信噪比提示词（使用 Markdown 免疫占位符 [[TARGET_TEXT]]，绝不用会被渲染成粗体的 __TARGET_TEXT__！）
     const prompt = [
       '决定 Facebook 页面【下一步唯一动作】，只返回一个合法 JSON 对象（键值双引号，不要输出解释，不要打开云端浏览器）。',
       '红线：严禁向评论框打字；严禁点删除/垃圾箱/私密/速推/广告/退出/支付/放弃。',
       `目标：${goal}`,
       forbidNote ? `禁止：${forbidNote}` : '',
-      targetText ? '填正文请用 action="type", markId=<正文框编号>, text="__TARGET_TEXT__", replace=true。' : '',
+      targetText ? '填正文请用 action="type", markId=<正文框编号>, text="[[TARGET_TEXT]]", replace=true。' : '',
       `网址：${obs.url}`,
       stateDesc ? `画面：${stateDesc}` : '',
       obs.headings.length ? `标题：${obs.headings.slice(0, 4).join(' | ')}` : '',
       history.length ? `已执行：${history.map((h, idx) => `${idx + 1}.${h.action}(${h.reason || h.label || ''})`).join(' -> ')}` : '已执行：无（第1步）',
       `控件(${compact.length})：${JSON.stringify(compact)}`,
-      'JSON字段规范：click(markId,reason) | type(markId,text="__TARGET_TEXT__",replace=true,reason) | key(key="Escape"|"Enter",reason) | scroll(direction="down"|"up",reason) | wait(ms=1500,reason) | done(reason) | stuck(reason=实际障碍)',
+      'JSON字段规范：click(markId,reason) | type(markId,text="[[TARGET_TEXT]]",replace=true,reason) | key(key="Escape"|"Enter",reason) | scroll(direction="down"|"up",reason) | wait(ms=1200,reason) | done(reason) | stuck(reason=实际障碍)',
     ].filter(Boolean).join('\n');
 
     await step(task, page, `🤖 Muse AI 第 ${i + 1} 步思考界面布局（${needScreenshot ? '含画面截图 · ' : ''}已识别 ${compact.length} 个有效控件）…`);
@@ -494,10 +537,10 @@ async function runMuseAgentLoop({
         imageBase64,
         mimeType: 'image/jpeg',
         purpose: `${purpose}（第 ${i + 1} 步）`,
-        timeoutMs: 22000,
+        timeoutMs: 18000,
         targetAccount: accountName || accountId || '',
         pageUrl: obs.url,
-        freshChat: i === 0,
+        freshChat: false,
       });
     } catch (e) {
       const errMsg = String(e?.message || e || '').slice(0, 180);
@@ -596,8 +639,8 @@ async function runMuseAgentLoop({
         });
         for (const el of scrollables.slice(0, 4)) el.scrollTop += delta;
       }, parsed.direction).catch(() => {});
-      await sleep(700);
-      logMuseStep('scroll', `向${parsed.direction === 'up' ? '上' : '下'}滚动页面寻找目标控件${parsed.reason ? `（${parsed.reason}）` : ''}`, true, 'ok');
+      await sleep(450);
+      logMuseStep('scroll', `向${parsed.direction === 'up' ? '上' : '下'}滚动页面 420px 寻找目标控件${parsed.reason ? `（${parsed.reason}）` : ''}`, true, 'ok');
       history.push({ action: 'scroll', reason: parsed.reason, provider: aiResp?.provider || '' });
       continue;
     }
@@ -606,34 +649,47 @@ async function runMuseAgentLoop({
       const ptCheck = await inspectPointSafety(page, parsed.cx, parsed.cy, forbidRe);
       if (!ptCheck.safe || EXTRA_AGENT_DANGER_RE.test(`${ptCheck.text || ''} ${ptCheck.aria || ''}`)) {
         logger?.warn?.('Muse 代理点击被红线拦截', JSON.stringify({ cx: parsed.cx, cy: parsed.cy, reason: ptCheck.reason || 'trash-archive' }));
-        logMuseStep('blocked', `安全红线已自动拦截危险点击（防止误点删除/速推/退出等按钮）`, false, 'blocked', ptCheck.reason || 'trash-archive');
+        logMuseStep('blocked', `安全红线已自动拦截危险点击 @ (${parsed.cx}, ${parsed.cy})（防止误点删除/速推/退出等按钮）`, false, 'blocked', ptCheck.reason || 'trash-archive');
         history.push({ action: 'blocked', reason: ptCheck.reason || 'dangerous' });
         continue;
       }
       const label = parsed.candidate?.text || parsed.candidate?.aria || parsed.reason || '目标控件';
       const isSaveLike = /保存|儲存|更改|更新|发布|發佈|save|update|publish/i.test(label);
+      // V8.1.88: 保存前二次核验，严禁把未替换的占位符 "TARGET_TEXT" 保存到 Facebook！
+      if (isSaveLike && targetText && isPlaceholderCaptionText(obs.uiState?.editorPreview || '') && !isPlaceholderCaptionText(targetText)) {
+        logger?.warn?.('Muse 代理保存前检测到占位符文案，已阻止保存并重新填入真实文案', JSON.stringify({ editorPreview: obs.uiState?.editorPreview || '' }));
+        logMuseStep('blocked', '检测到正文框里仍是占位符文本 TARGET_TEXT，已阻止保存并自动重新写入真实文案', false, 'blocked', 'placeholder-caption-guard');
+        history.push({ action: 'blocked', reason: 'placeholder-caption-guard' });
+        continue;
+      }
       await step(task, page, `🤖 Muse 智能点击：${parsed.reason || `点击「${label.slice(0, 24)}」`}`);
       // 借鉴 Muse多容器浏览器：同时触发真实坐标点击 + DOM mousedown/mouseup/click 双重保底
       await clickCoordinatesVisibly(page, parsed.cx, parsed.cy, { settings: effectiveSettings, label: `Muse 点击：${label.slice(0, 24)}`, sleep });
-      await sleep(isSaveLike ? 2200 : 1200);
+      await sleep(isSaveLike ? 1450 : 750);
       recordAiVisionRequest({ store, logger, record: { purpose, provider: aiResp?.provider || '', model: aiResp?.model || '', durationMs: Date.now() - startedAt, ok: true, outcome: 'agent-click', cx: parsed.cx, cy: parsed.cy, markId: parsed.markId, accountId, accountName, pageUrl: obs.url, reason: parsed.reason || label } });
-      logMuseStep('click', `已在浏览器中点击按钮「${label.slice(0, 36)}」${parsed.reason ? `（${parsed.reason}）` : ''}`, true, 'ok');
+      const markTag = parsed.markId ? `#${parsed.markId} ` : '';
+      logMuseStep('click', `已在浏览器中点击按钮 ${markTag}「${label.slice(0, 36)}」@ (${parsed.cx}, ${parsed.cy})${parsed.reason ? ` · ${parsed.reason}` : ''}`, true, 'ok');
       history.push({ action: 'click', label, cx: parsed.cx, cy: parsed.cy, reason: parsed.reason, provider: aiResp?.provider || '' });
       continue;
     }
 
     if (parsed.action === 'type') {
-      const finalInput = parsed.text === '__TARGET_TEXT__' || !parsed.text ? String(targetText || '') : parsed.text;
-      if (!finalInput.trim()) continue;
-      await step(task, page, `🤖 Muse 智能输入：${parsed.reason || '填写目标文案…'}`);
+      const resolvedCap = resolveSafeTargetCaption(parsed.text, targetText);
+      if (!resolvedCap.ok) {
+        logMuseStep('blocked', resolvedCap.reason || '已拦截无效/占位符文案输入', false, 'blocked', 'placeholder-caption-guard');
+        history.push({ action: 'blocked', reason: 'placeholder-caption-guard' });
+        continue;
+      }
+      const finalInput = resolvedCap.text;
+      await step(task, page, `🤖 Muse 智能输入：写入正文（共 ${finalInput.length} 字）…`);
       await clickCoordinatesVisibly(page, parsed.cx, parsed.cy, { settings: effectiveSettings, label: 'Muse 聚焦输入框', sleep });
-      await sleep(220);
+      await sleep(160);
       if (parsed.replace && page.keyboard?.press) {
         for (let clr = 0; clr < 2; clr++) {
           await page.keyboard.press('Control+a').catch(() => {});
-          await sleep(90);
+          await sleep(60);
           await page.keyboard.press('Backspace').catch(() => {});
-          await sleep(140);
+          await sleep(90);
         }
       }
       const lines = finalInput.replace(/\r\n/g, '\n').split('\n');
@@ -641,18 +697,19 @@ async function runMuseAgentLoop({
         if (lines[li] && page.keyboard?.insertText) await page.keyboard.insertText(lines[li]).catch(() => {});
         if (li < lines.length - 1 && page.keyboard?.press) {
           await page.keyboard.press('Shift+Enter').catch(() => {});
-          await sleep(60);
+          await sleep(50);
         }
       }
       // 补发 Space + Backspace 真实硬件键击，确保改短或纯表情时 Facebook Lexical 立刻激活「保存」按钮
       if (typeof page.keyboard?.type === 'function' && typeof page.keyboard?.press === 'function') {
         await page.keyboard.type(' ').catch(() => {});
-        await sleep(140);
+        await sleep(100);
         await page.keyboard.press('Backspace').catch(() => {});
       }
-      await sleep(650);
-      recordAiVisionRequest({ store, logger, record: { purpose, provider: aiResp?.provider || '', model: aiResp?.model || '', durationMs: Date.now() - startedAt, ok: true, outcome: 'agent-type', cx: parsed.cx, cy: parsed.cy, markId: parsed.markId, accountId, accountName, pageUrl: obs.url, reason: parsed.reason } });
-      logMuseStep('type', `已在正文编辑框写入新文案（共 ${finalInput.length} 字）并激活保存按钮`, true, 'ok');
+      await sleep(420);
+      const preview = finalInput.replace(/\s+/g, ' ').slice(0, 28);
+      recordAiVisionRequest({ store, logger, record: { purpose, provider: aiResp?.provider || '', model: aiResp?.model || '', durationMs: Date.now() - startedAt, ok: true, outcome: 'agent-type', cx: parsed.cx, cy: parsed.cy, markId: parsed.markId, accountId, accountName, pageUrl: obs.url, reason: `写入 ${finalInput.length} 字：${preview}` } });
+      logMuseStep('type', `向正文框 #${parsed.markId || '?'} @ (${parsed.cx}, ${parsed.cy}) 写入新文案（共 ${finalInput.length} 字：「${preview}${finalInput.length > 28 ? '…' : ''}」）并激活保存按钮`, true, 'ok');
       history.push({ action: 'type', cx: parsed.cx, cy: parsed.cy, reason: parsed.reason, typedLen: finalInput.length, provider: aiResp?.provider || '' });
     }
   }
@@ -670,6 +727,9 @@ module.exports = {
   COMMENT_INPUT_GUARD_RE,
   AGENT_NOISE_CONTROL_RE,
   AGENT_NOISE_ARIA_RE,
+  PLACEHOLDER_CAPTION_RE,
+  isPlaceholderCaptionText,
+  resolveSafeTargetCaption,
   parseAgentAction,
   scanAgentObservation,
   runMuseAgentLoop,

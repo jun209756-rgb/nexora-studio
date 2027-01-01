@@ -216,6 +216,10 @@ function explainMuseCallLog(raw = {}) {
       mcp_inspect: '🔍 Muse 通过 MCP 查看页面',
       mcp_screenshot: '📸 Muse 通过 MCP 截屏观察',
       mcp_approve: '✅ Muse 通过 MCP 批准小组帖',
+      publish_step: '🚀 发帖浏览器步骤',
+      edit_step: '✏️ 改帖浏览器步骤',
+      page_create_step: '📄 建专页浏览器步骤',
+      browser_step: '🌐 浏览器执行步骤',
     };
     return {
       ok: true,
@@ -236,6 +240,15 @@ function explainMuseCallLog(raw = {}) {
       solution: 'V8.1.86 已彻底修复此问题；点击右上角「清空日志」，然后对上方 Muse 账号点一次「测试」或重新改帖即可恢复正常。',
     };
   }
+  if (code === 'composer_not_found' || /当前页面未见聊天输入框|未在聊天对话页/.test(combined)) {
+    return {
+      ok: false,
+      badge: '未切回聊天页',
+      whatDid: '',
+      cause: 'Muse 账号其实仍处于已登录状态，但当前停留在任务详情/设置等子页面，底部聊天输入框未显示。',
+      solution: '点该账号右侧「查看窗口」切回 Muse 主聊天页（或新建一条对话），确认底部出现聊天输入框后再点「测试」。',
+    };
+  }
   if (code === 'needs_login' || /未登录|已失效|重新打开登录|登录已过期/.test(combined)) {
     return {
       ok: false,
@@ -243,6 +256,15 @@ function explainMuseCallLog(raw = {}) {
       whatDid: '',
       cause: '该 Muse 账号当前的网页会话已退出登录，停留在登录页面，暂时无法收发指令。',
       solution: '点击上方账号列表右侧的「打开登录」，在弹窗中登录你的 Muse 账号，登录完关掉弹窗后再点「测试」确认就绪。',
+    };
+  }
+  if (code === 'mcp_first_tool_timeout') {
+    return {
+      ok: false,
+      badge: 'MCP 未触发已快切',
+      whatDid: '',
+      cause: summary || '派单后在限定时间内未收到 Muse 的 MCP 工具回调（已快速切回内置极速引擎继续完成，不耽误任务）。',
+      solution: '如刚刷新了临时公网地址或密钥，请点上方「一键复制 Muse 配置指令」发给 Muse 重新绑定，并在 Muse 右侧把隧道域名设为「始终允许」。',
     };
   }
   if (code === 'timeout' || /超时|timeout/i.test(combined)) {
@@ -430,7 +452,7 @@ function normalizeMusePoolState(raw = {}) {
     });
   }
   const logs = Array.isArray(raw.logs)
-    ? raw.logs.filter(x => x && typeof x === 'object').slice(0, 150).map(normalizeMuseCallLog)
+    ? raw.logs.filter(x => x && typeof x === 'object').slice(0, 300).map(normalizeMuseCallLog)
     : [];
   const rawPort = Number(raw.mcpPort);
   const mcpPort = Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : 19480;
@@ -643,7 +665,7 @@ function createMusePoolService({
     updatePool('记录 Muse AI 调用日志', pool => {
       if (!Array.isArray(pool.logs)) pool.logs = [];
       pool.logs.unshift(norm);
-      if (pool.logs.length > 150) pool.logs = pool.logs.slice(0, 150);
+      if (pool.logs.length > 300) pool.logs = pool.logs.slice(0, 300);
     });
     return norm;
   }
@@ -857,19 +879,24 @@ function createMusePoolService({
     try {
       const probe = await win.webContents.executeJavaScript(`(() => {
         const url = String(location.href || '');
-        const bodyText = String(document.body?.innerText || '').slice(0, 2000);
+        const bodyText = String(document.body?.innerText || '').slice(0, 2600);
         const isRegionBlocked = /not available in your (?:country|region)|unavailable in your region|所在地区暂不支持|所在地区不支持/i.test(bodyText);
         const hasPasswordOrEmailLogin = Boolean(document.querySelector('input[type="password"], input[type="email"], input[name="email"], input[autocomplete="username"], input[placeholder*="手机号或邮箱"], input[placeholder*="Email"], input[placeholder*="Phone"]'));
-        const hasLoginHeadline = /登录或创建账户|sign in|log in to|continue with meta|登录\s*muse/i.test(bodyText);
-        const composer = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
+        const hasLoggedInUi = /已连接|已連線|预定任务|預定任務|所有预定任务|新对话|新對話|新建对话|new\\s*chat|scheduled\\s*tasks|退出登录|登出|log\\s*out|sign\\s*out|批准记录|需要审核|mcp/i.test(bodyText);
+        const hasLoginHeadline = /登录或创建账户|登入或建立帳戶|sign in to|log in to|continue with meta|登录\\s*muse/i.test(bodyText);
+        const composer = [...document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]')]
           .find(el => {
             const r = el.getBoundingClientRect();
-            if (r.width < 80 || r.height < 18) return false;
-            const ph = String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '');
+            if (r.width < 60 || r.height < 16) return false;
+            const st = getComputedStyle(el);
+            if (!st || st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity || 1) < 0.1) return false;
+            const ph = String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('aria-placeholder') || '');
             if (/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph)) return false;
             return true;
           });
-        return { url, isRegionBlocked, hasLoginForm: hasPasswordOrEmailLogin || (hasLoginHeadline && !composer), hasComposer: Boolean(composer) };
+        const hasLoginForm = hasPasswordOrEmailLogin || (hasLoginHeadline && !composer && !hasLoggedInUi);
+        const loggedInNoComposer = Boolean(!composer && !hasLoginForm && (hasLoggedInUi || /muse\\.ai/i.test(url)));
+        return { url, isRegionBlocked, hasLoginForm, hasLoggedInUi, loggedInNoComposer, hasComposer: Boolean(composer) };
       })()`, true);
 
       updatePool('同步 Muse 账号登录状态', p => {
@@ -883,19 +910,86 @@ function createMusePoolService({
           row.status = 'ready';
           row.statusMessage = '已登录就绪（后台独立沙盒会话）';
           row.lastError = '';
-          // V8.1.83: 首次检测到账号在登录弹窗里成功登录 Muse，若总开关仍未打开则自动启用，避免已登录却一直不调用
           if (!wasReady && p.enabled !== true) {
             p.enabled = true;
           }
         } else if (probe.hasLoginForm) {
           row.status = 'needs_login';
           row.statusMessage = '尚未登录，请点击「打开登录」在弹窗内完成登录';
+        } else if (probe.hasLoggedInUi && row.status !== 'ready') {
+          // V8.1.88: 明确已登录（例如看到「已连接 / 预定任务」侧栏），只是暂时停在子页面，绝不误判为未登录！
+          row.status = 'ready';
+          row.statusMessage = '已登录（将自动切回主聊天页）';
+          row.lastError = '';
         }
       });
       return probe;
     } catch {
       return null;
     }
+  }
+
+  // V8.1.88: 智能等待并自动恢复 Muse 主聊天输入框：
+  // 解决「明明已登录（⚡已连接），但停在任务详情/侧栏子页面时，点测试 0.1 秒误报会话已退出」的顽疾！
+  async function ensureComposerReady(id, win, portalUrl, { maxWaitMs = 12000 } = {}) {
+    let probe = null;
+    let loginFormHits = 0;
+    let recoveredOnce = false;
+    const deadline = Date.now() + Math.max(4000, maxWaitMs);
+    const recoverAt = Date.now() + 2200;
+
+    while (Date.now() < deadline) {
+      probe = await inspectWindowLogin(id);
+      if (probe?.hasComposer) return { ok: true, probe };
+      if (probe?.isRegionBlocked) {
+        return { ok: false, code: 'region_blocked', message: '当前网络暂不可访问 Muse，请检查网络连接或独立代理设置。', probe };
+      }
+      if (probe?.hasLoginForm) {
+        loginFormHits++;
+        if (loginFormHits >= 5) {
+          return { ok: false, code: 'needs_login', message: 'Muse 账号尚未登录或会话已过期，请点击「打开登录」重新登录。', probe };
+        }
+      } else if (!recoveredOnce && Date.now() >= recoverAt) {
+        recoveredOnce = true;
+        // 账号已登录但当前页没有聊天输入框（如停留在「预定任务/审核记录/单条任务详情」子视图）→ 先尝试点击返回聊天/新对话，再温和重载官方主入口（保留登录 Cookie）
+        const wc = win.webContents;
+        const clickedBack = await wc.executeJavaScript(`(() => {
+          const re = /new\\s*chat|chat|新对话|新對話|新建对话|发起新对话|返回聊天|开始对话|聊天/i;
+          const btns = [...document.querySelectorAll('a, button, [role="button"]')].filter(el => {
+            const r = el.getBoundingClientRect();
+            if (r.width < 18 || r.height < 18 || r.width > 280 || r.height > 80) return false;
+            const st = getComputedStyle(el);
+            if (!st || st.display === 'none' || st.visibility === 'hidden') return false;
+            const lbl = (String(el.getAttribute('aria-label') || '') + ' ' + String(el.innerText || '')).trim();
+            return re.test(lbl);
+          });
+          if (!btns.length) return false;
+          try { btns[0].click(); return true; } catch { return false; }
+        })()`, true).catch(() => false);
+        if (clickedBack) {
+          await new Promise(r => setTimeout(r, 1200));
+          probe = await inspectWindowLogin(id);
+          if (probe?.hasComposer) return { ok: true, probe };
+        }
+        try {
+          const target = validateMusePortalUrl(portalUrl || DEFAULT_MUSE_PORTAL_URL);
+          await win.loadURL(target).catch(() => {});
+          await new Promise(r => setTimeout(r, 1400));
+        } catch {}
+      }
+      await new Promise(r => setTimeout(r, 350));
+    }
+
+    if (probe?.hasLoginForm) {
+      return { ok: false, code: 'needs_login', message: 'Muse 账号尚未登录或会话已过期，请点击「打开登录」重新登录。', probe };
+    }
+    return {
+      ok: false,
+      code: 'composer_not_found',
+      message: '当前页面未见聊天输入框（账号可能已登录但停在子页面，点「查看窗口」切回聊天主页再试）。',
+      diagnostic: `url=${probe?.url || ''} loggedInUi=${Boolean(probe?.hasLoggedInUi)}`,
+      probe,
+    };
   }
 
   async function openLoginWindow(id) {
@@ -955,12 +1049,12 @@ function createMusePoolService({
     try { wc.sendInputEvent({ type: 'char', keyCode: String(ch) }); } catch {}
   }
 
-  // V8.1.87: 自动开启新对话，防止几十轮 4000 字长消息全堆进同一个 Muse 对话导致卡死或触发内部记忆锚点！
-  async function tryStartFreshMuseChat(win, wc, portalUrl, { force = false } = {}) {
+  // V8.1.87 / V8.1.88: 仅在对话确实过长时自动开启新对话；平时保留热对话（尤其是已绑定 MCP 的对话，绝不强行刷新踢出！）
+  async function tryStartFreshMuseChat(win, wc, portalUrl, { force = false, maxLen = 14000, allowReload = true } = {}) {
     try {
       const curLen = await wc.executeJavaScript(`String(document.body?.innerText || '').length`, true).catch(() => 0);
-      if (!force && curLen <= 7000) return { reset: false, beforeLen: curLen };
-      if (force && curLen <= 1200) return { reset: false, beforeLen: curLen };
+      if (!force && curLen <= maxLen) return { reset: false, beforeLen: curLen };
+      if (force && curLen <= 2000) return { reset: false, beforeLen: curLen };
 
       const clickedNew = await wc.executeJavaScript(`(() => {
         const re = /^(?:new\\s*chat|start\\s*new\\s*chat|新对话|新對話|新建对话|开启新对话|開始新對話|发起新对话)$/i;
@@ -982,21 +1076,21 @@ function createMusePoolService({
 
       if (clickedNew?.clicked) {
         if (clickedNew.bx > 0 && clickedNew.by > 0) sendNativeClick(wc, clickedNew.bx, clickedNew.by);
-        await new Promise(r => setTimeout(r, 1200));
+        await new Promise(r => setTimeout(r, 850));
         const afterLen = await wc.executeJavaScript(`String(document.body?.innerText || '').length`, true).catch(() => curLen);
-        if (afterLen < Math.max(2500, curLen * 0.6)) {
+        if (afterLen < Math.max(3000, curLen * 0.65)) {
           return { reset: true, method: 'new-chat-btn', beforeLen: curLen, afterLen };
         }
       }
 
-      // 若页面没有明显「新对话」按钮且对话已明显膨胀，安全重载官方入口开启干净对话（Cookie 完整保留，无需重登）
-      if (curLen > 9000 || force) {
+      // 若页面没有明显「新对话」按钮且对话已明显膨胀，且允许重载，安全重载官方入口开启干净对话（Cookie 完整保留，无需重登）
+      if (allowReload && (curLen > maxLen + 2000 || force)) {
         const target = validateMusePortalUrl(portalUrl || DEFAULT_MUSE_PORTAL_URL);
         await win.loadURL(target).catch(() => {});
-        const deadline = Date.now() + 7000;
+        const deadline = Date.now() + 6500;
         while (Date.now() < deadline) {
-          await new Promise(r => setTimeout(r, 450));
-          const ready = await wc.executeJavaScript(`Boolean([...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')].find(el => { const r = el.getBoundingClientRect(); return r.width >= 80 && r.height >= 18; }))`, true).catch(() => false);
+          await new Promise(r => setTimeout(r, 300));
+          const ready = await wc.executeJavaScript(`Boolean([...document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]')].find(el => { const r = el.getBoundingClientRect(); return r.width >= 60 && r.height >= 16; }))`, true).catch(() => false);
           if (ready) return { reset: true, method: 'reload-portal', beforeLen: curLen };
         }
       }
@@ -1013,38 +1107,34 @@ function createMusePoolService({
     timeoutMs = 0,
     showWindow = false,
     freshChat = false,
+    maxChatLenBeforeReset = 14000,
+    allowReloadOnReset = true,
     watchDone = null,
     getLastToolAt = null,
+    firstToolTimeoutMs = 0,
     maxActiveMs = 0,
   } = {}) {
     const poolSnap = readPool();
     const shouldShow = Boolean(showWindow || poolSnap.showWindowOnAsk);
     const win = await ensureSandboxWindow(acc.id, { show: shouldShow });
-    // V8.1.83/84: 重启软件后首次唤醒后台 Muse 窗口，SPA 对话框渲染需 2~6 秒；等待最多 12 秒，绝不在页面刚打开时误判成未登录！
-    let probe = null;
-    let loginFormHits = 0;
-    const composerDeadline = Date.now() + 12000;
-    while (Date.now() < composerDeadline) {
-      probe = await inspectWindowLogin(acc.id);
-      if (probe?.hasComposer) break;
-      if (probe?.isRegionBlocked) {
-        throw Object.assign(new Error('当前网络暂不可访问 Muse，请检查网络连接或代理设置。'), { code: 'region_blocked' });
-      }
-      if (probe?.hasLoginForm) {
-        loginFormHits++;
-        if (loginFormHits >= 5) break;
-      }
-      await new Promise(r => setTimeout(r, 500));
-    }
-    if (!probe?.hasComposer) {
-      throw Object.assign(new Error('Muse 账号会话未登录或已失效，请重新打开登录窗口。'), { code: 'needs_login' });
+    // V8.1.88: 自动等待 SPA 渲染，若已登录但停在子页面则自动切回主聊天页，绝不再把已登录误判为未登录！
+    const readyRes = await ensureComposerReady(acc.id, win, poolSnap.portalUrl || DEFAULT_MUSE_PORTAL_URL, { maxWaitMs: 12000 });
+    if (!readyRes.ok) {
+      throw Object.assign(new Error(readyRes.message || '未能进入 Muse 聊天输入框'), {
+        code: readyRes.code || 'composer_not_found',
+        diagnostic: readyRes.diagnostic || '',
+      });
     }
 
     const wc = win.webContents;
     try { if (typeof wc.focus === 'function') wc.focus(); } catch {}
 
-    // V8.1.87: 新任务首步或对话过长时自动开启干净新对话，避免上下文堆积到数万字触发记忆锚点与超时
-    const freshInfo = await tryStartFreshMuseChat(win, wc, poolSnap.portalUrl || DEFAULT_MUSE_PORTAL_URL, { force: Boolean(freshChat) });
+    // V8.1.88: 热对话优先复用，仅在对话过长时清理，MCP 任务绝不强行重载踢出已绑定的对话！
+    const freshInfo = await tryStartFreshMuseChat(win, wc, poolSnap.portalUrl || DEFAULT_MUSE_PORTAL_URL, {
+      force: Boolean(freshChat),
+      maxLen: maxChatLenBeforeReset,
+      allowReload: allowReloadOnReset,
+    });
 
     // 1. 生成本轮唯一尾标 [T:xxxxxx]（绝不放在最末字节，并同时支持 bareTag T:xxxxxx 容错匹配！）
     const turnId = crypto.randomBytes(3).toString('hex');
@@ -1112,7 +1202,7 @@ function createMusePoolService({
     })(${JSON.stringify({ imageBase64: imageBase64 || '', mimeType })})`, true);
 
     if (!prep?.ok) {
-      throw Object.assign(new Error('未能定位 Muse 网页对话框，请确认账号已进入聊天页面。'), { code: 'needs_login', diagnostic: `url=${prep?.url || ''}` });
+      throw Object.assign(new Error('当前页面未见聊天输入框（未能定位 Muse 网页对话框，请点「查看窗口」切回主聊天页）。'), { code: 'composer_not_found', diagnostic: `url=${prep?.url || ''}` });
     }
 
     const beforeJsonSet = new Set(extractBalancedJsonObjects(prep.beforeBodyTail || '').map(x => x.text));
@@ -1324,27 +1414,27 @@ function createMusePoolService({
     })(${JSON.stringify({ turnTag, bareTag, insertedLen })})`, true).catch(() => ({ submitted: false }));
 
     let btnInfo = await findAndClickSend();
-    await new Promise(r => setTimeout(r, 450));
+    await new Promise(r => setTimeout(r, 240));
     let sub = await checkSubmitted();
     if (!sub?.submitted) {
       // 补发原生 Return
       sendNativeClick(wc, prep.cx, prep.cy);
-      await new Promise(r => setTimeout(r, 80));
+      await new Promise(r => setTimeout(r, 60));
       sendNativeKey(wc, 'Return');
-      await new Promise(r => setTimeout(r, 550));
+      await new Promise(r => setTimeout(r, 320));
       sub = await checkSubmitted();
     }
     if (!sub?.submitted) {
       // 再补发 Ctrl+Return + 重新扫描发送按钮（例如图片刚传完按钮才点亮）
       sendNativeKey(wc, 'Return', ['control']);
-      await new Promise(r => setTimeout(r, 450));
+      await new Promise(r => setTimeout(r, 260));
       btnInfo = await findAndClickSend();
-      await new Promise(r => setTimeout(r, 550));
+      await new Promise(r => setTimeout(r, 320));
       sub = await checkSubmitted();
     }
-    const submitDeadline = Date.now() + 3500;
+    const submitDeadline = Date.now() + 2800;
     while (!sub?.submitted && Date.now() < submitDeadline) {
-      await new Promise(r => setTimeout(r, 450));
+      await new Promise(r => setTimeout(r, 260));
       sub = await checkSubmitted();
     }
     if (!sub?.submitted) {
@@ -1355,13 +1445,14 @@ function createMusePoolService({
       );
     }
 
-    // 5. 全 DOM 无关的高速回复监听（V8.1.87：双标容错 [T:xxxxxx] / T:xxxxxx + 通道A/B仅排除本轮提示词JSON绝不误杀相同历史回复 + 支持MCP实时验收）
-    const waitMs = Math.max(10000, Number(timeoutMs) || (expectJson ? 28000 : 95000));
-    const maxGraceMs = expectJson ? 10000 : 15000;
+    // 5. 全 DOM 无关的高速回复监听（V8.1.88：180ms 极速轮询 + MCP 首工具 14 秒快速止损不再死等 36 秒 + 非工具回复秒切）
+    const waitMs = Math.max(8000, Number(timeoutMs) || (expectJson ? 22000 : 95000));
+    const maxGraceMs = expectJson ? 6000 : 15000;
     const missionStartMs = Date.now();
     const baseDeadline = missionStartMs + waitMs;
     const hardDeadline = baseDeadline + maxGraceMs;
     const activeHardCap = maxActiveMs > 0 ? (missionStartMs + Math.max(waitMs, maxActiveMs)) : hardDeadline;
+    const firstToolLimitMs = typeof getLastToolAt === 'function' && Number(firstToolTimeoutMs) > 0 ? Number(firstToolTimeoutMs) : 0;
     const promptHead = String(sanitizedPrompt || '').slice(0, 60);
     const promptJsonSet = new Set(extractBalancedJsonObjects(wirePrompt).map(x => x.text));
     const excludeJsonSet = new Set([...beforeJsonSet, ...promptJsonSet]);
@@ -1371,16 +1462,31 @@ function createMusePoolService({
     let lastReply = '';
     let stableTicks = 0;
     let lastWatchCheckAt = 0;
+    let mcpEverFired = false;
     let lastDiag = { streaming: false, afterLen: 0, tail: '', foundTurnNode: false };
 
     while (Date.now() < activeHardCap) {
+      const nowTick = Date.now();
       const lastToolAt = typeof getLastToolAt === 'function' ? Number(getLastToolAt() || 0) : 0;
-      const mcpActiveRecently = lastToolAt > missionStartMs && (Date.now() - lastToolAt) < 25000;
-      if (Date.now() >= hardDeadline && !mcpActiveRecently) break;
-      if (Date.now() >= baseDeadline && !lastDiag.streaming && !mcpActiveRecently) break;
+      if (lastToolAt > missionStartMs) mcpEverFired = true;
+      const mcpActiveRecently = mcpEverFired && (nowTick - lastToolAt) < 20000;
 
-      if (typeof watchDone === 'function' && Date.now() - lastWatchCheckAt >= 750) {
-        lastWatchCheckAt = Date.now();
+      // V8.1.88: MCP 派单快速止损 —— 若超过 firstToolTimeoutMs（默认 14 秒）仍未收到 Muse 的第一次 MCP 工具调用，立刻收兵切内置极速引擎，绝不卡死 36 秒！
+      if (firstToolLimitMs > 0 && !mcpEverFired) {
+        const elapsed = nowTick - missionStartMs;
+        if (elapsed >= firstToolLimitMs + (lastDiag.streaming ? 3000 : 0)) {
+          const diagStr = `submitted=true fresh=${freshInfo?.reset ? freshInfo.method : 'no'} mcpTools=0 elapsed=${elapsed}ms streaming=${lastDiag.streaming} afterLen=${lastDiag.afterLen}${lastDiag.tail ? ` tail="${lastDiag.tail}"` : ''}`;
+          throw Object.assign(
+            new Error(`等待 Muse 首次调用 MCP 工具超过 ${Math.round(firstToolLimitMs / 1000)} 秒，已自动秒切内置极速引擎`),
+            { code: 'mcp_first_tool_timeout', diagnostic: diagStr }
+          );
+        }
+      }
+      if (nowTick >= hardDeadline && !mcpActiveRecently) break;
+      if (nowTick >= baseDeadline && !lastDiag.streaming && !mcpActiveRecently) break;
+
+      if (typeof watchDone === 'function' && nowTick - lastWatchCheckAt >= 500) {
+        lastWatchCheckAt = nowTick;
         try {
           if (await watchDone()) {
             return '{"action":"done","reason":"Muse 已通过 MCP 工具完成操作并核验生效"}';
@@ -1388,7 +1494,7 @@ function createMusePoolService({
         } catch {}
       }
 
-      await new Promise(r => setTimeout(r, 350));
+      await new Promise(r => setTimeout(r, 180));
       const snap = await wc.executeJavaScript(`(({ expectJson, promptHead, turnTag, bareTag, turnSuffix }) => {
         const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
           .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
@@ -1485,9 +1591,17 @@ function createMusePoolService({
         const nonJsonCand = afterText || freshNodes[freshNodes.length - 1] || '';
         if (nonJsonCand && nonJsonCand === lastReply && !snap.streaming) {
           stableTicks++;
-          if (stableTicks >= 5) {
+          if (stableTicks >= 4) {
             const looseJson = pickReplyJsonFromText(nonJsonCand, promptJsonSet);
             if (looseJson) return looseJson;
+            // V8.1.88: 若在 MCP 派单模式下 Muse 已经说完了纯文字回复且从未调用任何 MCP 工具（例如反问用户或说明未连上），立刻早退切内置极速引擎，不再白等！
+            if (firstToolLimitMs > 0 && !mcpEverFired && nonJsonCand.length >= 16 && (Date.now() - missionStartMs) >= 3500) {
+              const diagStr = `submitted=true mcpTools=0 earlyTextReply=true tail="${nonJsonCand.replace(/\s+/g, ' ').slice(-110)}"`;
+              throw Object.assign(
+                new Error('Muse 直接返回了文字回复而非调用 MCP 工具，已自动秒切内置极速引擎'),
+                { code: 'mcp_first_tool_timeout', diagnostic: diagStr }
+              );
+            }
           }
         } else {
           lastReply = nonJsonCand;
@@ -1592,7 +1706,7 @@ function createMusePoolService({
             latencyMs,
             replyPreview: cleanReply.slice(0, 180),
           }));
-          if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
+          if (p.logs.length > 300) p.logs = p.logs.slice(0, 300);
         });
         logger?.info?.('muse-pool:ask-ok', JSON.stringify({ accountId: candidate.id, accountName: candidate.name, purpose, latencyMs, summary: summaryText }));
         return { text: cleanReply, accountId: candidate.id, accountName: candidate.name, latencyMs, provider: 'muse-pool' };
@@ -1639,7 +1753,7 @@ function createMusePoolService({
             latencyMs,
             diagnostic,
           }));
-          if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
+          if (p.logs.length > 300) p.logs = p.logs.slice(0, 300);
         });
         logger?.warn?.('muse-pool:ask-fail', JSON.stringify({ accountId: candidate.id, code, error: msg, diagnostic }));
       } finally {
@@ -1650,9 +1764,9 @@ function createMusePoolService({
     throw new Error(errors.length ? `Muse 账号池调用失败：${errors.join('；')}` : '当前没有可用的已登录 Muse 账号（或额度已达上限）。');
   }
 
-  // V8.1.87: 闭环 MCP 自动派单 —— 在干净新对话中向 Muse 下达一条高层任务指令，
-  // 由 Muse 自己连续通过官方 MCP 工具查看、点击、填文案与保存，软件通过 watchDone 实时核验结果！
-  async function dispatchMission({ prompt = '', purpose = 'Muse MCP 自主操控浏览器', targetAccount = '', pageUrl = '', timeoutMs = 36000, maxActiveMs = 95000, watchDone = null, getLastToolAt = null } = {}) {
+  // V8.1.87 / V8.1.88: 闭环 MCP 自动派单 —— 优先复用当前已绑定 MCP 的热对话（不再强行切新对话踢掉 MCP！），
+  // 14 秒内若 Muse 未调 MCP 工具立刻秒切内置极速引擎，绝不卡死干等！
+  async function dispatchMission({ prompt = '', purpose = 'Muse MCP 自主操控浏览器', targetAccount = '', pageUrl = '', timeoutMs = 24000, firstToolTimeoutMs = 14000, maxActiveMs = 90000, watchDone = null, getLastToolAt = null } = {}) {
     const pool = readPool();
     if (!pool.enabled) return { ok: false, reason: 'pool-disabled' };
     const candidate = selectBestMuseAccount(pool, clock(), busyIds);
@@ -1663,8 +1777,8 @@ function createMusePoolService({
     const startedAt = clock();
     try {
       const reply = typeof askImpl === 'function'
-        ? await askImpl({ account: candidate, prompt: sanitized, imageBase64: '', mimeType: 'image/jpeg', purpose, expectJson: true, timeoutMs, freshChat: true, mode: 'mcp_mission' })
-        : await askViaWindow(candidate, sanitized, { expectJson: true, timeoutMs, freshChat: true, watchDone, getLastToolAt, maxActiveMs });
+        ? await askImpl({ account: candidate, prompt: sanitized, imageBase64: '', mimeType: 'image/jpeg', purpose, expectJson: true, timeoutMs, freshChat: false, mode: 'mcp_mission' })
+        : await askViaWindow(candidate, sanitized, { expectJson: true, timeoutMs, freshChat: false, maxChatLenBeforeReset: 16000, allowReloadOnReset: false, watchDone, getLastToolAt, firstToolTimeoutMs, maxActiveMs });
       const latencyMs = Math.max(1, clock() - startedAt);
       const cleanReply = String(reply || '').trim();
       let parsed = null;
@@ -1706,12 +1820,13 @@ function createMusePoolService({
           latencyMs,
           replyPreview: cleanReply.slice(0, 180),
         }));
-        if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
+        if (p.logs.length > 300) p.logs = p.logs.slice(0, 300);
       });
       return { ok: doneOk, reply: cleanReply, accountId: candidate.id, accountName: candidate.name, latencyMs, reason: parsed?.reason || (doneOk ? 'done' : 'incomplete') };
     } catch (err) {
       const latencyMs = Math.max(1, clock() - startedAt);
       const msg = String(err?.message || err || 'MCP 派单异常').slice(0, 180);
+      const diag = String(err?.diagnostic || '').slice(0, 220);
       recordCallLog({
         accountId: candidate.id,
         accountName: candidate.name,
@@ -1724,9 +1839,9 @@ function createMusePoolService({
         ok: false,
         code: String(err?.code || 'timeout'),
         latencyMs,
-        diagnostic: String(err?.diagnostic || '').slice(0, 220),
+        diagnostic: diag,
       });
-      return { ok: false, reason: msg };
+      return { ok: false, reason: msg, diagnostic: diag };
     } finally {
       busyIds.delete(candidate.id);
       emit();
@@ -1734,7 +1849,7 @@ function createMusePoolService({
   }
 
   async function testAccount(id) {
-    const { acc } = ensureAccountExists(id);
+    const { pool, acc } = ensureAccountExists(id);
     const startedAt = clock();
     if (typeof askImpl === 'function') {
       const reply = await askImpl({ account: acc, prompt: sanitizePromptForMuse('连通性健康检查：请只输出 {"ok":true}'), imageBase64: '', mimeType: 'image/jpeg', purpose: '账号连通性测试' });
@@ -1768,16 +1883,15 @@ function createMusePoolService({
           latencyMs,
           replyPreview: String(reply || '').slice(0, 120),
         }));
-        if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
+        if (p.logs.length > 300) p.logs = p.logs.slice(0, 300);
       });
       return { ok: true, latencyMs, reply: String(reply || '').slice(0, 120), pool: getSnapshot() };
     }
-    await ensureSandboxWindow(id, { show: false });
-    const probe = await inspectWindowLogin(id);
-    if (!probe?.hasComposer) {
-      const msg = probe?.isRegionBlocked
-        ? '当前网络暂不可访问 Muse，请检查网络连接或独立代理设置。'
-        : '账号尚未登录 Muse，请先点「打开登录」在弹出的窗口完成登录。';
+    const win = await ensureSandboxWindow(id, { show: false });
+    // V8.1.88: 不再单次瞬检 0.1s 误报未登录！自动等待 SPA 渲染，若已登录但停在任务/侧栏子页会自动切回主聊天页再测试！
+    const readyRes = await ensureComposerReady(id, win, pool.portalUrl || DEFAULT_MUSE_PORTAL_URL, { maxWaitMs: 12000 });
+    if (!readyRes.ok) {
+      const msg = readyRes.message || '账号尚未登录 Muse，请先点「打开登录」完成登录。';
       recordCallLog({
         accountId: acc.id,
         accountName: acc.name,
@@ -1786,14 +1900,15 @@ function createMusePoolService({
         action: 'test',
         summary: msg,
         ok: false,
-        code: probe?.isRegionBlocked ? 'region_blocked' : 'needs_login',
+        code: readyRes.code || 'needs_login',
         latencyMs: Math.max(1, clock() - startedAt),
+        diagnostic: readyRes.diagnostic || '',
       });
-      return { ok: false, needsLogin: true, message: msg, pool: getSnapshot() };
+      return { ok: false, needsLogin: readyRes.code === 'needs_login', message: msg, pool: getSnapshot() };
     }
     try {
       const nonce = crypto.randomBytes(2).toString('hex');
-      const reply = await askViaWindow(acc, sanitizePromptForMuse(`连通性健康检查：请回复一个标准 JSON 对象，字段 ok 设为 true、字段 pong 设为 "${nonce}"，不要输出其他文字。`), { timeoutMs: 26000, freshChat: true });
+      const reply = await askViaWindow(acc, sanitizePromptForMuse(`连通性健康检查：请回复一个标准 JSON 对象，字段 ok 设为 true、字段 pong 设为 "${nonce}"，不要输出其他文字。`), { timeoutMs: 22000, freshChat: false, maxChatLenBeforeReset: 14000 });
       const latencyMs = Math.max(1, clock() - startedAt);
       updatePool('Muse 账号测试通过', p => {
         const idx = p.accounts.findIndex(a => a.id === id);
@@ -1824,7 +1939,7 @@ function createMusePoolService({
           latencyMs,
           replyPreview: String(reply || '').slice(0, 120),
         }));
-        if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
+        if (p.logs.length > 300) p.logs = p.logs.slice(0, 300);
       });
       return { ok: true, latencyMs, reply: String(reply || '').slice(0, 120), pool: getSnapshot() };
     } catch (e) {
@@ -1855,7 +1970,7 @@ function createMusePoolService({
           latencyMs,
           diagnostic: diag,
         }));
-        if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
+        if (p.logs.length > 300) p.logs = p.logs.slice(0, 300);
       });
       return { ok: false, message: diag ? `${msg}（${diag}）` : msg, pool: getSnapshot() };
     }
