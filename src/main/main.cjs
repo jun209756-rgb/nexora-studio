@@ -696,6 +696,7 @@ async function dispatch(method,p){
     case 'jobs:finish-preview':{if(!browser||typeof browser.finishManualWait!=='function')throw Error('提前完成预览功能尚未就绪。');return browser.finishManualWait(p.taskId||p.id);}
     case 'records:save':return domain.saveRecord(p.record);
     case 'records:metrics':return domain.editMetrics(p.id,p.values);
+    case 'records:pin-comment':return browser.pinCommentOnRecord(p.recordId,{commentText:p.commentText,accountId:p.accountId});
     case 'records:export':{
       const file=await saveDialog(path.join(app.getPath('downloads'),'NexoraStudio-records-'+dateStamp()+'.csv'),['csv']);if(!file)return{canceled:true};
       const headers=[['id','记录ID'],['page','专页'],['pageId','专页ID'],['target','发布位置'],['targetId','小组ID'],['post','帖文ID'],['link','实际帖文链接'],['published','发布时间'],['captured','采集时间'],['caption','发布引导语'],['zh','中文引导语'],['likes','点赞'],['comments','评论'],['shares','分享'],['approximate','约数标记'],['source','来源']].map(([key,label])=>({key,label}));atomicWriteFile(file,Buffer.from(toCSV(csvRecords(),headers)));return{path:file};

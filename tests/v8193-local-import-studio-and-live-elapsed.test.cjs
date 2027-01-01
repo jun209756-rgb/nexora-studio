@@ -28,9 +28,9 @@ const TINY_PNG = Buffer.from(
 );
 
 test('V8.1.93 版本号、CHANGELOG 与源码回归校验', () => {
-  assert.equal(pkg.version, '8.1.93');
-  assert.equal(lock.version, '8.1.93');
-  assert.equal(lock.packages[''].version, '8.1.93');
+  assert.equal(pkg.version, '8.1.94');
+  assert.equal(lock.version, '8.1.94');
+  assert.equal(lock.packages[''].version, '8.1.94');
 
   const changelog = read('CHANGELOG.md');
   assert.match(changelog, /^## v8\.1\.93\b/m);

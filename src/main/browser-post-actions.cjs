@@ -145,6 +145,13 @@ function defaultSleep(ms) {
   return new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
 }
 
+// V8.1.94: 改帖保存后的拟人化随机停留时长（4–9 秒），避免刚点保存立刻关浏览器太急促
+function randomPostSaveLingerMs(rng = Math.random) {
+  const r = typeof rng === 'function' ? Number(rng()) : Math.random();
+  const safe = Number.isFinite(r) ? Math.max(0, Math.min(0.999999, r)) : 0.5;
+  return 4000 + Math.floor(safe * 5000);
+}
+
 function normSnippet(s) {
   return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 48);
 }
@@ -1614,6 +1621,7 @@ async function editPostViaMetaBusinessSuite({
   resolveCaption = null,
   captionsMatch = defaultCaptionsMatch,
   liveMetrics = null,
+  postSaveLingerMs = null,
   task = null,
   step = async () => {},
   logger = null,
@@ -1777,14 +1785,21 @@ async function editPostViaMetaBusinessSuite({
     await sleep(600);
     if (!/\/latest\/composer\b/i.test(String(page.url?.() || ''))) break;
   }
-  await sleep(1000);
-  logger?.info?.('Meta Business Suite 自动改帖成功', JSON.stringify({ link, assetId, postId, captionLen: currentCaptionTarget.length }));
+  const lingerMs = postSaveLingerMs != null && postSaveLingerMs !== '' && Number.isFinite(Number(postSaveLingerMs)) && Number(postSaveLingerMs) >= 0
+    ? Math.round(Number(postSaveLingerMs))
+    : randomPostSaveLingerMs();
+  if (lingerMs > 0) {
+    await step(task, page, `改帖已保存，随机停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒确认生效后再关闭浏览器…`);
+    await sleep(lingerMs);
+  }
+  logger?.info?.('Meta Business Suite 自动改帖成功', JSON.stringify({ link, assetId, postId, captionLen: currentCaptionTarget.length, lingerMs }));
   return {
     ok: true,
     viaMbs: true,
     resolvedCaption: currentCaptionTarget,
     autoDecision,
     beforeMetrics: liveMetrics,
+    lingerMs,
     executedAt: new Date().toISOString(),
     message: autoDecision?.summary ? `Meta Business Suite 改帖成功（${autoDecision.summary}）` : 'Meta Business Suite 改帖已保存成功',
   };
@@ -1831,6 +1846,7 @@ async function editPostViaMobileFallback({
   resolveCaption = null,
   captionsMatch = defaultCaptionsMatch,
   liveMetrics = null,
+  postSaveLingerMs = null,
   task = null,
   step = async () => {},
   logger = null,
@@ -1902,14 +1918,21 @@ async function editPostViaMobileFallback({
   }
   if (!saveClick.clicked) return null;
 
-  await sleep(2400);
-  logger?.info?.('移动版轻量兜底改帖成功', JSON.stringify({ link, mobileUrl, captionLen: nextTarget.length }));
+  const lingerMs = postSaveLingerMs != null && postSaveLingerMs !== '' && Number.isFinite(Number(postSaveLingerMs)) && Number(postSaveLingerMs) >= 0
+    ? Math.round(Number(postSaveLingerMs))
+    : randomPostSaveLingerMs();
+  if (lingerMs > 0) {
+    await step(task, page, `改帖已保存，随机停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒确认生效后再关闭浏览器…`);
+    await sleep(lingerMs);
+  }
+  logger?.info?.('移动版轻量兜底改帖成功', JSON.stringify({ link, mobileUrl, captionLen: nextTarget.length, lingerMs }));
   return {
     ok: true,
     viaMobile: true,
     resolvedCaption: nextTarget,
     autoDecision,
     beforeMetrics: liveMetrics,
+    lingerMs,
     executedAt: new Date().toISOString(),
     message: autoDecision?.summary ? `移动版兜底改帖成功（${autoDecision.summary}）` : '移动版兜底改帖已保存成功',
   };
@@ -2182,6 +2205,7 @@ async function editFacebookPostInBrowser({
   settings = null,
   locateTargetWithAI = null,
   clickCoordinatesVisibly = null,
+  postSaveLingerMs = null,
   task = null,
   step = async () => {},
   logger = null,
@@ -2290,7 +2314,7 @@ async function editFacebookPostInBrowser({
   // 如果链接本身就是 Meta Business Suite 编辑链接，直接走 MBS 编辑路径
   if (/business\.facebook\.com\/latest\/(?:composer|posts|reels)/i.test(curUrl)) {
     const mbsDirect = await editPostViaMetaBusinessSuite({
-      page, pageEntity, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, task, step, logger, sleep,
+      page, pageEntity, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, postSaveLingerMs, task, step, logger, sleep,
     });
     if (mbsDirect?.ok) return mbsDirect;
   }
@@ -2300,7 +2324,7 @@ async function editFacebookPostInBrowser({
     try {
       logger?.info?.('尝试转入 Meta Business Suite 本地兜底改帖', JSON.stringify({ link, pageId: pageEntity.id, reason }));
       return await editPostViaMetaBusinessSuite({
-        page, pageEntity, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, task, step, logger, sleep,
+        page, pageEntity, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, postSaveLingerMs, task, step, logger, sleep,
       });
     } catch {
       return null;
@@ -2312,7 +2336,7 @@ async function editFacebookPostInBrowser({
     try {
       logger?.info?.('尝试转入移动版 m.facebook.com 本地兜底改帖', JSON.stringify({ link, isGroupPost, reason }));
       return await editPostViaMobileFallback({
-        page, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, task, step, logger, sleep,
+        page, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, postSaveLingerMs, task, step, logger, sleep,
       });
     } catch {
       return null;
@@ -2881,13 +2905,21 @@ async function editFacebookPostInBrowser({
 
   // 清除页面可能挂载的 beforeunload 挽留弹窗，保证自动关闭标签页干净利落
   try { await withShortTimeout(page.evaluate?.(() => { try { window.onbeforeunload = null; } catch {} }), 1000, null); } catch {}
-  await sleep(700);
-  logger?.info?.('自动改帖成功', JSON.stringify({ link, accountId: account?.id || '', captionLen: targetCaption.length, isReel, isGroupPost, isPhotoTheater, isVideoWatch, autoAction: autoDecision?.action || '' }));
+  // V8.1.94: 改帖保存后随机停留 4–9 秒再关闭浏览器，动作更自然并留足 Facebook 后台落库时间
+  const lingerMs = postSaveLingerMs != null && postSaveLingerMs !== '' && Number.isFinite(Number(postSaveLingerMs)) && Number(postSaveLingerMs) >= 0
+    ? Math.round(Number(postSaveLingerMs))
+    : randomPostSaveLingerMs();
+  if (lingerMs > 0) {
+    await step(task, page, `改帖已保存，随机停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒确认生效后再关闭浏览器…`);
+    await sleep(lingerMs);
+  }
+  logger?.info?.('自动改帖成功', JSON.stringify({ link, accountId: account?.id || '', captionLen: targetCaption.length, lingerMs, isReel, isGroupPost, isPhotoTheater, isVideoWatch, autoAction: autoDecision?.action || '' }));
   return {
     ok: true,
     resolvedCaption: targetCaption,
     autoDecision,
     beforeMetrics: liveMetrics,
+    lingerMs,
     executedAt: new Date().toISOString(),
     message: autoDecision?.summary ? `改帖成功（${autoDecision.summary}）` : '改帖已保存成功',
   };
@@ -2913,6 +2945,7 @@ module.exports = {
   actionError,
   sameFacebookPostUrl,
   toMobileFacebookUrl,
+  randomPostSaveLingerMs,
   classifyFacebookPostLayout,
   dismissFacebookObstructions,
   scrollEditContainerToRevealSave,

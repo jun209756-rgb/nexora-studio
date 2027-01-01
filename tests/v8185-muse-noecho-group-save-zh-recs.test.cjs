@@ -27,7 +27,7 @@ const {
 } = require(path.join(ROOT, 'src/main/auto-edit-rules.cjs'));
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.93');
+  assert.equal(pkg.version, '8.1.94');
 });
 
 test('V8.1.88 Muse 回复提取器彻底拒绝提示词回显（中文原因/示例JSON）并精准命中真实决策', () => {

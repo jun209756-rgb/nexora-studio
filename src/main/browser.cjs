@@ -36,7 +36,7 @@ const {logDiagnosis} = require('./logger.cjs');
 // V8.1.12 B 路：匿名 fetch 与 Python 子进程已删除。background-collect
 // 只留账号浏览器内的页面 HTML 解析（extractPartialMetrics）+ 链接
 // 校验 / 时间范围；采集只走已登录账号浏览器。
-const {extractPartialMetrics, inCollectRange, validatePostUrl, guessType} = require('./background-collect.cjs');
+const {extractPartialMetrics, sanitizePlausibleViews, inCollectRange, validatePostUrl, guessType} = require('./background-collect.cjs');
 const {
   SELECTORS, officialFacebookURL, articleScan, scanCreateEntry, chooseArticle, extractMetrics,
   selectThumbnail, composerIdentity, publishedEvidence, targetMatches, inferGroupSlugFromScan, cleanPublishedLink, samePost, postIdentity, scanEvidenceSummary, diagnosticRoute, collectionScanSummary,pendingPostCandidates,mediaVerificationCandidates,videoVerificationCandidates,mergeArticleScans,VIDEO_PROCESSING_NOTICE_RE,parseRelativeAgeMinutes,isPostFreshForSubmit,articleLinkAgeMinutes,
@@ -2438,14 +2438,18 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   // path. Never writes a missing field as 0.
   function saveCollected(id, original, metrics, extra = {}) {
     const complete = ['likes', 'comments', 'shares'].every(k => metrics[k] != null), captured = stamp();
-    const viewsVal = metrics.views != null && Number.isFinite(Number(metrics.views)) ? Math.trunc(Number(metrics.views)) : null;
+    // V8.1.94: 观看量物理底线校验（绝不允许写入观看量 < 点赞数的失真数字；同时自动清理历史遗留的失真观看量）
+    const rawViewsVal = metrics.views != null && Number.isFinite(Number(metrics.views)) ? Math.trunc(Number(metrics.views)) : null;
+    const viewsVal = sanitizePlausibleViews(rawViewsVal, {likes: metrics.likes, shares: metrics.shares});
     const result = {recordId: id, status: complete ? 'succeeded' : 'partial', likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: viewsVal, captured, message: complete ? '三项互动已更新' : '已更新可读取的数据，未显示的字段保留未知', source: extra.source || 'Facebook 可见页面'};
     let written = false;
     store.update('采集互动数据', s => { const row = s.records.find(r => r.id === id && r.link === original.link); if (!row) return;
       if (row.captured && !row.history?.length) row.history = [{time: row.captured, likes: row.likes ?? null, comments: row.comments ?? null, shares: row.shares ?? null, views: row.views ?? null, source: row.source || '原记录'}];
-      const snapshot = {time: captured, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: viewsVal ?? (row.views ?? null), source: extra.source || 'Facebook 可见页面', approximate: metrics.approximate, evidence: metrics.evidence, matchMethod: extra.matchMethod};
+      const existingPlausibleViews = sanitizePlausibleViews(row.views, {likes: metrics.likes, shares: metrics.shares});
+      const finalRowViews = viewsVal != null ? viewsVal : existingPlausibleViews;
+      const snapshot = {time: captured, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: finalRowViews, source: extra.source || 'Facebook 可见页面', approximate: metrics.approximate, evidence: metrics.evidence, matchMethod: extra.matchMethod};
       row.history = [...(row.history || []), snapshot];
-      Object.assign(row, {likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, ...(viewsVal != null ? {views: viewsVal} : {}), captured, source: snapshot.source, metricApproximate: metrics.approximate, collectionMessage: result.message, collectStatus: result.status});
+      Object.assign(row, {likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, ...(viewsVal != null ? {views: viewsVal} : (row.views != null && existingPlausibleViews == null ? {views: null} : {})), captured, source: snapshot.source, metricApproximate: metrics.approximate, collectionMessage: result.message, collectStatus: result.status});
       if (extra.thumbMedia) row.thumbMedia = extra.thumbMedia;
       if (extra.auto && s.settings) s.settings.autoCollectLastCompletedAt = captured;
       written = true;
@@ -2586,9 +2590,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         const trusted = extra.matchedId === true
           || (isReelOrVideo && noDomArticles && extra.unambiguous === true && !extra.conflictingId);
         if (!trusted) return null;
-        let viewsVal = extra.views ?? null;
+        let viewsVal = sanitizePlausibleViews(extra.views, {likes: extra.likes, shares: extra.shares});
         if (viewsVal == null && isReelOrVideo) {
-          viewsVal = await readReelViewsFromDom(page);
+          viewsVal = sanitizePlausibleViews(await readReelViewsFromDom(page, {minViews: extra.likes || 0}), {likes: extra.likes, shares: extra.shares});
         }
         return {
           selection: {link: resolvedLink, matchMethod: (isReelOrVideo ? 'reel-page-html:' : 'page-html:') + (extra.source || 'json')},
@@ -2672,9 +2676,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           logger?.info('互动采集页面解析补采失败', JSON.stringify({taskId: task.id, recordId: id, error: (logger?.clean || redact)(e?.message || String(e)).slice(0, 200)}));
         }
       }
-      // V8.1.89 / V8.1.91: 仅当当前页 URL 仍与目标帖文一致时，才补扫可见 DOM 观看量，防止误读其他 Reels。
+      // V8.1.89 / V8.1.91 / V8.1.94: 先剔除不合理的观看量（< 点赞数），仅当当前页 URL 仍与目标帖文一致时，补扫可见 DOM 观看量
+      if (metrics && metrics.views != null) {
+        const cleanViews = sanitizePlausibleViews(metrics.views, {likes: metrics.likes, shares: metrics.shares});
+        if (cleanViews !== metrics.views) metrics = {...metrics, views: cleanViews};
+      }
       if (metrics && metrics.views == null && samePost(original.link, pageUrlOf(page)) && /\/(?:reel|reels|videos?)\/|\/watch\b|[?&]v=\d/i.test(`${original.link || ''} ${pageUrlOf(page) || ''}`)) {
-        const domViews = await readReelViewsFromDom(page);
+        const domViews = sanitizePlausibleViews(await readReelViewsFromDom(page, {minViews: metrics.likes || 0}), {likes: metrics.likes, shares: metrics.shares});
         if (domViews != null) {
           metrics = {...metrics, views: domViews};
           logger?.info('互动采集 DOM 补采观看量', JSON.stringify({taskId: task.id, recordId: id, views: domViews}));
@@ -8731,8 +8739,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     return ok;
   }
 
-  // V8.1.79 / V8.1.91: 兜底从当前 Reels/视频可见主视图 DOM 提取播放/观看量（严格只读可见且位于当前视口内的主内容元素，绝不误读推荐视频）
-  async function readReelViewsFromDom(page) {
+  // V8.1.79 / V8.1.91 / V8.1.94: 兜底从当前 Reels/视频可见主视图 DOM 提取播放/观看量（严格剔除 < minViews 的推荐/小图标数字）
+  async function readReelViewsFromDom(page, { minViews = 0 } = {}) {
     if (!page || typeof page.evaluate !== 'function') return null;
     try {
       const labels = await page.evaluate(() => {
@@ -8756,14 +8764,21 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         return out;
       }).catch(() => []);
       if (!Array.isArray(labels) || !labels.length) return null;
-      const m = extractMetrics(labels);
-      return m.views != null ? m.views : null;
+      const floor = Math.max(0, Number(minViews) || 0);
+      const valid = [];
+      for (const lbl of labels) {
+        const m = extractMetrics([lbl]);
+        if (m.views != null && m.views >= floor) valid.push(m.views);
+      }
+      if (valid.length) return Math.max(...valid);
+      const all = extractMetrics(labels);
+      return (all.views != null && all.views >= floor) ? all.views : null;
     } catch {
       return null;
     }
   }
 
-  // V8.1.73 / V8.1.77 / V8.1.91: 改帖前现场读取当前帖文页的观看量/点赞/评论/分享快照（严格核对 URL 与帖文 ID 一致，绝不采集错帖）。
+  // V8.1.73 / V8.1.77 / V8.1.91 / V8.1.94: 改帖前现场读取当前帖文页的观看量/点赞/评论/分享快照（严格核对 URL、帖文 ID 及 views >= likes 物理底线）。
   async function readPostMetricsOnCurrentPage(page, link) {
     const curUrl = pageUrlOf(page);
     if (!samePost(link, curUrl)) return null;
@@ -8785,8 +8800,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         }
       } catch {}
     }
+    if (metrics && metrics.views != null) {
+      metrics.views = sanitizePlausibleViews(metrics.views, {likes: metrics.likes, shares: metrics.shares});
+    }
     if (metrics && metrics.views == null && /\/(?:reels?|videos?)\//i.test(String(link || '') + ' ' + curUrl)) {
-      const domViews = await readReelViewsFromDom(page);
+      const domViews = sanitizePlausibleViews(await readReelViewsFromDom(page, {minViews: metrics.likes || 0}), {likes: metrics.likes, shares: metrics.shares});
       if (domViews != null) metrics.views = domViews;
     }
     if (!metrics) return null;
@@ -9708,13 +9726,19 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                   targetRec.lastEditedAt = executedAt;
                 }
                 if (live && (live.likes != null || live.comments != null || live.shares != null || live.views != null)) {
+                  const nextLikes = live.likes ?? targetRec.likes ?? null;
+                  const nextComments = live.comments ?? targetRec.comments ?? null;
+                  const nextShares = live.shares ?? targetRec.shares ?? null;
+                  const freshViews = sanitizePlausibleViews(live.views, { likes: nextLikes, shares: nextShares });
+                  const prevValidViews = sanitizePlausibleViews(targetRec.views, { likes: nextLikes, shares: nextShares });
+                  const nextViews = freshViews != null ? freshViews : prevValidViews;
                   const snapEntry = {
                     captured: live.capturedAt || executedAt,
                     source: '改帖前现场采集',
-                    likes: live.likes ?? targetRec.likes ?? null,
-                    comments: live.comments ?? targetRec.comments ?? null,
-                    shares: live.shares ?? targetRec.shares ?? null,
-                    views: live.views ?? targetRec.views ?? null,
+                    likes: nextLikes,
+                    comments: nextComments,
+                    shares: nextShares,
+                    views: nextViews,
                   };
                   if (!Array.isArray(targetRec.history)) targetRec.history = [];
                   targetRec.history.push(snapEntry);
@@ -9722,7 +9746,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                   targetRec.likes = snapEntry.likes;
                   targetRec.comments = snapEntry.comments;
                   targetRec.shares = snapEntry.shares;
-                  if (snapEntry.views != null) targetRec.views = snapEntry.views;
+                  if (freshViews != null) targetRec.views = freshViews;
+                  else if (targetRec.views != null && prevValidViews == null) targetRec.views = null;
                   targetRec.captured = snapEntry.captured;
                 }
               }
@@ -9746,6 +9771,73 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             change(task, { status: 'failed', completed: 1, message: '改帖失败：' + errMsg });
           } finally {
             await step(task, page, editOk ? '改帖完成，正在自动关闭浏览器…' : '改帖结束，正在自动关闭浏览器…').catch(() => {});
+            await maybeClosePostEditBrowser(task).catch(() => {});
+          }
+        }
+      }
+      else if (task.type === 'pin-comment') {
+        const s0 = state();
+        const rec = (s0.records || []).find(r => r.id === task.recordId);
+        if (!rec || !rec.link) throw new UserActionError('发布记录不存在或缺少真实帖文链接。', 'failed');
+        const pageEntity = (s0.pages || []).find(p => p.id === rec.page) || { id: rec.page, name: rec.page };
+        const loginRes = await loginOne(task, task.accountId);
+        if (!loginRes.verified) {
+          const msg = loginRes.message || '账号尚未验证登录，无法自动置顶留言。';
+          store.update('置顶留言等待登录', s => {
+            const row = (s.records || []).find(r => r.id === rec.id);
+            if (row) { row.pinnedCommentText = task.commentText; row.pinnedCommentStatus = 'failed'; row.pinnedCommentError = msg; row.pinnedCommentAt = stamp(); }
+          });
+          change(task, { status: 'needs_user', completed: 1, message: msg });
+        } else {
+          const { context, page } = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'pin-comment' });
+          let pinOk = false;
+          try {
+            const pinRes = await commentAndPinOnPostInBrowser({
+              page,
+              context,
+              link: rec.link,
+              commentText: task.commentText,
+              pageEntity,
+              ensurePageIdentity,
+              isGroup: Boolean(rec.target && rec.target !== '@page'),
+              initialDelayMs: 0,
+              ai,
+              store,
+              settings: state().settings,
+              task,
+              step,
+              logger,
+              sleep,
+            });
+            const status = pinRes.pinned ? 'done' : (pinRes.commented ? 'commented_not_pinned' : 'failed');
+            pinOk = Boolean(pinRes.pinned || pinRes.commented);
+            store.update('更新帖文置顶留言结果', s => {
+              const row = (s.records || []).find(r => r.id === rec.id);
+              if (row) {
+                row.pinnedCommentText = task.commentText;
+                row.pinnedCommentStatus = status;
+                row.pinnedCommentError = pinRes.pinned ? '' : (pinRes.error || pinRes.message || '');
+                row.pinnedCommentAt = stamp();
+              }
+            });
+            if (pinOk) {
+              const lingerMs = 3000 + Math.floor(Math.random() * 2500);
+              await step(task, page, `置顶留言已提交，随机停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒后再关闭浏览器…`);
+              await sleep(lingerMs);
+              change(task, { status: 'succeeded', completed: 1, message: pinRes.message || (pinRes.pinned ? '已自动发表留言并置顶' : '已自动发表留言') });
+            } else {
+              change(task, { status: 'failed', completed: 1, message: pinRes.error || '自动置顶留言失败' });
+            }
+          } catch (pinErr) {
+            if (pinErr instanceof TaskCanceled) throw pinErr;
+            const errMsg = (pinErr && pinErr.userMessage ? String(pinErr.userMessage) : safeError(pinErr)).slice(0, 300);
+            store.update('记录置顶留言失败', s => {
+              const row = (s.records || []).find(r => r.id === rec.id);
+              if (row) { row.pinnedCommentText = task.commentText; row.pinnedCommentStatus = 'failed'; row.pinnedCommentError = errMsg; row.pinnedCommentAt = stamp(); }
+            });
+            change(task, { status: 'failed', completed: 1, message: '置顶留言失败：' + errMsg });
+          } finally {
+            await step(task, page, pinOk ? '置顶留言完成，正在自动关闭浏览器…' : '置顶留言结束，正在自动关闭浏览器…').catch(() => {});
             await maybeClosePostEditBrowser(task).catch(() => {});
           }
         }
@@ -9958,6 +10050,31 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       }
       const editSilent = typeof silent === 'boolean' ? silent : (s.settings?.editPostSilent === true);
       return submit('edit-post', aid, { editId: row.id, recordId: row.recordId, pageId: row.pageId, link: row.link, editSilent });
+    },
+    // V8.1.94: 从「发布记录与采集」一键立即为已发帖文补发置顶留言（无倒计时，直走手机端模拟发表并置顶）
+    pinCommentOnRecord(recordId, { commentText = '', accountId = '' } = {}) {
+      const s = state();
+      const rec = (s.records || []).find(r => r.id === String(recordId || '').trim());
+      if (!rec || !rec.link) throw new UserActionError('发布记录不存在或缺少真实帖文链接。');
+      const cleanComment = String(commentText || '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+      if (!cleanComment) throw new UserActionError('请输入要置顶的留言内容。');
+      const isHealthy = a => a && a.cooldown !== true && !['account_restricted', 'disabled', 'banned'].includes(String(a.status || ''));
+      let chosenId = String(accountId || '').trim();
+      if (!chosenId) {
+        const origAcc = rec.account ? (s.accounts || []).find(a => a.id === rec.account) : null;
+        if (isHealthy(origAcc)) chosenId = origAcc.id;
+      }
+      if (!chosenId) {
+        const ranked = rankHealthyAccountsForPage(rec.page, s);
+        const healthyRanked = ranked.find(isHealthy);
+        if (healthyRanked) chosenId = healthyRanked.id;
+      }
+      if (!chosenId) throw new UserActionError('该专页暂无可用的健康绑定账号，请先检查账号状态或在「专页与账号绑定」中添加账号。');
+      const a = account(chosenId);
+      if (!isHealthy(a)) {
+        throw new UserActionError(`账号“${a.name || a.id}”处于受限冷却期，无法执行置顶留言；请恢复账号或改选其他账号。`);
+      }
+      return submit('pin-comment', chosenId, { recordId: rec.id, pageId: rec.page, link: rec.link, commentText: cleanComment });
     },
     // V8.1.30 / V8.1.32: 个人号养号中心专用浏览器任务入口（自动跳过受限冷却期账号）
     nurtureAccount(id, options = {}) {

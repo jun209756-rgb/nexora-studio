@@ -30,7 +30,7 @@ const {
 
 test('V8.1.88 version, IPC whitelist, and SheetAutomation UI wiring', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.93');
+  assert.equal(pkg.version, '8.1.94');
 
   const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.cjs'), 'utf8');
   for (const ch of [

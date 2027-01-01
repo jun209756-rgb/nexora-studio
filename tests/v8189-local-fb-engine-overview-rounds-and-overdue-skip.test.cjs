@@ -49,9 +49,9 @@ const { defaultMusePoolState, normalizeMusePoolState } = require('../src/main/mu
 test('V8.1.89 版本号与 Muse 账号池默认下线回归校验', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.93');
-  assert.equal(lock.version, '8.1.93');
-  assert.equal(lock.packages[''].version, '8.1.93');
+  assert.equal(pkg.version, '8.1.94');
+  assert.equal(lock.version, '8.1.94');
+  assert.equal(lock.packages[''].version, '8.1.94');
 
   assert.equal(defaultMusePoolState().enabled, false);
   assert.equal(defaultMusePoolState().museAgentFirst, false);

@@ -849,6 +849,141 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
   );
 }
 
+export function RedPinIcon({ size = 14 }) {
+  return (
+    <svg
+      className="red-pin-ico"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M15.5 3.5L20.5 8.5L18.7 10.3L17.4 9.7L14 13.1L14.8 16.5L13.3 18L9.6 14.3L5 19L4 20L5 19L9.7 14.4L6 10.7L7.5 9.2L10.9 10L14.3 6.6L13.7 5.3L15.5 3.5Z"
+        fill="#dc2626"
+        stroke="#b91c1c"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+      <path d="M9.6 14.3L4 20" stroke="#991b1b" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+// V8.1.94: 发布记录页一键立即补发「置顶留言」弹窗（无倒计时，输入留言点确定直接走手机端模拟发表并置顶）
+export function PinCommentModal({ record, onClose }) {
+  const { state, perform, notify } = useMuse();
+  const linkedPost = useMemo(
+    () => (record?.post ? (state.posts || []).find(p => p.id === record.post) || null : null),
+    [record?.post, state.posts],
+  );
+  const [commentText, setCommentText] = useState(
+    () => String(record?.pinnedCommentText || linkedPost?.pinnedComment || ''),
+  );
+  const [accountId, setAccountId] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const pageObj = useMemo(
+    () => (state.pages || []).find(p => p.id === record?.page) || null,
+    [state.pages, record?.page],
+  );
+  const targetName = record?.target === '@page'
+    ? '专页主页'
+    : ((state.groups || []).find(g => g.id === record?.target)?.name || record?.target || '专页主页');
+
+  const selectableAccounts = useMemo(() => {
+    if (!record?.page) return [];
+    const boundIds = new Set(
+      (state.bindings || []).filter(b => String(b.page) === String(record.page)).map(b => b.account),
+    );
+    const list = (state.accounts || []).filter(a => boundIds.has(a.id));
+    return list.length ? list : (state.accounts || []);
+  }, [state.bindings, state.accounts, record?.page]);
+
+  async function submit() {
+    const clean = String(commentText || '').replace(/\r\n/g, '\n').trim();
+    if (!clean) {
+      notify('请输入要置顶的留言内容', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await perform('records:pin-comment', {
+        recordId: record.id,
+        commentText: clean,
+        accountId,
+      });
+      notify('已立即启动置顶留言：将自动通过手机端模拟发表并置顶到评论最上方');
+      onClose();
+    } catch (e) {
+      notify(e.message || '启动置顶留言失败', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="📌 立即补发置顶留言"
+      description="输入留言内容后点确定，软件立即打开已登录账号浏览器并通过手机端模拟发表评论并置顶到评论区最上方（无倒计时）。"
+      onClose={onClose}
+      footer={(
+        <>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+          <Button variant="primary" disabled={busy || !commentText.trim()} onClick={submit}>
+            <RedPinIcon size={14} /> {busy ? '正在启动…' : '确定并立即置顶留言'}
+          </Button>
+        </>
+      )}
+    >
+      <div className="stack" style={{ gap: 14 }}>
+        <div className="pe-target-card">
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <Avatar entity={pageObj} size={28} />
+            <strong>{pageObj?.name || record?.page}</strong>
+            <Badge>{targetName}</Badge>
+            {record?.pinnedCommentStatus === 'done' && <Badge tone="green">📌 此前已置顶过</Badge>}
+          </div>
+          <small className="muted break-all">{record?.link}</small>
+        </div>
+
+        <Field
+          label="置顶留言内容（支持多行、链接与表情）"
+          hint="点击确定后立即发表这条留言并自动置顶；不需要设置倒计时。"
+        >
+          <textarea
+            rows={5}
+            maxLength={4000}
+            autoFocus
+            value={commentText}
+            onChange={e => setCommentText(e.target.value)}
+            placeholder="例如：把你的导流链接、WhatsApp/Viber 群组链接或置顶引导文案写在这里…"
+          />
+          <div className="row" style={{ gap: 8, marginTop: 4 }}>
+            <small className="muted">当前字数：{commentText.length} / 4000</small>
+            <span className="spacer" />
+            {commentText && <Button variant="small ghost" onClick={() => setCommentText('')}>清空</Button>}
+          </div>
+        </Field>
+
+        {selectableAccounts.length > 0 && (
+          <Field label="执行账号（可选）" hint="默认自动选用该专页的健康绑定账号，以目标专页身份留评并置顶。">
+            <select value={accountId} onChange={e => setAccountId(e.target.value)}>
+              <option value="">自动选择专页健康绑定账号（推荐）</option>
+              {selectableAccounts.map(a => (
+                <option key={a.id} value={a.id}>
+                  {a.name || a.email || a.id}{(a.cooldown === true || a.status === 'account_restricted') ? '（受限冷却中）' : ''}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 export function RecordEditHistoryRow({ record, edits = [], colSpan = 12, onCollectOne, defaultHidden = false }) {
   if (!edits.length) return null;
   return (

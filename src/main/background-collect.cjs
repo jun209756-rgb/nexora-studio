@@ -69,7 +69,9 @@ function extractViewsFromObject(obj) {
     const m = raw.match(/(\d[\d,.\s]*[kKmMbB千万億亿]?)/);
     return m ? numberValue(m[1]) : null;
   };
-  return firstNonNull(
+  // V8.1.94: 同一 Reels/视频节点可能同时携带较小的 legacy video_view_count（如 3 秒/部分统计）与真实的 play_count / fb_reel_play_count；
+  // 在同节点所有播放/观看字段中取最大值，避免 firstNonNull 停在偏小的旧字段上！
+  const candidates = [
     numberValue(obj.play_count),
     numberValue(deepGet(obj, 'play_count', 'count')),
     numberValue(obj.fb_reel_play_count),
@@ -79,11 +81,11 @@ function extractViewsFromObject(obj) {
     numberValue(obj.video_play_count),
     numberValue(obj.total_play_count),
     numberValue(obj.play_count_reduced),
+    numberValue(obj.unified_play_count),
     numberValue(obj.video_view_count),
     numberValue(deepGet(obj, 'video_view_count', 'count')),
     numberValue(obj.video_view_count_reduced),
     numberValue(obj.view_count_reduced),
-    numberValue(obj.unified_play_count),
     numberValue(obj.view_count),
     numberValue(obj.views_count),
     numberValue(obj.playCount),
@@ -92,6 +94,7 @@ function extractViewsFromObject(obj) {
     parseTextViews(obj.video_view_count_text),
     parseTextViews(obj.views_text),
     numberValue(deepGet(obj, 'video', 'play_count')),
+    numberValue(deepGet(obj, 'video', 'fb_reel_play_count')),
     numberValue(deepGet(obj, 'video', 'video_view_count')),
     numberValue(deepGet(obj, 'video', 'play_count_reduced')),
     numberValue(deepGet(obj, 'video', 'video_view_count_reduced')),
@@ -105,15 +108,52 @@ function extractViewsFromObject(obj) {
     numberValue(deepGet(obj, 'short_form_video_context', 'playback_video', 'play_count')),
     numberValue(deepGet(obj, 'short_form_video_context', 'playback_video', 'video_view_count')),
     numberValue(deepGet(obj, 'creation_story', 'short_form_video_context', 'video', 'play_count')),
-    numberValue(deepGet(obj, 'creation_story', 'short_form_video_context', 'playback_video', 'play_count'))
-  );
+    numberValue(deepGet(obj, 'creation_story', 'short_form_video_context', 'playback_video', 'play_count')),
+  ].filter(v => v != null && Number.isFinite(v) && v >= 0);
+  if (!candidates.length) return null;
+  return Math.max(...candidates);
 }
-function extractViewsFromAncestors(ancestors) {
-  for (const node of (ancestors || []).slice(-6).reverse()) {
-    const v = extractViewsFromObject(node);
-    if (v != null) return v;
+
+// V8.1.94: 物理常识底线校验 —— Facebook 帖文/Reels 观看量绝不可能低于点赞数（每个点赞用户必然观看过该帖）；
+// 当候选用观看量 < 点赞数（或无点赞时 < 分享数）时，判定该观看量来源失真/错串，拒绝采用！
+function sanitizePlausibleViews(views, { likes = null, shares = null } = {}) {
+  const v = numberValue(views);
+  if (v == null) return null;
+  const l = numberValue(likes);
+  if (l != null && l > 0 && v < l) return null;
+  const sh = numberValue(shares);
+  if (l == null && sh != null && sh > 0 && v < sh) return null;
+  return v;
+}
+
+function hasOwnConflictingVideoId(obj, targetId) {
+  if (!targetId || !obj || typeof obj !== 'object') return false;
+  const ids = [
+    obj.video_id,
+    obj.videoID,
+    deepGet(obj, 'video', 'id'),
+    deepGet(obj, 'video', 'video_id'),
+    deepGet(obj, 'playback_video', 'id'),
+    deepGet(obj, 'short_form_video_context', 'video', 'id'),
+    deepGet(obj, 'short_form_video_context', 'playback_video', 'id'),
+  ];
+  if (obj.id != null && (obj.play_count != null || obj.video_view_count != null || obj.playable_url != null || obj.browser_native_sd_url != null || obj.browser_native_hd_url != null)) {
+    ids.push(obj.id);
   }
-  return null;
+  return ids.some(raw => {
+    const s = String(raw ?? '').trim();
+    return /^\d{6,}$/.test(s) && s !== targetId;
+  });
+}
+
+function extractViewsFromAncestors(ancestors, targetId = '') {
+  const found = [];
+  for (const node of (ancestors || []).slice(-6).reverse()) {
+    if (targetId && hasOwnConflictingVideoId(node, targetId)) continue;
+    const v = extractViewsFromObject(node);
+    if (v != null) found.push(v);
+  }
+  return found.length ? Math.max(...found) : null;
 }
 
 function parseFeedback(feedback) {
@@ -282,22 +322,24 @@ class FacebookHTMLParser {
     const postMatch = checkAncestorsForId(parents, this.targetId);
     const conflictingId = !postMatch && checkAncestorsForConflictingId(parents, this.targetId, this.kind);
     const postTime = locateTimestamp(parents);
-    const ancestorViews = extractViewsFromAncestors(parents);
+    const ownVideoConflict = hasOwnConflictingVideoId(obj, this.targetId);
+    const ancestorViews = ownVideoConflict ? null : extractViewsFromAncestors(parents, this.targetId);
     const renderer = obj.comet_ufi_summary_and_actions_renderer;
     if (renderer && typeof renderer === 'object' && renderer.feedback) {
       const m = parseFeedback(renderer.feedback);
       if (m.views == null && ancestorViews != null) m.views = ancestorViews;
-      this.add({...m, source: 'comet_ufi_json', path: path + '.comet_ufi_summary_and_actions_renderer', postMatch, conflictingId, postTime});
+      this.add({...m, source: 'comet_ufi_json', path: path + '.comet_ufi_summary_and_actions_renderer', postMatch: postMatch && !ownVideoConflict, conflictingId: conflictingId || ownVideoConflict, postTime});
     }
     const reelBtn = obj.fb_reel_react_button, fb = obj.feedback;
     if (reelBtn && typeof reelBtn === 'object' && fb && typeof fb === 'object') {
       const pf = parseFeedback(fb);
+      const reelViewsList = [extractViewsFromObject(reelBtn), extractViewsFromObject(deepGet(reelBtn, 'story')), pf.views, ancestorViews].filter(v => v != null);
       this.add({
         likes: firstNonNull(numberValue(deepGet(reelBtn, 'story', 'feedback', 'unified_reactors', 'count')), numberValue(deepGet(reelBtn, 'story', 'feedback', 'reaction_count', 'count')), pf.likes),
         comments: firstNonNull(numberValue(fb.total_comment_count), pf.comments),
         shares: firstNonNull(numberValue(fb.share_count_reduced), pf.shares),
-        views: firstNonNull(extractViewsFromObject(reelBtn), extractViewsFromObject(deepGet(reelBtn, 'story')), pf.views, ancestorViews),
-        source: 'FBReels_json', path, postMatch, conflictingId, postTime,
+        views: reelViewsList.length ? Math.max(...reelViewsList) : null,
+        source: 'FBReels_json', path, postMatch: postMatch && !ownVideoConflict, conflictingId: conflictingId || ownVideoConflict, postTime,
       });
     }
     const ur = obj.ufi_renderer;
@@ -307,16 +349,16 @@ class FacebookHTMLParser {
         const m = parseFeedback(inner);
         m.comments = firstNonNull(numberValue(deepGet(outer, 'total_comment_count')), m.comments);
         if (m.views == null) m.views = firstNonNull(extractViewsFromObject(outer), ancestorViews);
-        this.add({...m, source: 'ufi_renderer_json', path, postMatch, conflictingId, postTime});
+        this.add({...m, source: 'ufi_renderer_json', path, postMatch: postMatch && !ownVideoConflict, conflictingId: conflictingId || ownVideoConflict, postTime});
       }
     }
     if ((obj.reaction_count && typeof obj.reaction_count === 'object') || (obj.unified_reactors && typeof obj.unified_reactors === 'object') || (obj.share_count && typeof obj.share_count === 'object' && obj.comment_rendering_instance && typeof obj.comment_rendering_instance === 'object')) {
       const m = parseFeedback(obj);
       if (m.views == null && ancestorViews != null) m.views = ancestorViews;
-      this.add({...m, source: 'raw_feedback_json', path, postMatch, conflictingId, postTime});
+      this.add({...m, source: 'raw_feedback_json', path, postMatch: postMatch && !ownVideoConflict, conflictingId: conflictingId || ownVideoConflict, postTime});
     }
-    const directViews = extractViewsFromObject(obj);
-    if (directViews != null && postMatch) {
+    const directViews = ownVideoConflict ? null : extractViewsFromObject(obj);
+    if (directViews != null && postMatch && !conflictingId && !/comment_list|comment_replies|recommended|related|next_video|audio_attribution/i.test(path)) {
       if (!Array.isArray(this.viewCandidates)) this.viewCandidates = [];
       this.viewCandidates.push({views: directViews, postMatch: true, source: 'video_views_json', path});
     }
@@ -369,7 +411,15 @@ class FacebookHTMLParser {
         if (postTime == null || winner.matched || this.kind === 'REELS' || this.kind === 'VIDEO') { postTime = winner.timestamp; timeSource = winner.source; }
       }
     }
-    return {likes: chosen.likes, comments: chosen.comments, shares: chosen.shares, views: chosen.views ?? null, postTime: formatTimestamp(postTime), timeSource, source: chosen.source, matchedId: chosen.postMatch, type: this.kind, candidateCount: this.candidates.length, jsonScripts: this.scriptCount};
+    const plausibleMatchedViews = [
+      chosen.views,
+      ...(this.viewCandidates || []).map(v => v.views),
+      ...this.candidates.filter(c => c.postMatch && c.views != null).map(c => c.views),
+    ]
+      .map(v => sanitizePlausibleViews(v, { likes: chosen.likes, shares: chosen.shares }))
+      .filter(v => v != null);
+    const resolvedViews = plausibleMatchedViews.length ? Math.max(...plausibleMatchedViews) : null;
+    return {likes: chosen.likes, comments: chosen.comments, shares: chosen.shares, views: resolvedViews, postTime: formatTimestamp(postTime), timeSource, source: chosen.source, matchedId: chosen.postMatch, type: this.kind, candidateCount: this.candidates.length, jsonScripts: this.scriptCount};
   }
   walkHtml(html) {
     const scripts = [];
@@ -378,7 +428,7 @@ class FacebookHTMLParser {
     while ((m = re.exec(String(html || '')))) scripts.push(m[1]);
     this.scriptCount = scripts.length;
     for (const raw of scripts) {
-      if (!/(comet_ufi_summary_and_actions_renderer|fb_reel_react_button|share_count_reduced|reaction_count|unified_reactors|ufi_renderer|creation_time|publish_time|play_count|video_view_count|reel_play_count|video_play_count|playCount|viewCount|views_count)/.test(raw)) continue;
+      if (!/(comet_ufi_summary_and_actions_renderer|fb_reel_react_button|share_count_reduced|reaction_count|unified_reactors|ufi_renderer|creation_time|publish_time|play_count|video_view_count|view_count|views_text|reel_play_count|video_play_count|playCount|viewCount|views_count)/.test(raw)) continue;
       let data = null;
       try { data = JSON.parse(raw); } catch { continue; }
       if (data != null) this.walkJson(data, 'json');
@@ -401,10 +451,14 @@ class FacebookHTMLParser {
 function extractPartialMetrics(html, url) {
   const parser = new FacebookHTMLParser(url || '');
   try { parser.walkHtml(html); } catch { /* best-effort */ }
-  const matchedViews = (() => {
-    const vals = [...new Set([...(parser.viewCandidates || []).map(v => v.views), ...parser.candidates.filter(c => c.postMatch && c.views != null).map(c => c.views)].filter(v => v != null))];
-    return vals.length === 1 ? vals[0] : (vals.length > 1 ? Math.max(...vals) : null);
-  })();
+  const allMatchedViews = [...new Set([...(parser.viewCandidates || []).map(v => v.views), ...parser.candidates.filter(c => c.postMatch && c.views != null).map(c => c.views)].filter(v => v != null))];
+  const pickPlausibleViews = (likesVal, sharesVal, extraCandidates = []) => {
+    const list = [...allMatchedViews, ...extraCandidates]
+      .map(v => sanitizePlausibleViews(v, { likes: likesVal, shares: sharesVal }))
+      .filter(v => v != null);
+    return list.length ? Math.max(...list) : null;
+  };
+  const matchedViews = allMatchedViews.length ? Math.max(...allMatchedViews) : null;
   const empty = {likes: null, comments: null, shares: null, views: null, matchedId: false, conflictingId: false, unambiguous: false, source: '', candidateCount: parser.candidates.length};
   const isComplete = c => c.likes != null && c.comments != null && c.shares != null;
   const score = c => [c.likes, c.comments, c.shares].filter(v => v != null).length * 15 + (c.postMatch ? 200 : 0) + (c.source === 'FBReels_json' ? 40 : c.source === 'comet_ufi_json' ? 30 : c.source === 'ufi_renderer_json' ? 25 : 7) + (c.postTime != null ? 3 : 0) - (/attached_story|comment_list|comment_replies|feedbackcomment/i.test(c.path || '') ? 200 : 0);
@@ -413,9 +467,9 @@ function extractPartialMetrics(html, url) {
     const completeMatched = allMatched.filter(isComplete);
     const pool = (completeMatched.length ? completeMatched : allMatched).slice().sort((x, y) => score(y) - score(x));
     const best = pool[0];
-    let likes = best.likes ?? null, comments = best.comments ?? null, shares = best.shares ?? null, views = best.views ?? matchedViews ?? null;
+    let likes = best.likes ?? null, comments = best.comments ?? null, shares = best.shares ?? null;
     // Same postId may split counts across sibling JSON fragments; fill only null fields without conflict.
-    if (likes == null || comments == null || shares == null || views == null) {
+    if (likes == null || comments == null || shares == null) {
       const others = allMatched.slice().sort((x, y) => score(y) - score(x));
       const fillField = key => {
         const vals = [...new Set(others.map(c => c[key]).filter(v => v != null))];
@@ -424,8 +478,9 @@ function extractPartialMetrics(html, url) {
       if (likes == null) likes = fillField('likes');
       if (comments == null) comments = fillField('comments');
       if (shares == null) shares = fillField('shares');
-      if (views == null) views = fillField('views');
     }
+    // V8.1.94: 结合已确定的 likes/shares 严格剔除 views < likes 的错串/失真观看量，再取最大值
+    const views = pickPlausibleViews(likes, shares, [best.views]);
     return {likes, comments, shares, views, matchedId: true, conflictingId: false, unambiguous: true, source: best.source || '', candidateCount: parser.candidates.length};
   }
   const anyConflicting = parser.candidates.some(c => c.conflictingId);
@@ -441,8 +496,8 @@ function extractPartialMetrics(html, url) {
   if (anyConflicting) return {...empty, conflictingId: true};
   const best = pool.slice().sort((x, y) => score(y) - score(x))[0];
   if (!best) return empty;
-  const views = best.views ?? matchedViews ?? null;
+  const views = pickPlausibleViews(best.likes, best.shares, pool.map(c => c.views));
   return {likes: best.likes ?? null, comments: best.comments ?? null, shares: best.shares ?? null, views, matchedId: false, conflictingId: false, unambiguous: true, source: best.source || '', candidateCount: parser.candidates.length};
 }
 
-module.exports = {extractPartialMetrics, inCollectRange, FacebookHTMLParser, postIdFromUrl, guessType, validatePostUrl};
+module.exports = {extractPartialMetrics, sanitizePlausibleViews, inCollectRange, FacebookHTMLParser, postIdFromUrl, guessType, validatePostUrl};

@@ -25,7 +25,7 @@ const {
 } = require(path.join(ROOT, 'src/main/browser-muse-agent.cjs'));
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.93');
+  assert.equal(pkg.version, '8.1.94');
 });
 
 test('V8.1.88 彻底根治 TARGET_TEXT 占位符被写入 Facebook 正文（含 Markdown 剥离下划线与硬锁定）', async t => {
