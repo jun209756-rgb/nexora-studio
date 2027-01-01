@@ -10,6 +10,126 @@ const STATUS_META = {
   error: { label: '连接异常', tone: 'red' },
 };
 
+function explainCallLogForUser(log) {
+  const ok = log.ok === true;
+  const code = String(log.code || '').toLowerCase();
+  const action = String(log.action || '').toLowerCase();
+  const summary = String(log.summary || '').trim();
+  const reply = String(log.replyPreview || '').trim();
+  const diag = String(log.diagnostic || '').trim();
+  const combined = `${summary} ${reply} ${diag}`;
+
+  if (ok) {
+    const labelMap = {
+      click: '点击按钮',
+      type: '填写正文',
+      key: '键盘操作',
+      scroll: '滚动页面',
+      wait: '智能等待',
+      done: '自主完成',
+      test: '测试通过',
+      growth: '分析完成',
+      ask: 'AI 决策成功',
+    };
+    return {
+      tone: 'green',
+      badge: labelMap[action] || '成功',
+      whatDid: summary || '已成功完成本次操作',
+      cause: '',
+      solution: '',
+    };
+  }
+
+  if (/中文原因|prompt-echo-placeholder/.test(combined)) {
+    return {
+      tone: 'orange',
+      badge: '旧版模板误读',
+      whatDid: '',
+      cause: '旧版本误把发给 Muse 的提示词示例当成了回复，还没等 Muse 回答就提前结束了。',
+      solution: 'V8.1.86 已彻底修复；点击右上角「清空日志」，然后对上方 Muse 账号点一次「测试」或重新执行改帖即可。',
+    };
+  }
+  if (code === 'needs_login' || /未登录|已失效|重新打开登录|登录已过期/.test(combined)) {
+    return {
+      tone: 'red',
+      badge: '需要重新登录',
+      whatDid: '',
+      cause: '该 Muse 账号会话已退出，当前停在登录页，无法收发指令。',
+      solution: '点击上方列表该账号右侧的「打开登录」，在弹窗完成登录并关掉弹窗后，再点「测试」。',
+    };
+  }
+  if (code === 'timeout' || /超时|timeout/i.test(combined)) {
+    return {
+      tone: 'red',
+      badge: '等待回复超时',
+      whatDid: '',
+      cause: '指令发出后在限定时间内未收到 Muse 回复（可能是网络波动、Muse 页面卡在加载或出现安全验证）。',
+      solution: '点该账号的「查看窗口」看是否卡在加载/验证；可勾选上方「调用时显示 Muse 窗口」观察一次，或添加备用 Muse 账号自动轮换。',
+    };
+  }
+  if (code === 'send_not_submitted' || /未能将指令提交|输入框未清空/.test(combined)) {
+    return {
+      tone: 'red',
+      badge: '发送未提交',
+      whatDid: '',
+      cause: '指令已写入 Muse 输入框，但页面的「发送」按钮未点亮或被遮罩挡住，消息没有发出。',
+      solution: '点「查看窗口」关闭页面上的欢迎提示/遮罩，确认底部进入正常对话页后再点「测试」。',
+    };
+  }
+  if (code === 'input_failed' || /未能将指令填入|未定位.*对话框/.test(combined)) {
+    return {
+      tone: 'red',
+      badge: '未找到输入框',
+      whatDid: '',
+      cause: '打开 Muse 网页后没找到聊天输入框（页面可能还在加载或停在引导页）。',
+      solution: '点「查看窗口」确认页面已进入主聊天界面，再点「测试」验证连通。',
+    };
+  }
+  if (code === 'rate_limit' || /频率限制|限流|冷却|too many requests/i.test(combined)) {
+    return {
+      tone: 'orange',
+      badge: '官方临时限流',
+      whatDid: '',
+      cause: '该 Muse 账号短时间调用次数较多，触发了 Muse 官方临时限流。',
+      solution: '无需操作，已自动冷却 3 分钟后恢复；批量任务多时建议添加 2~3 个免费 Muse 账号自动轮询。',
+    };
+  }
+  if (code === 'blocked' || action === 'blocked' || /blocked-comment-box|安全红线|拦截/.test(combined)) {
+    return {
+      tone: 'orange',
+      badge: '安全拦截保护',
+      whatDid: '',
+      cause: summary || '已阻止误点底部评论框、删除或速推等错误/高风险按钮。',
+      solution: '这是安全保护在正常工作，无需手动处理，软件会自动附带页面截图继续识别正确按钮。',
+    };
+  }
+  if (code === 'rejected' || /校验未通过|invalid-json|missing-valid-mark/.test(combined)) {
+    return {
+      tone: 'orange',
+      badge: '自动截图重试',
+      whatDid: '',
+      cause: summary || '本步回复不是标准按钮指令或目标按钮当时为灰色禁用态。',
+      solution: '软件会自动补发页面截图让 Muse 看图重试，必要时自动切换内置引擎无缝兜底。',
+    };
+  }
+  if (code === 'stuck' || action === 'stuck' || /受阻|无法继续/.test(combined)) {
+    return {
+      tone: 'red',
+      badge: '页面缺少入口',
+      whatDid: '',
+      cause: summary || 'Muse 查看当前 Facebook 画面后，未找到可点击的编辑/保存入口（可能当前 FB 账号未切到发帖专页或无编辑权限）。',
+      solution: '核对执行改帖的 FB 账号是否拥有该专页/小组的编辑权限；软件同时会自动走内置多语言与成效分析路线继续改帖。',
+    };
+  }
+  return {
+    tone: 'red',
+    badge: '调用异常',
+    whatDid: '',
+    cause: summary || '本次调用 Muse 时发生异常。',
+    solution: '点上方该账号的「查看窗口」确认 Muse 页面正常后再点「测试」；软件已自动启用内置引擎兜底。',
+  };
+}
+
 function MuseAccountModal({ account = null, nextIndex = 1, onClose }) {
   const { perform, notify } = useMuse();
   const isEdit = Boolean(account?.id);
@@ -638,19 +758,18 @@ export function MusePoolView() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th style={{ width: 126 }}>时间</th>
-                  <th style={{ width: 145 }}>调用账号 / 引擎</th>
-                  <th style={{ width: 210 }}>任务场景与目标</th>
-                  <th>AI 做了什么（动作、回复与诊断）</th>
-                  <th style={{ width: 118, textAlign: 'right' }}>结果 / 耗时</th>
+                  <th style={{ width: 120 }}>时间</th>
+                  <th style={{ width: 140 }}>调用账号 / 引擎</th>
+                  <th style={{ width: 205 }}>任务场景与目标</th>
+                  <th>执行详情（操作了什么 / 失败原因与解决办法）</th>
+                  <th style={{ width: 122, textAlign: 'right' }}>结果 / 耗时</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredLogs.map(log => {
-                  const isBlocked = log.code === 'blocked' || log.action === 'blocked';
-                  const statusTone = log.ok ? 'green' : (isBlocked ? 'orange' : 'red');
-                  const statusLabel = log.ok ? '成功' : (isBlocked ? '安全拦截' : (log.code === 'timeout' ? '回复超时' : log.code === 'send_not_submitted' ? '发送未提交' : '失败'));
+                  const exp = explainCallLogForUser(log);
                   const shortPath = log.pageUrl ? log.pageUrl.replace(/^https?:\/\/(?:www\.)?facebook\.com/i, '') : '';
+                  const hasTech = Boolean((log.replyPreview && log.replyPreview !== log.summary) || log.diagnostic);
                   return (
                     <tr key={log.id} className={!log.ok ? 'mp-log-row-fail' : ''}>
                       <td><small className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{formatLogTime(log.at)}</small></td>
@@ -668,19 +787,40 @@ export function MusePoolView() {
                         </div>
                       </td>
                       <td>
-                        <div className="stack" style={{ gap: 3 }}>
-                          <span style={{ fontSize: 12.5 }}>{log.summary || '—'}</span>
-                          {log.replyPreview && log.replyPreview !== log.summary && (
-                            <small className="muted clamp2" title={log.replyPreview}>回复：{log.replyPreview}</small>
+                        <div className="stack" style={{ gap: 4 }}>
+                          {log.ok ? (
+                            <div className="mp-log-what">
+                              <strong>操作：</strong>{exp.whatDid}
+                            </div>
+                          ) : (
+                            <>
+                              <div className="mp-log-cause">
+                                <strong>失败原因：</strong>{exp.cause}
+                              </div>
+                              {exp.solution && (
+                                <div className="mp-log-solution">
+                                  <span>💡</span>
+                                  <div><strong>解决办法：</strong>{exp.solution}</div>
+                                </div>
+                              )}
+                            </>
                           )}
-                          {log.diagnostic && (
-                            <div className="mp-log-diag" title={log.diagnostic}>诊断：{log.diagnostic}</div>
+                          {hasTech && (
+                            <details className="mp-log-tech">
+                              <summary>查看技术详情</summary>
+                              {log.replyPreview && log.replyPreview !== log.summary && (
+                                <div className="mp-log-diag">原始回复：{log.replyPreview}</div>
+                              )}
+                              {log.diagnostic && (
+                                <div className="mp-log-diag">诊断参数：{log.diagnostic}</div>
+                              )}
+                            </details>
                           )}
                         </div>
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <div className="stack" style={{ gap: 3, alignItems: 'flex-end' }}>
-                          <Badge tone={statusTone}>{statusLabel}</Badge>
+                          <Badge tone={exp.tone}>{exp.badge}</Badge>
                           <small className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
                             {log.latencyMs > 0 ? `${(log.latencyMs / 1000).toFixed(1)}s` : '--'}
                           </small>

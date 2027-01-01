@@ -1272,6 +1272,11 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .mp-alert-info{background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af}
 .mp-log-diag{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:#64748b;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:3px 7px;margin-top:4px;word-break:break-all}
 .mp-log-row-fail td{background:#fff8f8}
+.mp-log-what{font-size:12.5px;color:#0f172a;line-height:1.5}
+.mp-log-cause{font-size:12.5px;color:#991b1b;line-height:1.5}
+.mp-log-solution{display:flex;align-items:flex-start;gap:5px;padding:5px 8px;border-radius:7px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12px;line-height:1.45}
+.mp-log-tech{margin-top:2px;font-size:11.5px;color:#64748b}
+.mp-log-tech summary{cursor:pointer;user-select:none}
 .ae-console{border-color:#dbeafe;background:linear-gradient(180deg,#fafcff,#ffffff)}
 .ae-console-icon{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;display:flex;align-items:center;justify-content:center;flex:none}
 .ae-panel-body{margin-top:14px;padding-top:14px;border-top:1px solid var(--border,#e5e7eb);display:flex;flex-direction:column;gap:14px}

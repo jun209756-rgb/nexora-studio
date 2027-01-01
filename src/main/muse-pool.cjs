@@ -187,6 +187,137 @@ function pickReplyJsonFromText(rawText, excludeSet = null, { ignoreTemplates = t
   return '';
 }
 
+function explainMuseCallLog(raw = {}) {
+  const log = raw && typeof raw === 'object' ? raw : {};
+  const ok = log.ok === true;
+  const code = String(log.code || '').toLowerCase();
+  const action = String(log.action || '').toLowerCase();
+  const summary = String(log.summary || '').trim();
+  const reply = String(log.replyPreview || '').trim();
+  const diag = String(log.diagnostic || '').trim();
+  const combined = `${summary} ${reply} ${diag}`;
+
+  if (ok) {
+    const actionLabelMap = {
+      click: '🖱️ 浏览器点击成功',
+      type: '⌨️ 填写正文成功',
+      key: '⌨️ 发送按键成功',
+      scroll: '↕️ 滚动页面寻找控件',
+      wait: '⏳ 智能等待页面加载',
+      done: '🎉 AI 自主完成任务',
+      test: '✅ 连通性测试通过',
+      growth: '📊 AI 内容增长分析完成',
+      ask: '🤖 Muse 分析并给出操作决策',
+    };
+    return {
+      ok: true,
+      badge: actionLabelMap[action] || '✅ 执行成功',
+      whatDid: summary || '已成功完成本次 AI 辅助操作',
+      cause: '',
+      solution: '',
+    };
+  }
+
+  // 失败 / 拦截场景：统一给出通俗中文「失败原因」+「解决办法」
+  if (/中文原因|prompt-echo-placeholder/.test(combined)) {
+    return {
+      ok: false,
+      badge: '旧版误读模板',
+      whatDid: '',
+      cause: '旧版本误把发给 Muse 的提示词示例当成了回复，还没等到 Muse 真正开口就提前结束了。',
+      solution: 'V8.1.86 已彻底修复此问题；点击右上角「清空日志」，然后对上方 Muse 账号点一次「测试」或重新改帖即可恢复正常。',
+    };
+  }
+  if (code === 'needs_login' || /未登录|已失效|重新打开登录|登录已过期/.test(combined)) {
+    return {
+      ok: false,
+      badge: '需要重新登录',
+      whatDid: '',
+      cause: '该 Muse 账号当前的网页会话已退出登录，停留在登录页面，暂时无法收发指令。',
+      solution: '点击上方账号列表右侧的「打开登录」，在弹窗中登录你的 Muse 账号，登录完关掉弹窗后再点「测试」确认就绪。',
+    };
+  }
+  if (code === 'timeout' || /超时|timeout/i.test(combined)) {
+    return {
+      ok: false,
+      badge: '等待回复超时',
+      whatDid: '',
+      cause: '指令发出后在限定时间内未收到 Muse 的完整回复（可能是网络波动、Muse 正在加载或弹出了安全校验）。',
+      solution: '点击该账号右侧「查看窗口」看 Muse 页面是否卡在验证/加载；可勾选上方「调用时显示 Muse 窗口」观察一次，或添加第 2 个 Muse 账号自动轮换分摊。',
+    };
+  }
+  if (code === 'send_not_submitted' || /未能将指令提交|输入框未清空/.test(combined)) {
+    return {
+      ok: false,
+      badge: '发送按钮未触发',
+      whatDid: '',
+      cause: '软件已把指令写进 Muse 输入框，但页面的「发送」按钮未点亮或被弹窗挡住，消息没有真正发出去。',
+      solution: '点该账号的「查看窗口」，关闭页面上的欢迎提示/遮罩并确认输入框下方有可点的发送按钮，再点「测试」验证。',
+    };
+  }
+  if (code === 'input_failed' || /未能将指令填入|未定位.*对话框/.test(combined)) {
+    return {
+      ok: false,
+      badge: '未找到对话输入框',
+      whatDid: '',
+      cause: '打开 Muse 网页后没找到聊天输入框（页面可能还在加载、停在引导页或跳转回了登录页）。',
+      solution: '点该账号右侧「查看窗口」手动进入 Muse 主聊天页面，确认底部出现对话框后关闭窗口，再点「测试」。',
+    };
+  }
+  if (code === 'rate_limit' || /频率限制|限流|冷却|too many requests/i.test(combined)) {
+    return {
+      ok: false,
+      badge: '触发官方限流',
+      whatDid: '',
+      cause: '该 Muse 账号短时间内调用次数较多，触发了 Muse 官方临时频率限制。',
+      solution: '无需手动处理，系统已自动将该账号冷却 3 分钟；若批量任务多，建议再添加 1~2 个免费 Muse 账号自动轮询。',
+    };
+  }
+  if (code === 'region_blocked' || /暂不可访问/.test(combined)) {
+    return {
+      ok: false,
+      badge: '网络无法访问',
+      whatDid: '',
+      cause: '当前网络环境下无法正常打开 Muse 官网页面。',
+      solution: '检查本机网络连接，或点击该账号右侧「编辑」为它配置独立可用代理，再点「测试」。',
+    };
+  }
+  if (code === 'blocked' || action === 'blocked' || /blocked-comment-box|安全红线|拦截/.test(combined)) {
+    return {
+      ok: false,
+      badge: '安全红线已拦截',
+      whatDid: '',
+      cause: summary || 'AI 选中了高风险或错误控件（例如底部评论框、删除、速推或退出按钮），已被本地安全保护拦下。',
+      solution: '这是安全护栏在正常保护你的账号与帖文，无需人工干预；软件会自动附带页面截图重新识别正确按钮。',
+    };
+  }
+  if (code === 'rejected' || /校验未通过|invalid-json|missing-valid-mark/.test(combined)) {
+    return {
+      ok: false,
+      badge: '指令格式重试',
+      whatDid: '',
+      cause: summary || 'Muse 本步返回的文字不是标准按钮编号指令，或目标按钮当时处于禁用状态。',
+      solution: '软件会自动补拍当前画面截图让 Muse 重新看图决策；若连续失败，会自动切换到内置多语言引擎无缝完成任务。',
+    };
+  }
+  if (code === 'stuck' || action === 'stuck' || /受阻|无法继续/.test(combined)) {
+    return {
+      ok: false,
+      badge: '页面缺少操作入口',
+      whatDid: '',
+      cause: summary || 'Muse 查看当前 Facebook 画面后，未找到可点击的「编辑帖子 / 保存」入口（常见原因：当前 FB 账号未切到发帖专页、无小组编辑权限或帖子已删）。',
+      solution: '核对执行任务的 FB 账号是否拥有该专页/小组的编辑权限；同时软件会自动启用内置多语言/成效分析路线兜底重试。',
+    };
+  }
+  return {
+    ok: false,
+    badge: '调用异常',
+    whatDid: '',
+    cause: summary || '本次调用 Muse 时出现未预期的异常。',
+    solution: '请点击该账号的「查看窗口」确认 Muse 页面状态正常，再点「测试」排查；软件在 AI 异常时会自动走内置引擎兜底，不影响正常发帖改帖。',
+  };
+}
+
 function normalizeMuseCallLog(raw = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const latency = Number(r.latencyMs);
@@ -868,7 +999,7 @@ function createMusePoolService({
         attachedImg,
         beforeBlocks,
         beforeBodyLen: beforeBody.length,
-        beforeBodyTail: beforeBody.slice(-1600),
+        beforeBodyTail: beforeBody.slice(-8000),
       };
     })(${JSON.stringify({ imageBase64: imageBase64 || '', mimeType })})`, true);
 
@@ -1243,18 +1374,25 @@ function createMusePoolService({
 
   function summarizeMuseReply(text, expectJson) {
     const raw = String(text || '').trim();
-    if (!raw) return '返回内容为空';
+    if (!raw) return 'Muse 返回内容为空';
     if (expectJson) {
       const hit = pickReplyJsonFromText(raw) || raw;
       try {
         const obj = JSON.parse(hit);
         if (obj && typeof obj === 'object') {
-          const act = String(obj.action || '').trim();
+          const act = String(obj.action || '').trim().toLowerCase();
           const mark = obj.markId ?? obj.mark_id ?? obj.id;
           const rsn = String(obj.reason || '').trim();
-          if (act) return `Muse 决策：${act}${mark ? ` (#${mark})` : ''}${rsn ? ` · ${rsn}` : ''}`.slice(0, 160);
-          if (obj.ok === true) return '连通性校验返回 {"ok":true}';
-          if (obj.found === true) return `命中目标${mark ? ` (#${mark})` : ''}${rsn ? ` · ${rsn}` : ''}`.slice(0, 160);
+          if (act === 'click') return `分析页面后决定点击第 #${mark || '?'} 号控件${rsn ? `（${rsn}）` : ''}`.slice(0, 160);
+          if (act === 'type') return `定位到正文编辑框（#${mark || '?'}），准备填写新文案${rsn ? `（${rsn}）` : ''}`.slice(0, 160);
+          if (act === 'key') return `决定按下键盘「${obj.key || 'Escape'}」${rsn ? `（${rsn}）` : ''}`.slice(0, 160);
+          if (act === 'scroll') return `决定滚动页面继续寻找目标按钮${rsn ? `（${rsn}）` : ''}`.slice(0, 160);
+          if (act === 'wait') return `判断页面仍在加载，先等待片刻${rsn ? `（${rsn}）` : ''}`.slice(0, 160);
+          if (act === 'done') return `确认页面操作已全部完成${rsn ? `（${rsn}）` : ''}`.slice(0, 160);
+          if (act === 'stuck' || act === 'fail') return `查看页面后判断当前受阻${rsn ? `：${rsn}` : ''}`.slice(0, 160);
+          if (act) return `Muse 给出操作指令：${act}${mark ? ` (#${mark})` : ''}${rsn ? ` · ${rsn}` : ''}`.slice(0, 160);
+          if (obj.ok === true) return '连通性校验通过，Muse 网页收发正常';
+          if (obj.found === true) return `成功定位目标按钮${mark ? `（#${mark}）` : ''}${rsn ? `（${rsn}）` : ''}`.slice(0, 160);
         }
       } catch {}
     }
@@ -1542,6 +1680,7 @@ module.exports = {
   extractBalancedJsonObjects,
   isTemplateEchoJson,
   pickReplyJsonFromText,
+  explainMuseCallLog,
   normalizeMuseCallLog,
   normalizeMuseAccount,
   defaultMusePoolState,

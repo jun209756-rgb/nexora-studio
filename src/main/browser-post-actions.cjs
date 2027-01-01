@@ -147,8 +147,12 @@ async function clickVisibleButtonMatching(page, patternSources, { scopeSelector 
             }
             continue;
           }
-          el.scrollIntoView({ block: 'center', behavior: 'instant' });
+          el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
           const r = el.getBoundingClientRect();
+          try {
+            el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+            el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+          } catch {}
           el.click();
           return { clicked: true, text: label, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
         }
@@ -440,6 +444,9 @@ async function openPostActionMenu(page, { isReel = false, skipIndex = 0 } = {}) 
       else if (matchedPost) score += 100;
       else score += 50;
       if (hasMenuPopup) score += 20;
+      // V8.1.86: 小组帖详情弹窗（如「XXX 的帖子」）打开时，优先点弹窗内部的「…」菜单，绝不点到背景动态流里的其它帖文！
+      const inPostDialog = Boolean(b.closest('[role="dialog"]'));
+      if (inPostDialog) score += 90;
       if (isReel && r.left > window.innerWidth * 0.45 && r.width <= 72 && r.height <= 72) score += 25;
       if (!isReel) score -= Math.min(35, Math.round(r.top / 45));
       scored.push({ el: b, score, aria: label || 'menu-icon', bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) });
@@ -508,6 +515,10 @@ async function clickEditInPostMenu(page) {
   }, { exactSrc: EDIT_POST_MENU_RE.source, looseSrc: EDIT_POST_LOOSE_RE.source }).catch(() => ({ menuOpen: false, clicked: false, items: [] }));
 }
 
+const NON_POST_EDITOR_RE = /搜索|搜尋|search|评论|評論|留言|回复|回覆|回应|回應|comment|reply|answer|komentar|комментар|respuesta|répondre|kommentieren|コメント|댓글|以.{1,48}的身份/i;
+const EDIT_DIALOG_HEADING_RE = /编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑\s*reels?|編輯\s*reels?|编辑视频|編輯影片|编辑说明|编辑描述|edit post|edit reels?|edit video|редактировать|izmeni|uredi|editar|modifier|bearbeiten/i;
+const POST_VIEW_DIALOG_HEADING_RE = /(?:的帖子|的貼文|的贴文|'s post|’s post|的动态|的動態)\s*$/i;
+
 async function locateEditDialogEditor(page) {
   const curUrl = String(page.url?.() || '');
   const isPostEditPage = /\/post\/edit\b/i.test(curUrl);
@@ -517,13 +528,83 @@ async function locateEditDialogEditor(page) {
   for (let i = dCount - 1; i >= 0; i--) {
     const dialog = dialogs.nth(i);
     if (!(await dialog.isVisible().catch(() => false))) continue;
+
+    // V8.1.86: 严防把小组帖详情弹窗（如「XXX 的帖子」）误当成「编辑帖子」弹窗！
+    // 只有含「编辑帖子」标题或含「保存」提交按钮（且不是帖子详情+点赞评论栏弹窗）的对话框才允许进入编辑！
+    const dlgCheck = await dialog.evaluate?.((el, cfg) => {
+      if (!el || typeof el.querySelector !== 'function') return { allowed: true, tagged: false };
+      const editHeadRe = new RegExp(cfg.editHeadSrc, 'i');
+      const postViewRe = new RegExp(cfg.postViewSrc, 'i');
+      const saveRe = new RegExp(cfg.saveSrc, 'i');
+      const excludeSaveRe = new RegExp(cfg.excludeSaveSrc, 'i');
+      const headings = [...el.querySelectorAll('h1, h2, h3, [role="heading"]')]
+        .map(n => String(n.innerText || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+      const ariaLabel = String(el.getAttribute?.('aria-label') || '').trim();
+      const allTitles = [ariaLabel, ...headings].filter(Boolean);
+      const hasEditHeading = allTitles.some(t => editHeadRe.test(t));
+      const looksLikePostViewer = !hasEditHeading && allTitles.some(t => postViewRe.test(t));
+      const visBtns = [...el.querySelectorAll('button, [role="button"], input[type="submit"]')].filter(b => {
+        const r = b.getBoundingClientRect?.();
+        return r && r.width >= 14 && r.height >= 14;
+      });
+      const hasSaveBtn = visBtns.some(b => {
+        const lbl = String(b.getAttribute?.('aria-label') || b.innerText || '').replace(/\s+/g, ' ').trim();
+        return lbl && !excludeSaveRe.test(lbl) && saveRe.test(lbl);
+      });
+      const hasPostActionBar = visBtns.some(b => /^(?:赞|讚|like|分享|share|转发|轉發)$/i.test(String(b.innerText || b.getAttribute?.('aria-label') || '').trim()));
+      if ((looksLikePostViewer || (hasPostActionBar && !hasEditHeading)) && !hasSaveBtn) {
+        return { allowed: false, reason: 'post-detail-modal-not-edit', titles: allTitles.slice(0, 3) };
+      }
+      return { allowed: true, hasEditHeading, hasSaveBtn };
+    }, {
+      editHeadSrc: EDIT_DIALOG_HEADING_RE.source,
+      postViewSrc: POST_VIEW_DIALOG_HEADING_RE.source,
+      saveSrc: (isMbsComposerPage ? MBS_SAVE_EDIT_RE : SAVE_EDIT_RE).source,
+      excludeSaveSrc: SAVE_EDIT_EXCLUDE_RE.source,
+    }).catch(() => ({ allowed: true }));
+
+    if (dlgCheck && dlgCheck.allowed === false) continue;
+
     const editors = dialog.locator('[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea');
     const eCount = await editors.count().catch(() => 0);
     for (let j = 0; j < eCount; j++) {
       const ed = editors.nth(j);
       if (!(await ed.isVisible().catch(() => false))) continue;
-      const aria = String((await ed.getAttribute('aria-label').catch(() => '')) || '');
-      if (/搜索|search|写评论|发表评论|write a comment|comment/i.test(aria)) continue;
+      const aria = [
+        await ed.getAttribute('aria-label').catch(() => ''),
+        await ed.getAttribute('placeholder').catch(() => ''),
+        await ed.getAttribute('aria-placeholder').catch(() => ''),
+      ].filter(Boolean).join(' ');
+      if (NON_POST_EDITOR_RE.test(aria)) continue;
+
+      // 二次 DOM 结构校验：绝不允许命中底部评论框（如「以 XXX 的身份评论」或评论发送按钮旁的输入框）！
+      const edCheck = await ed.evaluate?.((el, nonPostSrc) => {
+        if (!el || typeof el.closest !== 'function') return { isComment: false };
+        const nonPostRe = new RegExp(nonPostSrc, 'i');
+        const attrs = [
+          el.getAttribute?.('aria-label') || '',
+          el.getAttribute?.('placeholder') || '',
+          el.getAttribute?.('aria-placeholder') || '',
+          el.closest('form')?.getAttribute?.('aria-label') || '',
+          el.closest('[role="presentation"]')?.getAttribute?.('aria-label') || '',
+        ].join(' ');
+        if (nonPostRe.test(attrs)) return { isComment: true, reason: 'attr-comment' };
+        // 若同个 form 内部有“评论提交/发表评论/发送评论”按钮或贴图/GIF 评论工具条且没有保存按钮，则是评论框
+        const form = el.closest('form');
+        if (form) {
+          const formBtns = [...form.querySelectorAll('button, [role="button"]')].map(b =>
+            String(b.getAttribute?.('aria-label') || b.innerText || '').trim()
+          );
+          const hasCommentSubmit = formBtns.some(l => /^(?:评论|評論|留言|发送评论|发表评论|comment|reply)$/i.test(l));
+          const hasSave = formBtns.some(l => /^(?:保存|儲存|更改|更新|发布|發佈|save|update|publish)$/i.test(l));
+          if (hasCommentSubmit && !hasSave) return { isComment: true, reason: 'comment-form-submit' };
+        }
+        return { isComment: false };
+      }, NON_POST_EDITOR_RE.source).catch(() => ({ isComment: false }));
+
+      if (edCheck && edCheck.isComment === true) continue;
+
       const taggedDialog = await dialog.evaluate?.(el => {
         if (!el || typeof el.setAttribute !== 'function') return false;
         try {
@@ -550,7 +631,7 @@ async function locateEditDialogEditor(page) {
     const aria = String((await ed.getAttribute('aria-label').catch(() => '')) || '')
       + ' ' + String((await ed.getAttribute('placeholder').catch(() => '')) || '')
       + ' ' + String((await ed.getAttribute('aria-placeholder').catch(() => '')) || '');
-    if (/搜索|search|写评论|发表评论|留言|write a comment|comment/i.test(aria)) continue;
+    if (NON_POST_EDITOR_RE.test(aria)) continue;
     if (isPostEditPage || isMbsComposerPage || /描述|说明|正文|文字|编辑|新鲜事|describe|caption|reels?|post|mind|text/i.test(aria)) {
       return { dialog: null, editor: ed, inline: true, fullPageEdit: isPostEditPage || isMbsComposerPage, mbsEdit: isMbsComposerPage };
     }
@@ -1446,9 +1527,10 @@ async function editFacebookPostInBrowser({
     const checkEditDialogState = async () => {
       const stillVisible = await dialog.isVisible?.().catch(() => false);
       if (!stillVisible) return { closed: true, reason: 'dialog-hidden' };
-      const domState = await page.evaluate(({ tagged, saveReSrc }) => {
+      const domState = await page.evaluate(({ tagged, saveReSrc, nonPostSrc, captionSnippet }) => {
         /*CHECK_EDIT_DIALOG_STATE*/
         const saveRe = new RegExp(saveReSrc, 'i');
+        const nonPostRe = new RegExp(nonPostSrc, 'i');
         const isVis = el => {
           if (!el) return false;
           const r = el.getBoundingClientRect();
@@ -1466,7 +1548,11 @@ async function editFacebookPostInBrowser({
         // 小组帖编辑提交后常见“等待管理员批准 / 已保存更改”确认弹窗
         const pendingApprovalNotice = /等待管理员批准|等待管理員核准|待审核|pending approval|submitted for approval|changes saved|已保存更改|已儲存變更/i.test(dlgText);
         const editors = [...scope.querySelectorAll('[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea')]
-          .filter(el => isVis(el) && !/搜索|search|写评论|发表评论|write a comment|comment/i.test(String(el.getAttribute('aria-label') || '')));
+          .filter(el => {
+            if (!isVis(el)) return false;
+            const lbl = [el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || '', el.getAttribute('aria-placeholder') || '', el.closest('form')?.getAttribute('aria-label') || ''].join(' ');
+            return !nonPostRe.test(lbl);
+          });
         if (pendingApprovalNotice && !editors.length) {
           return { closed: true, reason: 'approval-or-saved-notice', notice: dlgText.slice(0, 120) };
         }
@@ -1481,6 +1567,10 @@ async function editFacebookPostInBrowser({
         const saveBtn = saveBtns[saveBtns.length - 1] || null;
         const saveBtnDisabled = saveBtn ? (saveBtn.disabled === true || saveBtn.getAttribute('aria-disabled') === 'true') : null;
         const saveRect = saveBtn ? saveBtn.getBoundingClientRect() : null;
+        // 借鉴 Muse多容器浏览器：若编辑框和保存按钮都不在了，且页面正文已出现修改后的目标文案前缀，即可确认落库保存成功！
+        if (!editors.length && !saveBtn && captionSnippet && String(document.body?.innerText || '').includes(captionSnippet)) {
+          return { closed: true, reason: 'verified-caption-on-page' };
+        }
         const errorText = /(?:出错了|发生错误|无法保存|请稍后再试|未能保存|something went wrong|couldn't save|unable to edit|try again later|temporarily blocked)/i.test(dlgText)
           ? dlgText.slice(0, 180)
           : '';
@@ -1493,7 +1583,12 @@ async function editFacebookPostInBrowser({
           saveBy: saveRect ? Math.round(saveRect.top + saveRect.height / 2) : 0,
           errorText,
         };
-      }, { tagged: Boolean(taggedDialog), saveReSrc: savePattern }).catch(() => null);
+      }, {
+        tagged: Boolean(taggedDialog),
+        saveReSrc: savePattern,
+        nonPostSrc: NON_POST_EDITOR_RE.source,
+        captionSnippet: String(targetCaption || '').trim().split(/\r?\n/)[0].slice(0, 24),
+      }).catch(() => null);
       if (domState && typeof domState === 'object') return domState;
       return { closed: false, hasEditor: true, hasSaveBtn: true };
     };

@@ -17,11 +17,11 @@ const {
 } = require('../src/main/muse-pool.cjs');
 const { runMuseAgentLoop } = require('../src/main/browser-muse-agent.cjs');
 
-test('V8.1.85 版本号为 8.1.85', () => {
-  assert.equal(pkg.version, '8.1.85');
+test('V8.1.86 版本号为 8.1.86', () => {
+  assert.equal(pkg.version, '8.1.86');
 });
 
-test('V8.1.85 括号配平 JSON 提取器支持嵌套对象、Markdown 代码块与历史 JSON 去重', () => {
+test('V8.1.86 括号配平 JSON 提取器支持嵌套对象、Markdown 代码块与历史 JSON 去重', () => {
   const proseReply = [
     '好的，我已经看完页面控件，接下来请点击查看成效分析按钮：',
     '```json',
@@ -51,7 +51,7 @@ test('V8.1.85 括号配平 JSON 提取器支持嵌套对象、Markdown 代码块
   assert.ok(!sanitized.includes('12345'));
 });
 
-test('V8.1.85 Muse 账号池实时记录成功/失败调用日志、诊断详情、测试计数与清空日志', async t => {
+test('V8.1.86 Muse 账号池实时记录成功/失败调用日志、诊断详情、测试计数与清空日志', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8184-logs-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -98,7 +98,7 @@ test('V8.1.85 Muse 账号池实时记录成功/失败调用日志、诊断详情
   const snap2 = pool.getSnapshot();
   assert.equal(snap2.summary.todayCalls, 2);
   assert.equal(snap2.logs[0].ok, true);
-  assert.ok(snap2.logs[0].summary.includes('click'));
+  assert.ok(/click|点击/.test(snap2.logs[0].summary));
   assert.equal(snap2.logs[0].targetAccount, 'Barthol Zacha');
 
   // 3) 失败时把 diagnostic 完整记入日志供界面展示
@@ -115,7 +115,7 @@ test('V8.1.85 Muse 账号池实时记录成功/失败调用日志、诊断详情
   assert.equal(cleared.logs.length, 0);
 });
 
-test('V8.1.85 Muse 多步浏览器代理：文字优先免传图提速 + 逐步骤写入 Muse 调用日志', async t => {
+test('V8.1.86 Muse 多步浏览器代理：文字优先免传图提速 + 逐步骤写入 Muse 调用日志', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8184-agent-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -212,11 +212,11 @@ test('V8.1.85 Muse 多步浏览器代理：文字优先免传图提速 + 逐步�
   // 验证 Muse 账号池日志已记录点击、输入等具体浏览器动作
   const snap = pool.getSnapshot();
   assert.ok(snap.logs.some(l => l.action === 'click' && l.summary.includes('查看成效分析')), '日志应记录点击查看成效分析');
-  assert.ok(snap.logs.some(l => l.action === 'type' && l.summary.includes('填写正文')), '日志应记录填写正文');
+  assert.ok(snap.logs.some(l => l.action === 'type' && /填写正文|写入新文案/.test(l.summary)), '日志应记录填写正文');
   assert.ok(snap.logs.some(l => l.action === 'click' && l.summary.includes('保存')), '日志应记录点击保存');
 });
 
-test('V8.1.85 源码与前端面板校验：AI 调用日志卡片、实时查看窗口开关与四层输入引擎', () => {
+test('V8.1.86 源码与前端面板校验：AI 调用日志卡片、实时查看窗口开关与四层输入引擎', () => {
   const musePoolSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-pool.cjs'), 'utf8');
   const museUiSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'MusePool.jsx'), 'utf8');
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.cjs'), 'utf8');
