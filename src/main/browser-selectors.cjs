@@ -308,15 +308,22 @@ function articleScan() {
       const layout={anchorCount:anchors.length,headerAnchorCount:headerAnchors.length,semanticAuthorCount:authorHeader.length,plainAuthorCount:fallback.length,messageCount:messages.length,timestampControls:timestampControls.length,timestampWithHref:timestampLinks.length};
       const hasVideo = Boolean(el.querySelector('video') || anchors.some(a => /\/(?:videos?|watch|reels?)(?:[/?]|$)/i.test(a.href || '')));
       let bodyText = messages.map(n=>n.innerText||'').join('\n');
-      // Video post detail / theater layouts often render the video description in plain
-      // <div dir="auto"> blocks instead of [data-ad-preview="message"]. Only fall back when
-      // semantic message elements are absent and the article contains a video or is a detail page.
-      if (!bodyText.trim() && (hasVideo || !document.querySelector('[role="feed"]'))) {
+      // Video post detail / theater layouts and colored-background posts (bg_text / bg_text_image)
+      // on group permalink pages often render the caption in plain <div dir="auto"> or styled
+      // background cards instead of [data-ad-preview="message"] even while a background [role="feed"]
+      // remains in the DOM. Fall back cleanly (excluding comments/buttons/headings) when needed.
+      const isDetailRoute = /\/(?:posts|permalink|photo|videos?|reels?)(?:\/|$)/i.test(String(location?.pathname || ''));
+      const hasColorBgCard = Boolean(el.querySelector('[style*="background-image"],[style*="background-color"],[role="presentation"]'));
+      if ((!bodyText.trim() && (hasVideo || isDetailRoute || hasColorBgCard || !document.querySelector('[role="feed"]')))
+        || (bodyText.trim().length < 6 && hasColorBgCard && isDetailRoute)) {
         const blocks = [...el.querySelectorAll('div[dir="auto"],span[dir="auto"]')]
-          .filter(n => scoped(el, n) && visible(n) && !n.parentElement?.closest('div[dir="auto"],span[dir="auto"]') && !n.closest('h1,h2,h3,h4,button,[role="button"],a[href],[role="toolbar"],form,[contenteditable="true"],[aria-label*="Comment" i],[aria-label*="评论"],[aria-label*="評論"]'))
+          .filter(n => scoped(el, n) && visible(n) && !n.parentElement?.closest('div[dir="auto"],span[dir="auto"]') && !n.closest('h1,h2,h3,h4,button,[role="button"],a[href],[role="toolbar"],form,[contenteditable="true"],[aria-label*="Comment" i],[aria-label*="评论"],[aria-label*="評論"],[aria-label*="Komentar" i]'))
           .map(n => String(n.innerText || '').trim())
-          .filter(t => t.length >= 6 && !/^(?:Like|Comment|Share|Send|Follow|Join|AI\s*(?:内容|內容|info)|Sponsored|赞|评论|分享|发送|关注|加入|赞助内容|公开小组|Sviđa mi se|Komentariši|Podeli|\d+\s*(?:秒|分钟|分鐘|小时|小時|天|s|m|h|d)前?)$/i.test(t));
-        if (blocks.length) bodyText = blocks.slice(0, 6).join('\n');
+          .filter(t => t.length >= 4 && !/^(?:Like|Comment|Share|Send|Follow|Join|AI\s*(?:内容|內容|info)|Sponsored|赞|评论|分享|发送|关注|加入|赞助内容|公开小组|Sviđa mi se|Komentariši|Podeli|\d+\s*(?:秒|分钟|分鐘|小时|小時|天|s|m|h|d)前?)$/i.test(t));
+        if (blocks.length) {
+          const joined = blocks.slice(0, 8).join('\n');
+          bodyText = bodyText.trim() ? (bodyText + '\n' + joined) : joined;
+        }
       }
       return {index, links: anchors.map(a=>a.href), postLinks, recentPostLinks, postLinkAges, layout, hasVideo,
       authorLinks: [...new Set([...authorHeader,...fallback,...detailAuthorFallback].map(a=>a.href))].slice(0,15),

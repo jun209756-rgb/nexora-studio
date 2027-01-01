@@ -25,9 +25,9 @@ const {
 } = require('../src/main/browser-post-actions.cjs');
 
 test('V8.1.96 版本号、CHANGELOG、置顶留言预设与发布记录展示组件完整接线，且彻底移除旧误报提示文案', () => {
-  assert.equal(pkg.version, '8.1.96');
-  assert.equal(lock.version, '8.1.96');
-  assert.equal(lock.packages[''].version, '8.1.96');
+  assert.equal(pkg.version, '8.1.97');
+  assert.equal(lock.version, '8.1.97');
+  assert.equal(lock.packages[''].version, '8.1.97');
 
   const changelog = read('CHANGELOG.md');
   assert.match(changelog, /^## v8\.1\.96\b/m);

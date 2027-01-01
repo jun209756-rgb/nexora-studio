@@ -1601,3 +1601,40 @@ td.metric .rec-cell-stack{align-items:center}
 .pin-rec-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px}
 .pin-rec-seq{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;background:#fef2f2;color:#b91c1c;font-weight:700;font-size:11px}
 .pin-rec-text{font-size:12.5px;line-height:1.55;color:#0f172a;white-space:pre-wrap;word-break:break-word;user-select:text}
+
+/* V8.1.97: 帖文卡片状态栏自动换行不裁切「已发 N 次」+ 上传/编辑自动改帖卡片 + 宽版带头像插件同步列表弹窗 */
+.post-status{flex-wrap:wrap;row-gap:6px;column-gap:6px;align-items:center}
+.post-status .badge{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.post-status .post-count-highlight{margin-left:auto;flex:0 0 auto;max-width:100%}
+
+.lib-auto-edit-box{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid #dbe6f5;background:#f8fbff;transition:border-color .15s,background .15s}
+.lib-auto-edit-box.on{border-color:#93c5fd;background:linear-gradient(180deg,#f0f7ff,#f8fbff)}
+.lib-auto-edit-toggle{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
+.lib-auto-edit-toggle input[type=checkbox]{margin-top:3px}
+.lib-auto-edit-toggle strong{display:block;font-size:13px;color:#0f172a}
+.lib-auto-edit-toggle small{display:block;margin-top:2px;font-size:11.5px;line-height:1.5}
+.lib-auto-edit-body{display:flex;flex-direction:column;gap:10px;padding-top:8px;border-top:1px dashed #cbdcf5}
+.lib-auto-edit-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media(max-width:720px){.lib-auto-edit-modes{grid-template-columns:1fr}}
+.lib-auto-edit-mode{display:flex;align-items:flex-start;gap:9px;padding:10px 12px;border-radius:10px;border:1px solid #d5e2f3;background:#fff;cursor:pointer;transition:all .14s ease}
+.lib-auto-edit-mode:hover{border-color:#93c5fd;background:#f8fbff}
+.lib-auto-edit-mode.on{border-color:#2563eb;background:#eff6ff;box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.lib-auto-edit-mode input[type=radio]{width:15px;height:15px;margin-top:2px;flex:0 0 15px;accent-color:#2563eb;cursor:pointer}
+.lib-auto-edit-mode strong{display:block;font-size:12.5px;color:#1e293b}
+.lib-auto-edit-mode small{display:block;margin-top:3px;font-size:11px;color:#64748b;line-height:1.45}
+.lib-auto-edit-preset{padding:4px 10px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-size:11.5px;font-weight:600;cursor:pointer;transition:all .14s ease}
+.lib-auto-edit-preset:hover{border-color:#60a5fa;color:#1d4ed8;background:#eff6ff}
+.lib-auto-edit-preset.on{border-color:#2563eb;background:#2563eb;color:#fff}
+
+.modal.ext-sync-modal{width:1100px;max-width:calc(100vw - 44px)}
+.ext-sync-source-card{padding:14px 16px;border-radius:13px;border:1px solid #dbe6f5;background:linear-gradient(180deg,#f5f9ff,#fafcff)}
+.ext-sync-source-head{display:flex;align-items:center;gap:14px}
+.ext-sync-list-wrap{max-height:400px;overflow:auto;border:1px solid #e2eaf4;border-radius:12px;background:#fff}
+.ext-sync-table{width:100%;min-width:680px;border-collapse:collapse}
+.ext-sync-table thead th{position:sticky;top:0;z-index:2;background:#f4f8fd;padding:11px 14px;font-size:11.5px;font-weight:650;color:#475569;border-bottom:1px solid #e2eaf4}
+.ext-sync-table tbody td{padding:10px 14px;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+.ext-sync-table tbody tr.is-busy{opacity:.65;cursor:not-allowed}
+.ext-sync-account-cell{display:flex;align-items:center;gap:11px;min-width:0}
+.ext-sync-account-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ext-sync-account-meta strong{font-size:13px;font-weight:650;color:#0f172a}
+.ext-sync-mini-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:#eff6ff;border:1px solid #dbeafe;color:#1d4ed8;font-size:11px;font-weight:550;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

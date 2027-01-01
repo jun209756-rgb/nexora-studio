@@ -20,7 +20,7 @@ const {normalizeNurtureState, isInTimeWindows} = require('./nurture.cjs');
 const {runPreflightStages, checkPreflightContent, clampPreflightPageLoadWaitMs, clampPreflightContentWaitMs, clampPreflightContentCheckCount, clampPostPublishCheckWaitMs, DEFAULT_POST_PUBLISH_CHECK_WAIT_MS, waitForPageLoad, shouldKeepScrolling, PREFLIGHT_CONTENT_CHECK_MAX_ARTICLES, PREFLIGHT_MAX_BASELINE_SCROLLS, validateCompositeAsset, sniffImageMime, clampManualWaitMs, createManualWaiter, decidePostCheck, isLegalPhaseTransition, assessColorBgPreflight, FACEBOOK_HOME_URL, clampPrePublishStageWaitMs, clampPostPublishDisplayWaitMs, assessHomeCheck, assessPageHomeCheck, assessGroupCheck, assessPublishedDisplay, buildPostPublishCheckItems, pollCreateEntry, runManualBrowse} = require('./browser-preflight.cjs');
 const {publishColorPost, fetchLiveActorId, formatAdapterLog, ADAPTER_RISK_NOTICE, validateImageFile, clearTokenCache, redactToken} = require('./color-post-adapter.cjs');
 const {buildLinkBackfill} = require('./color-bg-publish.cjs');
-const {readSyncedLoadExtensionDirs} = require('./extension-sync.cjs');
+const {listProfileExtensions, readSyncedLoadExtensionDirs} = require('./extension-sync.cjs');
 const {intervalReadyAtMs} = require('./scheduler.cjs');
 const {
   validateBrowserExecutablePath,
@@ -1028,6 +1028,9 @@ function buildPersistentLaunchOptions({ wantHeadless = false, chromiumSandbox = 
     '--no-default-browser-check',
   ];
   if (extraExtDirs.length) {
+    // V8.1.97: Chrome 137+ 默认在正式版 Chrome 禁用了 --load-extension，必须同时附带
+    // --disable-features=DisableLoadExtensionCommandLineSwitch，否则已安装/已同步的开发者模式插件重启后会消失！
+    args.push('--disable-features=DisableLoadExtensionCommandLineSwitch');
     args.push(`--load-extension=${extraExtDirs.join(',')}`);
   }
   return {
@@ -3101,6 +3104,59 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         const first = assessment.article;
         if (first) {
           if (comparableCaption(caption)) captionOk = captionsMatchForPublished(first.body || '', caption);
+          // V8.1.97: 小组彩底图文（bg_text / bg_text_image）详情页常把彩底文案渲染在 styled 背景卡片或非标准节点内，
+          // 若常规 articleScan 未完整读出正文，在已打开的真实详情页内补充读取主帖可见文本（严格排除评论区与表单），避免误报「待核查」。
+          if (!captionOk && comparableCaption(caption) && linkOpened && typeof page.evaluate === 'function') {
+            const isColorBgPost = job.publishMode === 'bg_text' || job.publishMode === 'bg_text_image' || Boolean(job.bgId);
+            const fallbackBody = await page.evaluate(({ targetIdx, preferColorBg }) => {
+              const visible = n => {
+                if (!n || typeof n.getBoundingClientRect !== 'function') return false;
+                const r = n.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              };
+              const isCommentNode = n => Boolean(n.closest('form,[contenteditable="true"],[aria-label*="Comment" i],[aria-label*="评论"],[aria-label*="評論"],[aria-label*="Komentar" i],[data-testid*="comment" i]'));
+              const roots = [...document.querySelectorAll('[role="article"],article')].filter(el => visible(el) && !el.parentElement?.closest('[role="article"],article'));
+              const scope = (Number.isInteger(targetIdx) && targetIdx >= 0 && roots[targetIdx])
+                || roots[0]
+                || document.querySelector('[role="main"]')
+                || document.body;
+              if (!scope) return '';
+              const parts = [];
+              const seen = new Set();
+              const pushText = raw => {
+                const t = String(raw || '').trim();
+                if (!t || t.length < 3 || seen.has(t)) return;
+                seen.add(t);
+                parts.push(t);
+              };
+              // 优先收集彩色背景文字卡 / data-ad-preview / dir="auto" 可见块
+              const selectors = preferColorBg
+                ? '[style*="background-image"] [dir="auto"],[style*="background-image"],[style*="background-color"] [dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"],div[dir="auto"],span[dir="auto"]'
+                : '[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"],div[dir="auto"]';
+              const collectFrom = rootEl => {
+                if (!rootEl) return;
+                for (const node of rootEl.querySelectorAll(selectors)) {
+                  if (!visible(node) || isCommentNode(node)) continue;
+                  const isBgCard = preferColorBg && Boolean(node.closest('[style*="background-image"],[style*="background-color"]'));
+                  if (node.closest('h1,h2,h3,h4,[role="toolbar"],nav')) continue;
+                  if (!isBgCard && node.closest('button,[role="button"]')) continue;
+                  const outerArt = node.closest('[role="article"],article');
+                  if (outerArt && outerArt !== rootEl && rootEl.matches && rootEl.matches('[role="article"],article')) continue;
+                  pushText(node.innerText || node.textContent || '');
+                  if (parts.length >= 24) break;
+                }
+              };
+              collectFrom(scope);
+              if (preferColorBg && parts.length < 4) {
+                const mainEl = document.querySelector('[role="main"]');
+                if (mainEl && mainEl !== scope) collectFrom(mainEl);
+              }
+              return parts.join('\n').slice(0, 8000);
+            }, { targetIdx: articleIndex, preferColorBg: isColorBgPost }).catch(() => '');
+            if (fallbackBody && captionsMatchForPublished(fallbackBody, caption)) {
+              captionOk = true;
+            }
+          }
           if (isImage) {
             const images = first.images || [];
             const localFiles = files.length ? files : (file ? [file] : []);
@@ -6691,6 +6747,31 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                     body.append(item.key, item.value);
                   }
                 }
+                // V8.1.97: 对 Facebook /api/graphql/ 发帖请求优先走浏览器原生 XMLHttpRequest（与 Facebook Comet 原生发帖传输完全一致），
+                // 让「FB 发帖填表工具 V3」等监听 XHR / webRequest 的浏览器插件能像正常浏览器发帖一样直接识别并自动填表！
+                if (/\/api\/graphql/i.test(String(u || '')) && typeof XMLHttpRequest === 'function') {
+                  return await new Promise(resolve => {
+                    try {
+                      const xhr = new XMLHttpRequest();
+                      xhr.open('POST', u, true);
+                      xhr.withCredentials = true;
+                      xhr.timeout = timeout;
+                      xhr.onload = () => resolve({
+                        supported: true,
+                        ok: true,
+                        status: xhr.status,
+                        contentType: xhr.getResponseHeader('content-type') || '',
+                        body: xhr.responseText || '',
+                      });
+                      xhr.onerror = () => resolve({supported: true, ok: false, error: 'browser xhr post network error'});
+                      xhr.ontimeout = () => resolve({supported: true, ok: false, error: 'browser xhr post timeout'});
+                      xhr.onabort = () => resolve({supported: true, ok: false, error: 'browser xhr post aborted'});
+                      xhr.send(body);
+                    } catch (err) {
+                      resolve({supported: true, ok: false, error: String(err?.message || err)});
+                    }
+                  });
+                }
                 const ctrl = new AbortController();
                 const timer = setTimeout(() => ctrl.abort(), timeout);
                 try {
@@ -6816,6 +6897,16 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), error: '已提交发布，正在确认链接与核查结果。'}, '发布提交标记');
         const backfill = buildLinkBackfill({jobId: id, pageId: String(pageEntity.id || ''), target: group ? String(group.id || '') : '@page', postId: adapterResult.postId, accountId: String(task.postingAccountId || task.accountId || ''), link: adapterResult.url, photoAttachmentIds: adapterResult.photoIds, publishMethod: 'color-post-adapter', source: 'color-post-adapter'});
         logger?.info('彩色背景直接适配链接回填', JSON.stringify({jobId: id, pendingApproval: !!adapterResult.pendingApproval, warnings: adapterResult.warnings || undefined, ...backfill}));
+        // V8.1.97: 若该账号浏览器安装了第三方扩展（如「FB 发帖填表工具 V3」），在页面跳转核查前停留 2.5 秒，
+        // 给插件内容脚本与后台服务线程留足捕获 ComposerStoryCreateMutation 响应并触发填表的时间。
+        if (!launchContext && a?.id) {
+          try {
+            if (listProfileExtensions(profilePath(dataDir, a.id)).length > 0) {
+              await step(task, page, '发帖已提交，等待浏览器插件识别已发布帖文…');
+              await sleep(2500);
+            }
+          } catch {}
+        }
         await completePublishedPost(task, id, {page, link: adapterResult.url, method: adapterResult.pendingApproval ? 'pending-approval-published' : 'color-post-adapter', pageEntity, caption, file, files, accountId: a.id});
         return;
       }
@@ -7397,9 +7488,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           updatePinnedMeta({pinnedCommentText: pinnedComment, pinnedCommentStatus: 'skipped_pending_approval', pinnedCommentError: '帖文正在等待小组管理员审核，暂无法自动置顶留言。', pinnedCommentAt: stamp()});
         } else {
           try {
+            const pinContext = (typeof page?.context === 'function' ? page.context() : null) || contexts.get(accountId) || null;
             const pinRes = await commentAndPinOnPostInBrowser({
               page,
-              context,
+              context: pinContext,
               link,
               commentText: pinnedComment,
               pageEntity,
@@ -7483,6 +7575,81 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if (postViewWait.canceled) throw new TaskCanceled();
     task.manualPostView = {visitedUrls: postViewWait.visitedUrls, stops: postViewWait.stops, waitedMs: postViewWait.waitedMs, finishedEarly: postViewWait.finishedEarly};
     if (!postViewWait.skipped) logger?.info('发布后人工查看结束', JSON.stringify({taskId: task.id, jobId: id, waitedMs: postViewWait.waitedMs, finishedEarly: postViewWait.finishedEarly, timedOut: postViewWait.timedOut, visitedUrls: postViewWait.visitedUrls, sourceFile: 'src/main/browser.cjs', sourceFunction: 'completePublishedPost'}));
+    // V8.1.97: 若小组/专页彩底图文（bg_text / bg_text_image）详情页仅因 Facebook 特殊布局未读出正文（其余链接、身份、图片全部核验通过），
+    // 且刚刚在目标小组/专页真实信息流显示检查中已准确核验到同一帖文的链接+作者+正文完全一致，则恢复为「已发布」，避免误打「待核查」，并补跑自动置顶留言！
+    let promotedByDisplayCheck = false;
+    if (!postcheck.passed && (postedJob.bgId || postedJob.publishMode === 'bg_text' || postedJob.publishMode === 'bg_text_image')) {
+      const onlyCaptionFailed = Array.isArray(postcheck.checks) && postcheck.checks.length > 0
+        && postcheck.checks.some(c => c.name === 'caption' && !c.ok)
+        && postcheck.checks.every(c => c.name === 'caption' || c.ok);
+      const dispMatch = (postedJob.target && postedJob.target !== '@page') ? displayChecks?.group : displayChecks?.page;
+      if (onlyCaptionFailed && dispMatch?.ok && dispMatch?.found && dispMatch?.detail?.authorOk && dispMatch?.detail?.captionOk) {
+        promotedByDisplayCheck = true;
+        postcheck.passed = true;
+        postcheck.error = '';
+        postcheck.checks = postcheck.checks.map(c => c.name === 'caption' ? {...c, ok: true, detail: '信息流实时展示已核对彩底正文一致'} : c);
+        if (task.postcheck) {
+          task.postcheck.passed = true;
+          task.postcheck.error = '';
+          task.postcheck.checks = postcheck.checks;
+          task.postcheck.checkItems = (task.postcheck.checkItems || []).map(i => i.name === 'caption' ? {...i, ok: true, actual: '已在信息流核对彩底正文一致'} : i);
+        }
+        setJob(id, {status: 'posted', postcheckPassed: true, postcheckError: '', error: ''}, '信息流复核通过彩底正文，恢复已发布状态');
+        logger?.info('彩底图文信息流复核正文通过', JSON.stringify({taskId: task.id, jobId: id, link, target: postedJob.target || '@page'}));
+        // 若此前因待核查跳过了自动置顶留言，立即补执行
+        const livePostRow2 = state().posts.find(p => p.id === postedJob.post) || null;
+        const pinnedAfterPromote = String((livePostRow2 && livePostRow2.pinnedComment !== undefined ? livePostRow2.pinnedComment : postedJob.pinnedComment) || '').trim();
+        if (pinnedAfterPromote && !postcheck.pendingApproval && method !== 'pending-approval-published') {
+          try {
+            const pinContext2 = (typeof page?.context === 'function' ? page.context() : null) || contexts.get(accountId) || null;
+            const pinRes2 = await commentAndPinOnPostInBrowser({
+              page,
+              context: pinContext2,
+              link,
+              commentText: pinnedAfterPromote,
+              pageEntity,
+              ensurePageIdentity,
+              isGroup: Boolean(postedJob.target && postedJob.target !== '@page'),
+              initialDelayMs: launchContext ? 0 : 3000,
+              ai,
+              store,
+              settings: state().settings,
+              task,
+              step,
+              logger,
+              sleep,
+            });
+            const status2 = !pinRes2?.ok ? 'failed' : pinRes2.pinned ? 'done' : 'commented_not_pinned';
+            store.update('更新自动置顶留言状态（复核后补发）', s => {
+              const jr = s.jobs.find(j => j.id === id);
+              const meta = {pinnedCommentText: pinnedAfterPromote, pinnedCommentStatus: status2, pinnedCommentError: status2 === 'done' ? '' : String(pinRes2?.error || pinRes2?.message || ''), pinnedCommentAt: stamp()};
+              if (jr) Object.assign(jr, meta);
+              const rr = s.records.find(r => r.contentSnapshot?.jobId === id || r.link === link);
+              if (rr) {
+                if (status2 === 'done' || status2 === 'commented_not_pinned') {
+                  const accId = postedJob.account || task.accountId || '';
+                  const accObj = (s.accounts || []).find(x => x.id === accId);
+                  appendRecordPinnedComment(rr, {text: pinnedAfterPromote, status: status2, error: meta.pinnedCommentError, at: meta.pinnedCommentAt, accountId: accId, accountName: accObj?.name || accObj?.email || '', source: 'auto_publish'});
+                } else Object.assign(rr, meta);
+              }
+            });
+            logger?.info('发布后自动置顶留言结果', JSON.stringify({taskId: task.id, jobId: id, link, status: status2, pinned: !!pinRes2?.pinned, commented: !!pinRes2?.commented, promotedByDisplayCheck}));
+          } catch (pinErr2) {
+            if (pinErr2 instanceof TaskCanceled) throw pinErr2;
+            logger?.warn('发布后自动置顶留言失败（不影响已发布帖文）', JSON.stringify({taskId: task.id, jobId: id, link, error: safeError(pinErr2).slice(0, 260)}));
+          }
+        }
+      }
+    }
+    // V8.1.97: 发布成功且账号装有浏览器插件（如「FB 发帖填表工具 V3」）时，在关窗前缓留 4 秒让插件后台完成自动填表请求
+    if (!launchContext && postViewWait.skipped && accountId && (state().jobs.find(j => j.id === id)?.status === 'posted')) {
+      try {
+        if (listProfileExtensions(profilePath(dataDir, accountId)).length > 0) {
+          await step(task, page, '发布完成，等待浏览器插件完成收尾（如自动填表）…');
+          await sleep(4000);
+        }
+      } catch {}
+    }
     // V8.1.8: 任务终态在这里统一写 (检查通过才算正式发布成功, 供后面
     // 的自动关闭决策读; 检查异常进 needs_user, 浏览器按待核查保留)。
     const finalJob = state().jobs.find(j => j.id === id);
@@ -7515,7 +7682,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       const isRepeatRec = row.allowRepeat === true || s.records.some(r => r !== duplicate && r.page === row.page && r.post === row.post && r.target === row.target);
       if (!duplicate) s.records.push({id: 'rec_' + crypto.randomUUID(), page: row.page, post: row.post, target: row.target, account: task.postingAccountId || row.account, identityType: 'page', link, ...(isRepeatRec ? {allowRepeat: true} : {}),
         published: row.submissionAttemptedAt || stamp(), captured: '', likes: null, comments: null, shares: null, history: [], source: method==='user-confirmed-open-post'?'用户核对浏览器实际帖文链接':'Facebook 浏览器提交与链接核对',
-        contentSnapshot: {caption: row.caption || '', zh: row.assetZh || '', mediaId: row.assetComposite || row.assetMedia || '', thumbMedia: row.assetThumbMedia || '', mime: row.assetMime || '', drive: row.assetDrive || '', bgId: row.bgId || '', promo: row.promo || '', source: 'job', known: true, jobId: row.id, ...(isRepeatRec ? {allowRepeat: true} : {}), publishMode: row.publishMode || '', bgStyleId: row.bgStyleId || row.bgId || '', originalMediaId: row.originalMediaId || ''},
+        contentSnapshot: {caption: row.caption || '', zh: row.assetZh || '', mediaId: row.assetComposite || row.assetMedia || '', thumbMedia: row.assetThumbMedia || '', mime: row.assetMime || '', drive: row.assetComposite ? '' : (row.assetDrive || ''), bgId: row.bgId || '', promo: row.promo || '', source: 'job', known: true, jobId: row.id, ...(isRepeatRec ? {allowRepeat: true} : {}), publishMode: row.publishMode || '', bgStyleId: row.bgStyleId || row.bgId || '', originalMediaId: row.originalMediaId || '', ...(row.autoEditPolicy ? {autoEditPolicy: clone(row.autoEditPolicy)} : {})},
       });
       else if (!samePost(duplicate.link, link)) throw new UserActionError('已有不同发布链接，请在发布记录中核查，未覆盖旧记录。');
       const postedAccountId = task.postingAccountId || row.account;

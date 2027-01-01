@@ -1165,6 +1165,7 @@ async function dispatch(method,p){
         fbAiLabel:p.fbAiLabel!==undefined?Boolean(p.fbAiLabel):undefined,
         whatsappButton:p.whatsappButton!==undefined?Boolean(p.whatsappButton):undefined,
         bgId:p.bgId||'',
+        autoEditPolicy:p.autoEditPolicy,
       });
       if(res?.bgId)schedulePostBackgrounds([res.bgId]);
       notify();
@@ -1192,7 +1193,7 @@ async function dispatch(method,p){
       return {cleared,skipped,freedBytes,count:cleared.length};
     }
     case 'extensions:overview':{
-      return store.read().accounts.map(a=>({id:a.id,name:a.name||a.email||a.id,extensions:listProfileExtensions(profilePath(dataDir,a.id)),busy:Boolean(browser.isAccountBusy?.(a.id))}));
+      return store.read().accounts.map(a=>({id:a.id,name:a.name||a.email||a.id,email:a.email||'',group:a.group||'',status:a.status||'',avatarMedia:a.avatarMedia||'',avatar:a.avatar||'',extensions:listProfileExtensions(profilePath(dataDir,a.id)),busy:Boolean(browser.isAccountBusy?.(a.id))}));
     }
     case 'extensions:sync':{
       const sourceId=String(p.sourceId||'').trim();

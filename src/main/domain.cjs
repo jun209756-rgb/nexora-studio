@@ -24,7 +24,7 @@ const {clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-w
 const {normalizeNurtureState, normalizeNurtureSettings, normalizeNurturePost, normalizeNurtureJob, planNurtureBulkSchedule, countAccountJobsOnDate, countPostTotalUses, zonedClockParts, NURTURE_JOB_STATUSES} = require('./nurture.cjs');
 const {normalizeSheetAutomationState} = require('./sheet-automation.cjs');
 const {normalizePostEdit} = require('./post-edit-summary.cjs');
-const {normalizeAutoEditConfig} = require('./auto-edit-rules.cjs');
+const {normalizeAutoEditConfig, normalizePostAutoEditPolicy} = require('./auto-edit-rules.cjs');
 const {normalizeMusePoolState} = require('./muse-pool.cjs');
 const {normalizeUpdateRepo} = require('./updater.cjs');
 const LISTS = ['pages','groups','accounts','posts','pools','bindings','jobs','records','backgrounds','media','logs','analyses','batches','postEdits'];
@@ -470,6 +470,11 @@ function validateState(s) {
     if (row.bgId !== undefined && row.bgId !== '' && row.bgId !== null) row.bgId = String(row.bgId);
     if (typeof row.publishMode !== 'string' || !PUBLISH_MODES.includes(row.publishMode)) { row.publishMode = resolvePublishMode(row); row.publishModeSource = 'auto'; }
     if (row.publishModeSource !== 'manual') row.publishModeSource = 'auto';
+    if (row.autoEditPolicy !== undefined) {
+      const normPolicy = normalizePostAutoEditPolicy(row.autoEditPolicy);
+      if (normPolicy) row.autoEditPolicy = normPolicy;
+      else delete row.autoEditPolicy;
+    }
     if (isLegacyCompositePost(row)) { row.compositeLegacy = true; row.compositeLegacyNote = legacyCompositeNote(row); }
     else if (!row.compositeMedia) { delete row.compositeLegacy; delete row.compositeLegacyNote; }
     if (!row.legacyInvalid) validatePost(row);
@@ -642,12 +647,12 @@ function postSnapshot(post,source='registered') {
   // compositeMedia 为 '' (拼接图只作历史审计, 见 legacyCompositeMedia)。
   const mode = resolvePublishMode(post);
   return {caption:post.foreign.trim()?post.foreign:'',zh:post.zh,mediaId:post.compositeMedia||post.mediaId||'',thumbMedia:post.thumbMedia||'',mime:post.mediaMime||'',drive:post.compositeMedia?'':post.drive,cover:post.cover||'',coverMedia:post.coverMedia||'',bgId:post.bgId||'',promo:post.promo||'',source,known:true,capturedAt:now(),compositeMedia:mode==='local_composite'?(post.compositeMedia||''):'',compositeMeta:post.compositeMeta||null,publishCaptionWithComposite:post.publishCaptionWithComposite===true,
-    publishMode:mode,bgStyleId:post.bgId||'',originalMediaId:post.mediaId||'',originalDrive:post.drive||'',legacyComposite:isLegacyCompositePost(post),legacyCompositeMedia:post.compositeMedia||''};
+    publishMode:mode,bgStyleId:post.bgId||'',originalMediaId:post.mediaId||'',originalDrive:post.drive||'',legacyComposite:isLegacyCompositePost(post),legacyCompositeMedia:post.compositeMedia||'',...(post.autoEditPolicy?{autoEditPolicy:clone(post.autoEditPolicy)}:{})};
 }
 function jobSnapshot(job) {
   const mode = resolveJobPublishMode(job);
   return {caption:job.caption||'',zh:job.assetZh||'',mediaId:job.assetComposite||job.assetMedia||'',thumbMedia:job.assetThumbMedia||'',mime:job.assetMime||'',drive:job.assetComposite?'':job.assetDrive||'',cover:job.assetCoverSource||'',coverMedia:job.assetCover||'',bgId:job.bgId||'',promo:job.promo||'',source:'job',jobId:job.id,known:true,capturedAt:now(),publishCaptionWithComposite:job.publishCaptionWithComposite===true,assetComposite:job.assetComposite||'',assetCompositeSha256:job.assetCompositeSha256||job.assetComposite||'',assetCompositeWidth:job.assetCompositeWidth||'',assetCompositeHeight:job.assetCompositeHeight||'',assetKind:job.assetComposite?'composite':(job.assetMedia?'original':'text'),
-    publishMode:mode,bgStyleId:job.bgId||'',originalMediaId:job.originalMediaId||'',legacyComposite:!!job.legacyComposite,legacyCompositeIgnored:!!job.legacyCompositeIgnored};
+    publishMode:mode,bgStyleId:job.bgId||'',originalMediaId:job.originalMediaId||'',legacyComposite:!!job.legacyComposite,legacyCompositeIgnored:!!job.legacyCompositeIgnored,...(job.autoEditPolicy?{autoEditPolicy:clone(job.autoEditPolicy)}:{})};
 }
 // V8.1.10 正文规则: 彩色背景模式 (④⑤) 正文就是 message.text, 永远
 // 完整照发 (逐字一致, 不增删、不改措辞); 其他模式照旧。本地拼接
@@ -766,6 +771,16 @@ function prepareEntity(kind,input,existing,settings=null) {
     else if(existing?.group!==undefined)row.group=text(existing.group).slice(0,40);
     // V8.1.8: 合成图是否同时发正文 (post 级开关, 默认关, 即文案只在图上)。
     row.publishCaptionWithComposite=input.publishCaptionWithComposite!==undefined?input.publishCaptionWithComposite===true:(existing?.publishCaptionWithComposite===true);
+    // V8.1.97: 单条帖文（含合成图/本地上传帖文）独立自动改帖策略（可选：关闭 / 只追加表情 / 完整改帖 + 次数）
+    if(input.autoEditPolicy!==undefined){
+      const normPolicy=normalizePostAutoEditPolicy(input.autoEditPolicy);
+      if(normPolicy)row.autoEditPolicy=normPolicy;
+      else delete row.autoEditPolicy;
+    }else if(existing?.autoEditPolicy){
+      const normPolicy=normalizePostAutoEditPolicy(existing.autoEditPolicy);
+      if(normPolicy)row.autoEditPolicy=normPolicy;
+      else delete row.autoEditPolicy;
+    }
     validatePost(row);delete row.legacyInvalid;
     const sameSource=existing&&(!row.drive&&!existing.drive||row.drive&&existing.drive&&driveId(row.drive)===driveId(existing.drive));
     // 换素材来源时清掉原始素材缓存; 但彩色背景模式下的历史拼接图
@@ -1759,7 +1774,7 @@ function createDomain(store) {
           const bgMethod=isBg?((colorBgPublishMethod==='color-bg-manual'||mode==='review')?'color-bg-manual':'color-bg-direct'):'';
           const jobStatus=asDraft?'draft':(bgMethod==='color-bg-manual'?'awaiting_manual':'armed');
           jobs.push({id:uid('job'),page:item.page,post:item.post,target:item.target,account:uniqueAccounts[0],accounts:uniqueAccounts,time:(item.time&&Number.isFinite(Date.parse(item.time))?new Date(item.time).toISOString():slot.time),intervalMinutes:clampDefaultPageIntervalMinutes(interval),autoDelayed:slot.autoDelayed,autoDelayReason:slot.autoDelayReason,mode,status:jobStatus,armedAt:jobStatus==='armed'?now():'',startedAt:'',finishedAt:'',publishedAt:'',delayReason:'',delayUntil:'',phase:'',intervalBaseAt:'',browserCloseResult:'',preflightDurationMs:null,postcheckDurationMs:null,postcheckPassed:null,postcheckError:'',caption:jobCaption,publishCaptionWithComposite:pubMode==='local_composite'?publishCaption:true,assetDrive:pubMode==='local_composite'?'':post.drive,assetMedia:assetId,assetMediaIds,assetThumbMedia:(legacyIgnored&&post.origThumbMedia)||post.thumbMedia||'',assetCover:post.coverMedia||'',assetCoverSource:post.cover||'',assetMime:mime,assetComposite:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeSha256:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeWidth:pubMode==='local_composite'?(post.compositeMeta?.width||''):'' ,assetCompositeHeight:pubMode==='local_composite'?(post.compositeMeta?.height||''):'' ,assetKind:pubMode==='local_composite'?'composite':(post.mediaId?'original':'text'),assetZh:post.zh,bgId:(isBg||pubMode==='local_composite')?post.bgId:'',promo:post.promo,error:'',created:now(),
-            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',assetMediaRepeatCount:clampMediaRepeatCount(post.mediaRepeatCount),legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,pinnedComment:String(post.pinnedComment||'').trim().slice(0,4000),...(allowRepeat?{allowRepeat:true}:{}),...(batch&&batch.id?{batchId:String(batch.id),batchLabel:String(batch.label||'').slice(0,60)}:{})});
+            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',assetMediaRepeatCount:clampMediaRepeatCount(post.mediaRepeatCount),legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,pinnedComment:String(post.pinnedComment||'').trim().slice(0,4000),...(post.autoEditPolicy?{autoEditPolicy:clone(post.autoEditPolicy)}:{}),...(allowRepeat?{allowRepeat:true}:{}),...(batch&&batch.id?{batchId:String(batch.id),batchLabel:String(batch.label||'').slice(0,60)}:{})});
         }
         s.jobs.push(...jobs);
         if(batch&&batch.id){
@@ -2067,10 +2082,15 @@ function createDomain(store) {
       const clean={};
       for(const key of ['fbAiLabel','whatsappButton'])if(patch&&patch[key]!==undefined)clean[key]=patch[key]===true;
       if(patch&&patch.mediaRepeatCount!==undefined)clean.mediaRepeatCount=clampMediaRepeatCount(patch.mediaRepeatCount);
+      if(patch&&patch.autoEditPolicy!==undefined)clean.autoEditPolicy=normalizePostAutoEditPolicy(patch.autoEditPolicy);
       if(!Object.keys(clean).length)throw new Error('没有需要修改的开关。');
       return mutate(applyAll?'全库一键修改帖文发布开关':'修改帖文发布开关',s=>{
         let updatedCount=0;
-        for(const row of s.posts)if(applyAll||idSet.has(row.id)){Object.assign(row,clean);updatedCount++;}
+        for(const row of s.posts)if(applyAll||idSet.has(row.id)){
+          Object.assign(row,clean);
+          if(clean.autoEditPolicy===null)delete row.autoEditPolicy;
+          updatedCount++;
+        }
         return {updatedCount,all:applyAll,...clean};
       });
     },

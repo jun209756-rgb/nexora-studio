@@ -32,8 +32,26 @@ const ROUTE_PACES = Object.freeze({
 const CAPTION_STRATEGIES = Object.freeze({
   smart: '智能组合（无正文→文案+表情；已有正文→保留正文并追加/微调表情）',
   emoji_only: '仅加减表情符号（不替换正文）',
+  combo_always: '完整改帖（使用软件文案+表情随机组合）',
   rotate_combo: '每轮换新文案+表情组合（已有正文时仍优先保留原正文）',
 });
+
+// V8.1.97: 单条帖文（含合成图/本地上传帖文）独立自动改帖策略：
+//   null             -> 未单独指定，跟随全局自动改帖配置；
+//   { enabled:false } -> 本帖明确不自动改帖（即使全局自动改帖开启也跳过）；
+//   { enabled:true, mode:'emoji_only'|'full', rounds:1..60 } -> 发布后按此模式与次数自动改帖。
+function normalizePostAutoEditPolicy(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw !== 'object') return null;
+  if (raw.enabled === false) return { enabled: false };
+  if (raw.enabled === true) {
+    const mode = (raw.mode === 'full' || raw.mode === 'combo_always') ? 'full' : 'emoji_only';
+    const r = Math.round(Number(raw.rounds));
+    const rounds = Number.isFinite(r) && r >= 1 ? Math.min(60, r) : 10;
+    return { enabled: true, mode, rounds };
+  }
+  return null;
+}
 
 const PRESET_OFFSETS_MINUTES = Object.freeze([
   15, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320,
@@ -1315,6 +1333,7 @@ module.exports = {
   buildRouteStepsForPost,
   defaultAutoEditConfig,
   normalizeAutoEditConfig,
+  normalizePostAutoEditPolicy,
   mergeGlobalDecisionRule,
   formatOffsetLabel,
   ruleMatchesRecord,

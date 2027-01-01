@@ -24,7 +24,7 @@ const TINY_PNG = Buffer.from(
 );
 
 test('V8.1.95 版本号、CHANGELOG 与界面回归校验（原生背景ID多传、双头像、采集分组、单帖独立展开）', () => {
-  assert.equal(pkg.version, '8.1.96');
+  assert.equal(pkg.version, '8.1.97');
   const changelog = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');
   assert.ok(changelog.includes('## v8.1.95'), 'CHANGELOG 应包含 v8.1.95 中文更新说明');
 
@@ -237,7 +237,8 @@ test('V8.1.95 浏览器插件识别与同步：支持开发者模式「已解压
   assert.ok(fs.existsSync(path.join(loadDirs[0], 'manifest.json')));
 
   const launchOpts = buildPersistentLaunchOptions({ wantHeadless: false, loadExtensionDirs: loadDirs });
-  assert.ok(launchOpts.args.some(a => a.startsWith('--load-extension=') && a.includes(extId)), '启动目标浏览器时应自动附加 --load-extension 参数');
+  assert.ok(launchOpts.args.includes('--disable-features=DisableLoadExtensionCommandLineSwitch'), 'Chrome 137+ 启动时应解锁 --load-extension 参数');
+  assert.ok(launchOpts.args.some(a => a.startsWith('--load-extension=') && (a.includes(extId) || a.includes('my-fb-bg-helper'))), '启动目标浏览器时应自动附加 --load-extension 参数');
 });
 
 test('V8.1.95 互动采集账号异常自动切换：账号 A 登出后无缝切换同分组健康账号 B 重试并完成全部采集', async t => {

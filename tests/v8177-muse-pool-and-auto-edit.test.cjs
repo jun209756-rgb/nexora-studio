@@ -60,7 +60,7 @@ function makeStore(extra = {}) {
 }
 
 test('V8.1.88: 版本号升级至 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.96');
+  assert.equal(pkg.version, '8.1.97');
 });
 
 test('V8.1.88 Muse 隐私硬隔离: URL 白名单、本机信息脱敏、代理凭据加密保存与日志脱敏', () => {

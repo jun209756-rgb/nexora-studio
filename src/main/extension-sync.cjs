@@ -165,7 +165,33 @@ function listProfileExtensions(profileRoot) {
       if (!merged.has(id) || item.unpacked) merged.set(id, item);
     }
   }
-  // 3) 也检查通过本软件同步过来的已解压插件缓存目录（.nexora-synced-extensions/<id>）
+  // 3) 也检查通过本软件同步过来的已解压插件清单与缓存目录（.nexora-synced-extensions.json / .nexora-synced-extensions/<id>）
+  const syncedManifest = readJson(path.join(profileRoot, SYNCED_MANIFEST_FILE));
+  if (Array.isArray(syncedManifest?.unpackedEntries)) {
+    for (const ent of syncedManifest.unpackedEntries) {
+      const id = String(ent?.id || '').trim();
+      if (!EXT_ID_RE.test(id) || BUILTIN_EXT_IDS.has(id)) continue;
+      const sourceDir = String(ent?.sourceDir || '').trim();
+      const fallbackDir = String(ent?.fallbackDir || '').trim();
+      const activeDir = (sourceDir && fs.existsSync(path.join(sourceDir, 'manifest.json')))
+        ? path.resolve(sourceDir)
+        : ((fallbackDir && fs.existsSync(path.join(fallbackDir, 'manifest.json'))) ? path.resolve(fallbackDir) : '');
+      if (!activeDir) continue;
+      const manifest = readJson(path.join(activeDir, 'manifest.json'));
+      if (!manifest) continue;
+      if (!merged.has(id) || merged.get(id)?.unpacked) {
+        merged.set(id, {
+          id,
+          name: resolveManifestName(activeDir, manifest) || String(ent?.name || id),
+          version: String(manifest.version || ''),
+          unpacked: true,
+          path: activeDir,
+          profileSubdir: resolveActiveProfileSubdir(profileRoot),
+          location: 4,
+        });
+      }
+    }
+  }
   const syncedRoot = path.join(profileRoot, SYNCED_UNPACKED_DIR);
   try {
     for (const ent of fs.readdirSync(syncedRoot, { withFileTypes: true })) {
@@ -189,27 +215,62 @@ function listProfileExtensions(profileRoot) {
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 
-// V8.1.95: 启动账号浏览器时读取该账号已同步的开发者模式（已解压）插件目录，自动通过 --load-extension 加载
+// V8.1.95 / V8.1.97: 启动账号浏览器时读取该账号所有开发者模式（已解压）插件目录，自动通过 --load-extension 加载：
+// 1. 优先使用同机原始解压目录 sourceDir（保持 Chrome 按路径哈希得到的 32 位扩展 ID 与源账号 100% 一致，
+//    确保复制过去的 Local Extension Settings / IndexedDB 填表配置直接生效）；若原目录已移动再回落本地备份目录；
+// 2. 同时扫描该账号自身 Preferences / Secure Preferences 登记的开发者模式插件（让源账号与手动安装的账号也绝不在重启后丢失插件）；
+// 3. 按扩展 ID 去重，避免同一个插件被重复加载两次。
 function readSyncedLoadExtensionDirs(profileRoot) {
   if (!profileRoot) return [];
   const dirs = [];
-  const pushValid = dirPath => {
+  const seenIds = new Set();
+  const pushValid = (dirPath, extId = '') => {
     const raw = String(dirPath || '').trim();
-    if (!raw) return;
+    if (!raw) return false;
     const resolved = path.resolve(raw);
-    if (dirs.includes(resolved)) return;
+    const idKey = EXT_ID_RE.test(String(extId || '').trim()) ? String(extId).trim() : '';
+    if (idKey && seenIds.has(idKey)) return false;
+    if (dirs.includes(resolved)) {
+      if (idKey) seenIds.add(idKey);
+      return true;
+    }
     try {
-      if (fs.existsSync(path.join(resolved, 'manifest.json'))) dirs.push(resolved);
+      if (fs.existsSync(path.join(resolved, 'manifest.json'))) {
+        dirs.push(resolved);
+        if (idKey) seenIds.add(idKey);
+        return true;
+      }
     } catch {}
+    return false;
   };
   const manifestList = readJson(path.join(profileRoot, SYNCED_MANIFEST_FILE));
+  if (Array.isArray(manifestList?.unpackedEntries)) {
+    for (const ent of manifestList.unpackedEntries) {
+      const id = String(ent?.id || '').trim();
+      if (!pushValid(ent?.sourceDir, id)) {
+        pushValid(ent?.fallbackDir, id);
+      }
+    }
+  }
   if (Array.isArray(manifestList?.unpackedDirs)) {
-    for (const d of manifestList.unpackedDirs) pushValid(d);
+    for (const d of manifestList.unpackedDirs) {
+      const base = path.basename(String(d || ''));
+      pushValid(d, EXT_ID_RE.test(base) ? base : '');
+    }
+  }
+  // 同时读取账号自身 Preferences / Secure Preferences 里的开发者模式已解压插件（保护源账号与单账号手动安装）
+  for (const sub of listCandidateProfileSubdirs(profileRoot)) {
+    const subMap = scanExtensionsInSubdir(profileRoot, sub);
+    for (const ext of subMap.values()) {
+      if (ext.unpacked && ext.path) {
+        pushValid(ext.path, ext.id);
+      }
+    }
   }
   const syncedRoot = path.join(profileRoot, SYNCED_UNPACKED_DIR);
   try {
     for (const ent of fs.readdirSync(syncedRoot, { withFileTypes: true })) {
-      if (ent.isDirectory()) pushValid(path.join(syncedRoot, ent.name));
+      if (ent.isDirectory()) pushValid(path.join(syncedRoot, ent.name), EXT_ID_RE.test(ent.name) ? ent.name : '');
     }
   } catch {}
   return dirs;
@@ -269,21 +330,32 @@ function syncExtensions({dataDir, sourceId, targetIds, profilePathFn, copySettin
         if (fs.existsSync(p)) { fs.mkdirSync(backupDir, {recursive: true}); fs.copyFileSync(p, path.join(backupDir, f)); }
       }
       for (const d of EXT_DIRS_CORE) { if (copyDirReplace(path.join(srcProfileDir, d), path.join(tgtProfileDir, d))) res.copied.push(d); }
-      // 复制开发者模式「已解压的扩展程序」到目标账号的 .nexora-synced-extensions/<id> 并登记启动自动加载列表
+      // 复制开发者模式「已解压的扩展程序」备份到目标账号的 .nexora-synced-extensions/<id>，
+      // 同时在清单中优先登记同机原始路径 sourceDir（保持 Chrome 按路径计算的 32 位扩展 ID 与源账号完全一致，
+      // 这样「FB 发帖填表工具 V3」等插件的表格配置与数据不会因扩展 ID 变动而失效！）。
       const unpackedPathMap = new Map();
+      const unpackedEntries = [];
       const syncedDirs = [];
       const tgtSyncedRoot = path.join(tgtRoot, SYNCED_UNPACKED_DIR);
       fs.rmSync(tgtSyncedRoot, { recursive: true, force: true });
       for (const ext of unpackedExts) {
+        const sourceDir = path.resolve(ext.path);
         const destExtDir = path.join(tgtSyncedRoot, ext.id);
         fs.mkdirSync(path.dirname(destExtDir), { recursive: true });
-        fs.cpSync(ext.path, destExtDir, { recursive: true, force: true, dereference: false });
-        unpackedPathMap.set(ext.id, destExtDir);
-        syncedDirs.push(destExtDir);
+        fs.cpSync(sourceDir, destExtDir, { recursive: true, force: true, dereference: false });
+        const preferredPath = fs.existsSync(path.join(sourceDir, 'manifest.json')) ? sourceDir : destExtDir;
+        unpackedPathMap.set(ext.id, preferredPath);
+        unpackedEntries.push({ id: ext.id, name: ext.name, sourceDir, fallbackDir: destExtDir });
+        syncedDirs.push(preferredPath);
       }
-      if (syncedDirs.length) {
-        fs.writeFileSync(path.join(tgtRoot, SYNCED_MANIFEST_FILE), JSON.stringify({ updatedAt: new Date().toISOString(), sourceId, unpackedDirs: syncedDirs }, null, 2), 'utf8');
-        res.copied.push(`Unpacked(${syncedDirs.length})`);
+      if (unpackedEntries.length) {
+        fs.writeFileSync(path.join(tgtRoot, SYNCED_MANIFEST_FILE), JSON.stringify({
+          updatedAt: new Date().toISOString(),
+          sourceId,
+          unpackedEntries,
+          unpackedDirs: syncedDirs,
+        }, null, 2), 'utf8');
+        res.copied.push(`Unpacked(${unpackedEntries.length})`);
       } else {
         fs.rmSync(path.join(tgtRoot, SYNCED_MANIFEST_FILE), { force: true });
       }
@@ -297,8 +369,13 @@ function syncExtensions({dataDir, sourceId, targetIds, profilePathFn, copySettin
         for (const n of names) { fs.mkdirSync(idbTgt, {recursive: true}); fs.cpSync(path.join(idbSrc, n), path.join(idbTgt, n), {recursive: true, force: true}); }
         if (names.length) res.copied.push('IndexedDB(' + names.length + ')');
       }
-      // 合并写入 Preferences / Secure Preferences 的 extensions 区块（保留目标账号其他浏览器配置，同时兼容原打包与已解压插件）
+      // V8.1.97: 避免把源账号跨目录 HMAC 签名的 Secure Preferences 强行覆盖到纯开发者模式目标账号
+      // （Chrome 检测到跨目录 MAC 不一致会直接清空扩展列表导致重启后插件消失！）。
+      // 仅当源账号包含 Chrome 商店打包插件（!unpacked）时才复制 Secure Preferences；
+      // Preferences 始终安全合并 extensions 区块并开启 developer_mode。
+      const hasPackedStoreExts = srcExts.some(e => !e.unpacked);
       for (const f of EXT_FILES) {
+        if (f === 'Secure Preferences' && !hasPackedStoreExts) continue;
         const srcP = path.join(srcProfileDir, f);
         const tgtP = path.join(tgtProfileDir, f);
         if (!fs.existsSync(srcP)) continue;

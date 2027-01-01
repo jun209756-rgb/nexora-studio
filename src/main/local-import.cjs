@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { sniff } = require('./media.cjs');
+const { normalizePostAutoEditPolicy } = require('./auto-edit-rules.cjs');
 
 const ALLOWED_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const ALLOWED_VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.webm']);
@@ -55,6 +56,7 @@ async function importLocalMediaFiles({
   fbAiLabel = undefined,
   whatsappButton = undefined,
   bgId = '',
+  autoEditPolicy = undefined,
 } = {}) {
   const list = Array.isArray(filePaths) ? filePaths.slice(0, MAX_FILES_PER_IMPORT) : [];
   const cleanGroup = String(group || '').trim().slice(0, 40);
@@ -68,6 +70,8 @@ async function importLocalMediaFiles({
   const hasFlagPatch = {};
   if (typeof fbAiLabel === 'boolean') hasFlagPatch.fbAiLabel = fbAiLabel;
   if (typeof whatsappButton === 'boolean') hasFlagPatch.whatsappButton = whatsappButton;
+  const normAutoEdit = normalizePostAutoEditPolicy(autoEditPolicy);
+  if (normAutoEdit) hasFlagPatch.autoEditPolicy = normAutoEdit;
 
   // 支持无媒体文件但填了「背景图 ID + 引导语」直接创建彩帖（3 彩帖）
   if (!list.length) {

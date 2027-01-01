@@ -5,7 +5,7 @@
 const crypto = require('node:crypto');
 const { effectiveMaxBrowsersForState, rankHealthyAccountsForPage } = require('./domain.cjs');
 const { normalizeMetricsSnapshot, normalizePostEdit, formatIntervalDuration } = require('./post-edit-summary.cjs');
-const { normalizeAutoEditConfig, ruleMatchesRecord, formatOffsetLabel, buildRouteStepsForPost } = require('./auto-edit-rules.cjs');
+const { normalizeAutoEditConfig, normalizePostAutoEditPolicy, generateFrontLoadedRoute, ruleMatchesRecord, formatOffsetLabel, buildRouteStepsForPost } = require('./auto-edit-rules.cjs');
 
 function text(v) { return String(v ?? '').trim(); }
 
@@ -570,7 +570,11 @@ function createPostEditScheduler({
             offsetMinutes,
             triggerSummary: fixedCaption
               ? `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)} · 手动编辑路线）`
-              : `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：达标前${cfg.captionTable.some(x => x.enabled !== false) ? '无正文随机文案+表情、已有正文追加表情' : `自动加减 ${cfg.emojiMinCount}-${cfg.emojiMaxCount} 个表情`}，达标加引导语`,
+              : cfg.captionStrategy === 'emoji_only'
+                ? `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：只追加表情（保留原正文，随机加减 ${cfg.emojiMinCount}-${cfg.emojiMaxCount} 个表情）`
+                : cfg.captionStrategy === 'combo_always'
+                  ? `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：完整改帖（软件随机文案 + 表情组合）`
+                  : `第 ${idx + 1}/${totalRounds} 轮（${formatOffsetLabel(offsetMinutes)}）：达标前${cfg.captionTable.some(x => x.enabled !== false) ? '无正文随机文案+表情、已有正文追加表情' : `自动加减 ${cfg.emojiMinCount}-${cfg.emojiMaxCount} 个表情`}，达标加引导语`,
             batchId,
           });
           s.postEdits.push(row);
@@ -593,18 +597,51 @@ function createPostEditScheduler({
     if (!rid || !store) return { enrolled: 0 };
     const s = store.read();
     const cfg = normalizeAutoEditConfig(s.autoEditConfig);
-    if (!cfg.enabled) return { enrolled: 0 };
     const rec = (s.records || []).find(r => r.id === rid);
-    if (!rec || !rec.link || !ruleMatchesRecord(cfg, rec)) return { enrolled: 0 };
+    if (!rec || !rec.link) return { enrolled: 0 };
+
+    // V8.1.97: 优先读取单条帖文（尤其是合成图/上传时）独立配置的自动改帖策略：
+    //   - { enabled: false } -> 本帖明确不自动改帖（即使全局自动改帖开关是开的，也跳过）；
+    //   - { enabled: true, mode: 'emoji_only' | 'full', rounds } -> 即使全局自动改帖开关未开，也按本帖设定的模式与次数自动排程！
+    //   - 未单独配置 (null) -> 沿用全局自动改帖规则。
+    const livePost = (s.posts || []).find(p => p.id === rec.post) || null;
+    const postPolicy = normalizePostAutoEditPolicy(livePost?.autoEditPolicy ?? rec.contentSnapshot?.autoEditPolicy);
+    if (postPolicy && postPolicy.enabled === false) {
+      return { enrolled: 0, skippedReason: 'post_auto_edit_disabled' };
+    }
+
+    let effectiveCfg = cfg;
+    if (postPolicy && postPolicy.enabled === true) {
+      const rounds = postPolicy.rounds;
+      const generatedOffsets = generateFrontLoadedRoute({
+        rounds,
+        pace: cfg.routePace,
+        totalMinutes: cfg.routeTotalMinutes,
+        jitter: true,
+      });
+      effectiveCfg = normalizeAutoEditConfig({
+        ...cfg,
+        enabled: true,
+        captionStrategy: postPolicy.mode === 'full' ? 'combo_always' : 'emoji_only',
+        routeRounds: rounds,
+        offsetsMinutes: generatedOffsets,
+        customRouteSteps: [],
+        perPostRandomize: false,
+        roundsJitterPct: 0,
+      });
+    } else {
+      if (!cfg.enabled || !ruleMatchesRecord(cfg, rec)) return { enrolled: 0 };
+    }
+
     try {
       const res = scheduleAutoEditsForRecords({
         recordIds: [rid],
-        configOverride: cfg,
+        configOverride: effectiveCfg,
         baseTimeMode: 'publish',
         skipPastOffsets: true,
         replaceExisting: false,
       });
-      return { enrolled: res.created, batchId: res.batchId };
+      return { enrolled: res.created, batchId: res.batchId, mode: postPolicy?.mode || effectiveCfg.captionStrategy };
     } catch (e) {
       logger?.warn?.('post-edit:auto-enroll-failed', JSON.stringify({ recordId: rid, error: String(e?.message || e) }));
       return { enrolled: 0 };

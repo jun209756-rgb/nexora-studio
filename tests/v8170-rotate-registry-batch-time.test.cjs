@@ -18,7 +18,7 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const tick = () => new Promise(r => setImmediate(r));
 
 test('V8.1.88 version bumped', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '8.1.96');
+  assert.equal(JSON.parse(read('package.json')).version, '8.1.97');
 });
 
 test('V8.1.88 "Can\'t Create Page" toast is classified as a rate limit', () => {
