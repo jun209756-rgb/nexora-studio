@@ -20,11 +20,11 @@ const {
   previewAutoEditSequence,
 } = require('../src/main/auto-edit-rules.cjs');
 
-test('V8.1.83 版本号为 8.1.83', () => {
-  assert.equal(pkg.version, '8.1.83');
+test('V8.1.84 版本号为 8.1.84', () => {
+  assert.equal(pkg.version, '8.1.84');
 });
 
-test('V8.1.83 改帖路线支持 10/20/30/50/60 次精准生成与整条路线预览', () => {
+test('V8.1.84 改帖路线支持 10/20/30/50/60 次精准生成与整条路线预览', () => {
   for (const [rounds, hours] of [[10, 24], [20, 48], [30, 72], [50, 168], [60, 360]]) {
     const route = generateFrontLoadedRoute({ rounds, totalHours: hours, jitter: false });
     assert.equal(route.length, rounds, `选择 ${rounds} 次时必须精准生成 ${rounds} 个时间点`);
@@ -48,7 +48,7 @@ test('V8.1.83 改帖路线支持 10/20/30/50/60 次精准生成与整条路线�
   assert.equal(preview.length, 17, '15 轮路线 + 1 轮达标挂链接 + 1 轮达标后表情微调 = 17 项预览');
 });
 
-test('V8.1.83 改前采数增长推迟：距上次新增达标推迟自定义时长、未达标正常改、总点赞达标优先加引导语', () => {
+test('V8.1.84 改前采数增长推迟：距上次新增达标推迟自定义时长、未达标正常改、总点赞达标优先加引导语', () => {
   const rule = normalizeAutoEditConfig({
     deferOnGrowthEnabled: true,
     deferGrowthMetric: 'likes',
@@ -101,7 +101,7 @@ test('V8.1.83 改前采数增长推迟：距上次新增达标推迟自定义时
   assert.equal(checkGrowthDefer({ ...rule, deferOnGrowthEnabled: false }, { liveMetrics: { likes: 999 } }).shouldDefer, false);
 });
 
-test('V8.1.83 浏览器改帖执行触发增长推迟时：自动改期顺延后续轮次并刷新对比基线', async t => {
+test('V8.1.84 浏览器改帖执行触发增长推迟时：自动改期顺延后续轮次并刷新对比基线', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8181-defer-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -222,7 +222,7 @@ test('V8.1.83 浏览器改帖执行触发增长推迟时：自动改期顺延后
   assert.equal(sAfter.records.find(r => r.id === 'rec_1').likes, 45);
 });
 
-test('V8.1.83 自动定时采集支持手输任意分钟频率 + 界面结构验证（倒计时、路线预览位置、简化判定）', async t => {
+test('V8.1.84 自动定时采集支持手输任意分钟频率 + 界面结构验证（倒计时、路线预览位置、简化判定）', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8181-set-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });

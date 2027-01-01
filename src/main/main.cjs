@@ -436,7 +436,9 @@ async function dispatch(method,p){
     case 'muse-pool:account:save':return musePool.saveAccount(p||{});
     case 'muse-pool:account:delete':return musePool.deleteAccount(p.id);
     case 'muse-pool:account:login':return musePool.openLoginWindow(p.id);
+    case 'muse-pool:account:show':return musePool.showAccountWindow(p.id);
     case 'muse-pool:account:test':return musePool.testAccount(p.id);
+    case 'muse-pool:logs:clear':return musePool.clearLogs();
     case 'muse-pool:start-all':return musePool.startAllEnabled();
     case 'import:preview':{
       assertKind(p.kind);

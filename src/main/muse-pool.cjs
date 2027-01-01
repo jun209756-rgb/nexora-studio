@@ -102,9 +102,99 @@ function sanitizePromptForMuse(rawPrompt, { mode = 'ui' } = {}) {
   const maxLen = mode === 'growth' ? 24000 : 6000;
   if (text.length > maxLen) text = text.slice(0, maxLen);
   const boundary = mode === 'growth'
-    ? '【严格隔离规则】你仅作为 Facebook 专页运营与内容增长分析助手，不访问任何本机文件、Cookie 或系统信息；请严格依据下方脱敏数据输出中文分析报告。'
-    : '【严格隔离规则】你仅作为 Facebook 网页发帖/改帖界面按钮定位助手，不访问任何本机文件或系统信息；只根据下方脱敏界面信息输出单个纯 JSON 对象。';
+    ? '【严格隔离规则】你仅作为 Facebook 专页运营与内容增长分析助手，不访问任何本机文件、Cookie 或系统信息；不要调用外部工具，请严格依据下方脱敏数据直接输出中文分析报告。'
+    : '【严格隔离规则·极速纯文本】你仅作为 Facebook 网页发帖/改帖界面的纯文本 JSON 决策助手，绝不访问本机文件或系统信息；不要调用外部工具、不要打开云端浏览器或虚拟机、不要输出解释文字，只根据下方脱敏界面信息秒回单个纯 JSON 对象。';
   return `${boundary}\n${text}`;
+}
+
+// V8.1.84: 括号配平 JSON 提取器（支持嵌套对象、Markdown ```json 代码块与夹杂说明文字，绝不因多花括号截断）
+function extractBalancedJsonObjects(rawText) {
+  const s = String(rawText || '');
+  if (!s) return [];
+  const found = [];
+  let i = 0;
+  while (i < s.length) {
+    const start = s.indexOf('{', i);
+    if (start < 0) break;
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    let end = -1;
+    for (let j = start; j < s.length; j++) {
+      const ch = s[j];
+      if (inStr) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) { end = j; break; }
+      }
+    }
+    if (end > start) {
+      const slice = s.slice(start, end + 1);
+      try {
+        const parsed = JSON.parse(slice);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          found.push({ text: slice, parsed });
+        }
+      } catch {}
+      i = end + 1;
+    } else {
+      i = start + 1;
+    }
+  }
+  return found;
+}
+
+function pickReplyJsonFromText(rawText, excludeSet = null) {
+  const objs = extractBalancedJsonObjects(rawText);
+  for (let i = objs.length - 1; i >= 0; i--) {
+    const { text, parsed } = objs[i];
+    if (excludeSet && excludeSet.has(text)) continue;
+    if (
+      Object.hasOwn(parsed, 'action')
+      || Object.hasOwn(parsed, 'found')
+      || Object.hasOwn(parsed, 'status')
+      || Object.hasOwn(parsed, 'ok')
+      || Object.hasOwn(parsed, 'markId')
+      || Object.hasOwn(parsed, 'mark_id')
+      || Object.hasOwn(parsed, 'box')
+    ) {
+      return text;
+    }
+  }
+  return '';
+}
+
+function normalizeMuseCallLog(raw = {}) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const latency = Number(r.latencyMs);
+  return {
+    id: String(r.id || ('mlog_' + crypto.randomUUID().slice(0, 12))).slice(0, 64),
+    at: typeof r.at === 'string' && r.at ? r.at : new Date().toISOString(),
+    accountId: String(r.accountId || '').slice(0, 80),
+    accountName: String(r.accountName || '').slice(0, 60),
+    provider: String(r.provider || 'muse-pool').slice(0, 40),
+    purpose: String(r.purpose || 'AI 辅助调用').slice(0, 80),
+    action: String(r.action || 'ask').slice(0, 32),
+    summary: String(r.summary || '').slice(0, 180),
+    targetAccount: String(r.targetAccount || '').slice(0, 60),
+    pageUrl: (() => {
+      const u = String(r.pageUrl || '').trim();
+      if (!u) return '';
+      try { const parsed = new URL(u); return (parsed.origin + parsed.pathname).slice(0, 180); } catch { return u.split(/[?#]/)[0].slice(0, 180); }
+    })(),
+    ok: r.ok === true,
+    code: String(r.code || (r.ok ? 'ok' : 'error')).slice(0, 40),
+    latencyMs: Number.isFinite(latency) && latency >= 0 ? Math.round(latency) : 0,
+    replyPreview: String(r.replyPreview || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+    diagnostic: String(r.diagnostic || '').replace(/\s+/g, ' ').trim().slice(0, 220),
+  };
 }
 
 function todayKey(nowMs = Date.now()) {
@@ -156,8 +246,10 @@ function defaultMusePoolState() {
     assistPublish: true,
     assistEdit: true,
     museAgentFirst: true,
+    showWindowOnAsk: false,
     allowScreenshot: true,
     accounts: [],
+    logs: [],
   };
 }
 
@@ -177,6 +269,9 @@ function normalizeMusePoolState(raw = {}) {
       accounts.push(norm);
     });
   }
+  const logs = Array.isArray(raw.logs)
+    ? raw.logs.filter(x => x && typeof x === 'object').slice(0, 150).map(normalizeMuseCallLog)
+    : [];
   return {
     enabled: raw.enabled === true,
     portalUrl,
@@ -184,8 +279,10 @@ function normalizeMusePoolState(raw = {}) {
     assistPublish: raw.assistPublish !== false,
     assistEdit: raw.assistEdit !== false,
     museAgentFirst: raw.museAgentFirst !== false,
+    showWindowOnAsk: raw.showWindowOnAsk === true,
     allowScreenshot: raw.allowScreenshot !== false,
     accounts: accounts.slice(0, 100),
+    logs,
   };
 }
 
@@ -350,10 +447,28 @@ function createMusePoolService({
       if (Object.hasOwn(patch, 'assistPublish')) pool.assistPublish = patch.assistPublish !== false;
       if (Object.hasOwn(patch, 'assistEdit')) pool.assistEdit = patch.assistEdit !== false;
       if (Object.hasOwn(patch, 'museAgentFirst')) pool.museAgentFirst = patch.museAgentFirst !== false;
+      if (Object.hasOwn(patch, 'showWindowOnAsk')) pool.showWindowOnAsk = patch.showWindowOnAsk === true;
       if (Object.hasOwn(patch, 'allowScreenshot')) pool.allowScreenshot = patch.allowScreenshot !== false;
       if (Object.hasOwn(patch, 'portalUrl')) pool.portalUrl = validateMusePortalUrl(patch.portalUrl);
     });
-    logger?.info?.('muse-pool:config', JSON.stringify({ enabled: next.enabled, preferOverApiKeys: next.preferOverApiKeys, assistPublish: next.assistPublish, assistEdit: next.assistEdit }));
+    logger?.info?.('muse-pool:config', JSON.stringify({ enabled: next.enabled, preferOverApiKeys: next.preferOverApiKeys, assistPublish: next.assistPublish, assistEdit: next.assistEdit, museAgentFirst: next.museAgentFirst, showWindowOnAsk: next.showWindowOnAsk }));
+    return getSnapshot();
+  }
+
+  function recordCallLog(entry = {}) {
+    const norm = normalizeMuseCallLog({ ...entry, at: entry.at || new Date(clock()).toISOString() });
+    updatePool('记录 Muse AI 调用日志', pool => {
+      if (!Array.isArray(pool.logs)) pool.logs = [];
+      pool.logs.unshift(norm);
+      if (pool.logs.length > 150) pool.logs = pool.logs.slice(0, 150);
+    });
+    return norm;
+  }
+
+  function clearLogs() {
+    updatePool('清空 Muse AI 调用日志', pool => {
+      pool.logs = [];
+    });
     return getSnapshot();
   }
 
@@ -625,9 +740,38 @@ function createMusePoolService({
     return getSnapshot();
   }
 
-  async function askViaWindow(acc, sanitizedPrompt, { imageBase64 = '', mimeType = 'image/jpeg', expectJson = true, timeoutMs = 0 } = {}) {
-    const win = await ensureSandboxWindow(acc.id, { show: false });
-    // V8.1.83: 重启软件后首次唤醒后台 Muse 窗口，SPA 对话框渲染需 2~6 秒；等待最多 12 秒，绝不在页面刚打开时误判成未登录！
+  async function showAccountWindow(id) {
+    const win = await ensureSandboxWindow(id, { show: true });
+    try {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    } catch {}
+    await inspectWindowLogin(id).catch(() => {});
+    return getSnapshot();
+  }
+
+  function sendNativeClick(wc, x, y) {
+    if (!wc || typeof wc.sendInputEvent !== 'function') return;
+    const rx = Math.max(2, Math.round(Number(x) || 0));
+    const ry = Math.max(2, Math.round(Number(y) || 0));
+    if (!rx || !ry) return;
+    try { wc.sendInputEvent({ type: 'mouseMove', x: rx, y: ry }); } catch {}
+    try { wc.sendInputEvent({ type: 'mouseDown', x: rx, y: ry, button: 'left', clickCount: 1 }); } catch {}
+    try { wc.sendInputEvent({ type: 'mouseUp', x: rx, y: ry, button: 'left', clickCount: 1 }); } catch {}
+  }
+
+  function sendNativeKey(wc, keyCode, modifiers = []) {
+    if (!wc || typeof wc.sendInputEvent !== 'function') return;
+    try { wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers }); } catch {}
+    try { wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers }); } catch {}
+  }
+
+  async function askViaWindow(acc, sanitizedPrompt, { imageBase64 = '', mimeType = 'image/jpeg', expectJson = true, timeoutMs = 0, showWindow = false } = {}) {
+    const poolSnap = readPool();
+    const shouldShow = Boolean(showWindow || poolSnap.showWindowOnAsk);
+    const win = await ensureSandboxWindow(acc.id, { show: shouldShow });
+    // V8.1.83/84: 重启软件后首次唤醒后台 Muse 窗口，SPA 对话框渲染需 2~6 秒；等待最多 12 秒，绝不在页面刚打开时误判成未登录！
     let probe = null;
     let loginFormHits = 0;
     const composerDeadline = Date.now() + 12000;
@@ -641,26 +785,38 @@ function createMusePoolService({
         loginFormHits++;
         if (loginFormHits >= 5) break;
       }
-      await new Promise(r => setTimeout(r, 550));
+      await new Promise(r => setTimeout(r, 500));
     }
     if (!probe?.hasComposer) {
       throw Object.assign(new Error('Muse 账号会话未登录或已失效，请重新打开登录窗口。'), { code: 'needs_login' });
     }
 
-    // 1. 记录发送前的页面文本快照，并把脱敏提示词写入 Muse 对话框并发送
-    const sendRes = await win.webContents.executeJavaScript(`(async ({ prompt, imageBase64, mimeType }) => {
-      const findComposer = () => [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
-        .find(el => {
-          const r = el.getBoundingClientRect();
-          if (r.width < 80 || r.height < 18) return false;
-          const ph = String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '');
-          if (/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph)) return false;
-          return true;
-        });
-      const composer = findComposer();
-      if (!composer) return { ok: false, code: 'no_composer' };
+    const wc = win.webContents;
+    try { if (typeof wc.focus === 'function') wc.focus(); } catch {}
 
-      // 可选：把当前非敏感 Facebook 截图通过文件控件附加到 Muse 输入框（如果页面支持）
+    // 1. 生成本轮唯一尾标 [T:xxxxxx]，用于 100% 不依赖 DOM 标签名的精准回复截取
+    const turnTag = '[T:' + crypto.randomBytes(3).toString('hex') + ']';
+    const wirePrompt = `${sanitizedPrompt}\n${turnTag}`;
+
+    // 2. 定位聊天输入框并拍摄发送前页面快照（支持任意 Meta/Muse DOM 结构，绝不只看 <main>）
+    const prep = await wc.executeJavaScript(`(async ({ imageBase64, mimeType }) => {
+      const findComposer = () => {
+        const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
+          .map(el => {
+            const r = el.getBoundingClientRect();
+            const ph = String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('aria-placeholder') || '');
+            return { el, r, ph };
+          })
+          .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
+        if (!list.length) return null;
+        // 优先选择视口中下方、宽度更大的主聊天输入框
+        list.sort((a, b) => (b.r.bottom + b.r.width * 0.25) - (a.r.bottom + a.r.width * 0.25));
+        return list[0].el;
+      };
+      const composer = findComposer();
+      if (!composer) return { ok: false, code: 'no_composer', url: String(location.href || '') };
+
+      let attachedImg = false;
       if (imageBase64) {
         try {
           const fileInput = document.querySelector('input[type="file"][accept*="image"], input[type="file"]');
@@ -673,125 +829,391 @@ function createMusePoolService({
             dt.items.add(file);
             fileInput.files = dt.files;
             fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-            await new Promise(r => setTimeout(r, 450));
+            attachedImg = true;
+            await new Promise(r => setTimeout(r, 900));
           }
         } catch {}
       }
 
-      const beforeBlocks = [...document.querySelectorAll('article, [data-testid*="message"], [role="listitem"], main p, main pre, main code, main div')]
+      const beforeBlocks = [...document.querySelectorAll('article, [data-testid*="message"], [role="listitem"], [role="log"] *, [dir="auto"], pre, code, p, main *')]
         .map(el => String(el.innerText || '').trim())
         .filter(t => t.length >= 6 && t.length <= 24000)
-        .slice(-40);
-      const beforeLen = String(document.body?.innerText || '').length;
+        .slice(-60);
+      const beforeBody = String(document.body?.innerText || '');
+      const rect = composer.getBoundingClientRect();
+      return {
+        ok: true,
+        url: String(location.href || ''),
+        tag: String(composer.tagName || '').toLowerCase(),
+        role: String(composer.getAttribute('role') || ''),
+        isLexical: composer.getAttribute('data-lexical-editor') === 'true',
+        cx: Math.round(rect.left + Math.min(rect.width * 0.5, 160)),
+        cy: Math.round(rect.top + rect.height / 2),
+        attachedImg,
+        beforeBlocks,
+        beforeBodyLen: beforeBody.length,
+        beforeBodyTail: beforeBody.slice(-1600),
+      };
+    })(${JSON.stringify({ imageBase64: imageBase64 || '', mimeType })})`, true);
 
-      composer.focus();
-      if (composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT') {
-        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-        if (setter) setter.call(composer, prompt);
-        else composer.value = prompt;
-        composer.dispatchEvent(new Event('input', { bubbles: true }));
-      } else {
-        document.execCommand('selectAll', false, null);
-        document.execCommand('insertText', false, prompt);
-        composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: prompt, inputType: 'insertText' }));
-      }
-
-      await new Promise(r => setTimeout(r, 280));
-      const allBtns = [...document.querySelectorAll('button, [role="button"]')].filter(b => {
-        if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
-        const r = b.getBoundingClientRect();
-        return r.width >= 16 && r.height >= 16;
-      });
-      let sendBtn = allBtns.find(b => {
-        const label = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).trim();
-        return /^(?:send|submit|发送|傳送|發送|提交)$/i.test(label) || /send\s*message|发送消息|提交/i.test(label);
-      });
-      if (!sendBtn) {
-        const formScope = composer.closest('form') || composer.parentElement?.parentElement || null;
-        if (formScope) {
-          const nearBtns = [...formScope.querySelectorAll('button[type="submit"], button, [role="button"]')].filter(b => {
-            if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
-            const r = b.getBoundingClientRect();
-            const label = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).toLowerCase();
-            if (/attach|upload|image|file|voice|mic|附件|图片|语音|关闭|close/i.test(label)) return false;
-            return r.width >= 18 && r.height >= 18;
-          });
-          sendBtn = nearBtns[nearBtns.length - 1] || null;
-        }
-      }
-      if (sendBtn) sendBtn.click();
-      else composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-      await new Promise(r => setTimeout(r, 320));
-      const stillHasText = String(composer.value || composer.innerText || '').trim().length > 10;
-      return { ok: true, beforeBlocks, beforeLen, clickedBtn: Boolean(sendBtn), stillHasText };
-    })(${JSON.stringify({ prompt: sanitizedPrompt, imageBase64: imageBase64 || '', mimeType })})`, true);
-
-    if (!sendRes?.ok) {
-      throw Object.assign(new Error('未能定位 Muse 网页对话框，请确认账号已进入聊天页面。'), { code: 'needs_login' });
+    if (!prep?.ok) {
+      throw Object.assign(new Error('未能定位 Muse 网页对话框，请确认账号已进入聊天页面。'), { code: 'needs_login', diagnostic: `url=${prep?.url || ''}` });
     }
 
-    // 若合成 click/keydown 未把输入框内容发出，补发一次 Chromium 原生 Return 键确保发送
-    if (sendRes.stillHasText && typeof win.webContents.sendInputEvent === 'function') {
+    const beforeJsonSet = new Set(extractBalancedJsonObjects(prep.beforeBodyTail || '').map(x => x.text));
+    const beforeSet = new Set(Array.isArray(prep.beforeBlocks) ? prep.beforeBlocks : []);
+
+    // 3. 四层渐进式真实输入（解决隐藏 Electron 窗口下 Meta Lexical / React 受控输入框不触发状态更新的顽疾）
+    sendNativeClick(wc, prep.cx, prep.cy);
+    await new Promise(r => setTimeout(r, 120));
+    sendNativeKey(wc, 'a', ['control']);
+    sendNativeKey(wc, 'Backspace');
+    await new Promise(r => setTimeout(r, 80));
+
+    const layer1 = await wc.executeJavaScript(`(({ prompt }) => {
+      const findComposer = () => {
+        const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
+          .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
+          .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
+        list.sort((a, b) => (b.r.bottom + b.r.width * 0.25) - (a.r.bottom + a.r.width * 0.25));
+        return list[0]?.el || null;
+      };
+      const composer = findComposer();
+      if (!composer) return { ok: false, len: 0, method: 'none' };
+      composer.focus();
+      const readLen = () => String(composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT' ? composer.value : (composer.innerText || composer.textContent || '')).trim().length;
+      let method = '';
+      if (composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT') {
+        const proto = composer.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(composer, prompt);
+        else composer.value = prompt;
+        composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: prompt, inputType: 'insertFromPaste' }));
+        composer.dispatchEvent(new Event('change', { bubbles: true }));
+        method = 'native-setter';
+      } else {
+        // 先清空再派发真实 ClipboardEvent('paste') —— Meta Lexical 编辑器原生拦截 paste 事件并即时更新 EditorState
+        try {
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(composer);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch {}
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', prompt);
+          const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+          composer.dispatchEvent(ev);
+          method = 'clipboard-paste';
+        } catch {}
+      }
+      return { ok: true, len: readLen(), method };
+    })(${JSON.stringify({ prompt: wirePrompt })})`, true).catch(() => ({ ok: false, len: 0, method: 'err' }));
+
+    let insertedLen = Number(layer1?.len) || 0;
+    let inputMethod = layer1?.method || '';
+    const minNeed = Math.min(20, Math.max(5, Math.floor(wirePrompt.length * 0.25)));
+
+    // Layer 2: 若粘贴未进 Lexical（或隐藏窗口下需要原生 IME），直接调用 Electron 原生 webContents.insertText()
+    if (insertedLen < minNeed && typeof wc.insertText === 'function') {
       try {
-        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
-        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+        sendNativeClick(wc, prep.cx, prep.cy);
+        await new Promise(r => setTimeout(r, 80));
+        await wc.insertText(wirePrompt);
+        await new Promise(r => setTimeout(r, 150));
+        insertedLen = await wc.executeJavaScript(`(() => {
+          const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
+            .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
+            .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
+          list.sort((a, b) => (b.r.bottom + b.r.width * 0.25) - (a.r.bottom + a.r.width * 0.25));
+          const c = list[0]?.el;
+          if (!c) return 0;
+          return String(c.tagName === 'TEXTAREA' || c.tagName === 'INPUT' ? c.value : (c.innerText || c.textContent || '')).trim().length;
+        })()`, true).catch(() => 0);
+        inputMethod = 'electron-insertText';
       } catch {}
     }
 
-    // 2. 轮询等待 Muse 回复（界面定位 JSON 最多 45 秒；增长分析长报告最多 95 秒）
-    const waitMs = Math.max(15000, Number(timeoutMs) || (expectJson ? 45000 : 95000));
+    // Layer 3: execCommand 兜底
+    if (insertedLen < minNeed) {
+      insertedLen = await wc.executeJavaScript(`(({ prompt }) => {
+        const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
+          .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
+          .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
+        list.sort((a, b) => (b.r.bottom + b.r.width * 0.25) - (a.r.bottom + a.r.width * 0.25));
+        const c = list[0]?.el;
+        if (!c) return 0;
+        c.focus();
+        document.execCommand('selectAll', false, null);
+        document.execCommand('insertText', false, prompt);
+        c.dispatchEvent(new InputEvent('input', { bubbles: true, data: prompt, inputType: 'insertText' }));
+        return String(c.tagName === 'TEXTAREA' || c.tagName === 'INPUT' ? c.value : (c.innerText || c.textContent || '')).trim().length;
+      })(${JSON.stringify({ prompt: wirePrompt })})`, true).catch(() => 0);
+      inputMethod = 'execCommand';
+    }
+
+    if (insertedLen < 5) {
+      throw Object.assign(
+        new Error('未能将指令填入 Muse 对话输入框，请点击「查看窗口」确认 Muse 已进入聊天界面。'),
+        { code: 'input_failed', diagnostic: `url=${prep.url} tag=${prep.tag} role=${prep.role} method=${inputMethod}` }
+      );
+    }
+
+    // 真实键击激活 React/Lexical 脏状态，确保灰色发送按钮立刻点亮
+    sendNativeKey(wc, 'Space');
+    await new Promise(r => setTimeout(r, 60));
+    sendNativeKey(wc, 'Backspace');
+    await new Promise(r => setTimeout(r, 220));
+
+    // 4. 十层祖先 + 几何邻域定位发送按钮 + 原生鼠标点击 + Return/Ctrl+Return 补发，并在 6 秒内快速校验是否真正发出
+    const findAndClickSend = async () => {
+      const btnInfo = await wc.executeJavaScript(`(() => {
+        const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
+          .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
+          .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
+        list.sort((a, b) => (b.r.bottom + b.r.width * 0.25) - (a.r.bottom + a.r.width * 0.25));
+        const composer = list[0]?.el || null;
+        if (!composer) return { found: false, label: 'no-composer' };
+        const cr = composer.getBoundingClientRect();
+        const badRe = /attach|upload|image|photo|file|voice|mic|audio|close|dismiss|cancel|stop|new\s*chat|menu|sidebar|setting|theme|history|copy|share|thumb|emoji|plus|add|附件|图片|照片|文件|语音|麦克风|关闭|取消|停止|新对话|菜单|设置|复制|分享|表情|添加/i;
+        const goodRe = /^(?:send|submit|ask|发送|傳送|發送|提交|询问|提问|继续)$/i;
+        const goodLooseRe = /send\s*(?:message|prompt)|ask\s*muse|发送消息|发送提示|提交问题|发送/i;
+
+        const isEnabledBtn = b => {
+          if (!b || b === composer || composer.contains(b)) return false;
+          if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+          const r = b.getBoundingClientRect();
+          if (r.width < 16 || r.height < 16 || r.width > 220 || r.height > 90) return false;
+          const st = getComputedStyle(b);
+          if (!st || st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity || 1) < 0.2) return false;
+          return true;
+        };
+
+        const allBtns = [...document.querySelectorAll('button, [role="button"], input[type="submit"]')].filter(isEnabledBtn);
+        // 4a. 精确文字 / aria-label 命中
+        let sendBtn = allBtns.find(b => {
+          const lbl = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.getAttribute('title') || '') + ' ' + String(b.innerText || '')).trim();
+          return (goodRe.test(lbl) || goodLooseRe.test(lbl)) && !badRe.test(lbl);
+        }) || null;
+
+        // 4b. 沿输入框向上走最多 10 层容器（高度 <= 380px）找最右侧非附件按钮
+        if (!sendBtn) {
+          let scope = composer.parentElement;
+          for (let depth = 0; depth < 10 && scope && scope !== document.body; depth++, scope = scope.parentElement) {
+            const sr = scope.getBoundingClientRect();
+            if (sr.height > 380) break;
+            const near = [...scope.querySelectorAll('button[type="submit"], button, [role="button"]')].filter(b => {
+              if (!isEnabledBtn(b)) return false;
+              const lbl = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.getAttribute('title') || '') + ' ' + String(b.innerText || '')).trim();
+              if (badRe.test(lbl)) return false;
+              return true;
+            });
+            if (near.length) {
+              near.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+              sendBtn = near[0];
+              break;
+            }
+          }
+        }
+
+        // 4c. 几何邻域（输入框同一水平带 ±90px 内右侧的图标按钮）
+        if (!sendBtn) {
+          const geo = allBtns.filter(b => {
+            const r = b.getBoundingClientRect();
+            const lbl = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).trim();
+            if (badRe.test(lbl)) return false;
+            const vOverlap = r.bottom >= cr.top - 90 && r.top <= cr.bottom + 90;
+            const rightSide = r.left >= cr.left + cr.width * 0.45 && r.left <= cr.right + 160;
+            return vOverlap && rightSide;
+          });
+          if (geo.length) {
+            geo.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+            sendBtn = geo[0];
+          }
+        }
+
+        if (!sendBtn) return { found: false, label: 'not-found', btnCount: allBtns.length };
+        const br = sendBtn.getBoundingClientRect();
+        const label = (String(sendBtn.getAttribute('aria-label') || '') || String(sendBtn.innerText || '') || sendBtn.tagName).trim().slice(0, 40);
+        try { sendBtn.click(); } catch {}
+        return { found: true, label, bx: Math.round(br.left + br.width / 2), by: Math.round(br.top + br.height / 2) };
+      })()`, true).catch(() => ({ found: false, label: 'eval-err' }));
+      if (btnInfo?.found && btnInfo.bx > 0 && btnInfo.by > 0) {
+        sendNativeClick(wc, btnInfo.bx, btnInfo.by);
+      }
+      return btnInfo;
+    };
+
+    const checkSubmitted = async () => wc.executeJavaScript(`(({ turnTag, insertedLen }) => {
+      const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
+        .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
+        .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
+      list.sort((a, b) => (b.r.bottom + b.r.width * 0.25) - (a.r.bottom + a.r.width * 0.25));
+      const c = list[0]?.el || null;
+      const compText = c ? String(c.tagName === 'TEXTAREA' || c.tagName === 'INPUT' ? c.value : (c.innerText || c.textContent || '')).trim() : '';
+      const composerCleared = compText.length < Math.max(12, Math.floor(insertedLen * 0.35));
+      const body = String(document.body?.innerText || '');
+      const bodyWithoutComp = compText ? body.replace(compText, '') : body;
+      const markerInBody = bodyWithoutComp.includes(turnTag);
+      const hasStopBtn = [...document.querySelectorAll('button, [role="button"]')].some(b => {
+        const lbl = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).trim();
+        return /stop\s*(?:generating|response)?|停止生成|停止回复|暂停/i.test(lbl);
+      });
+      return { submitted: composerCleared || markerInBody || hasStopBtn, composerCleared, markerInBody, hasStopBtn, compLen: compText.length };
+    })(${JSON.stringify({ turnTag, insertedLen })})`, true).catch(() => ({ submitted: false }));
+
+    let btnInfo = await findAndClickSend();
+    await new Promise(r => setTimeout(r, 450));
+    let sub = await checkSubmitted();
+    if (!sub?.submitted) {
+      // 补发原生 Return
+      sendNativeClick(wc, prep.cx, prep.cy);
+      await new Promise(r => setTimeout(r, 80));
+      sendNativeKey(wc, 'Return');
+      await new Promise(r => setTimeout(r, 550));
+      sub = await checkSubmitted();
+    }
+    if (!sub?.submitted) {
+      // 再补发 Ctrl+Return + 重新扫描发送按钮（例如图片刚传完按钮才点亮）
+      sendNativeKey(wc, 'Return', ['control']);
+      await new Promise(r => setTimeout(r, 450));
+      btnInfo = await findAndClickSend();
+      await new Promise(r => setTimeout(r, 550));
+      sub = await checkSubmitted();
+    }
+    const submitDeadline = Date.now() + 3500;
+    while (!sub?.submitted && Date.now() < submitDeadline) {
+      await new Promise(r => setTimeout(r, 450));
+      sub = await checkSubmitted();
+    }
+    if (!sub?.submitted) {
+      const diag = `url=${prep.url} tag=${prep.tag} input=${inputMethod}(${insertedLen}) btn=${btnInfo?.found ? btnInfo.label : 'none'} compLeft=${sub?.compLen ?? '?'}`;
+      throw Object.assign(
+        new Error('未能将指令提交到 Muse 聊天框（输入框未清空，发送按钮可能未触发），请点「查看窗口」核对页面状态。'),
+        { code: 'send_not_submitted', diagnostic: diag }
+      );
+    }
+
+    // 5. 全 DOM 无关的高速回复监听（每 350ms 扫描 body.innerText 尾标后文本 + 广谱气泡节点；UI JSON 限时 24 秒，秒出即返！）
+    const waitMs = Math.max(10000, Number(timeoutMs) || (expectJson ? 24000 : 95000));
     const deadline = Date.now() + waitMs;
-    const beforeSet = new Set(Array.isArray(sendRes.beforeBlocks) ? sendRes.beforeBlocks : []);
     const promptHead = String(sanitizedPrompt || '').slice(0, 60);
     let lastReply = '';
     let stableTicks = 0;
-    while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 650));
-      const state = await win.webContents.executeJavaScript(`(({ expectJson, promptHead }) => {
-        const body = String(document.body?.innerText || '');
-        const rateLimited = /too many requests|rate limit|try again later|请求过于频繁|额度已用完|稍后再试/i.test(body.slice(-800));
-        const maxLen = expectJson ? 5000 : 28000;
-        const nodes = [...document.querySelectorAll('article, [data-testid*="message"], [role="listitem"], pre, code, main section, main div')]
-          .map(el => String(el.innerText || '').trim())
-          .filter(t => t.length >= 8 && t.length <= maxLen && !t.includes('【严格隔离规则】') && (!promptHead || !t.startsWith(promptHead)));
-        let jsonMatch = '';
-        if (expectJson) {
-          for (let i = nodes.length - 1; i >= 0; i--) {
-            const m = nodes[i].match(/\\{[\\s\\S]*?"(?:found|status|ok|action)"[\\s\\S]*?\\}/);
-            if (m) { jsonMatch = m[0]; break; }
-          }
-        }
-        return { rateLimited, jsonMatch, nodes: nodes.slice(-12) };
-      })(${JSON.stringify({ expectJson: Boolean(expectJson), promptHead })})`, true).catch(() => null);
+    let lastDiag = { streaming: false, afterLen: 0, tail: '' };
 
-      if (!state) continue;
-      if (state.rateLimited) {
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 350));
+      const snap = await wc.executeJavaScript(`(({ expectJson, promptHead, turnTag }) => {
+        const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
+          .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
+          .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
+        list.sort((a, b) => (b.r.bottom + b.r.width * 0.25) - (a.r.bottom + a.r.width * 0.25));
+        const compText = list[0]?.el
+          ? String(list[0].el.tagName === 'TEXTAREA' || list[0].el.tagName === 'INPUT' ? list[0].el.value : (list[0].el.innerText || list[0].el.textContent || '')).trim()
+          : '';
+        const body = String(document.body?.innerText || '');
+        const rateLimited = /too many requests|rate limit|try again later|请求过于频繁|额度已用完|稍后再试/i.test(body.slice(-900));
+        const streaming = [...document.querySelectorAll('button, [role="button"]')].some(b => {
+          const lbl = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).trim();
+          return /stop\s*(?:generating|response)?|停止生成|停止回复/i.test(lbl);
+        });
+
+        // 通道 A：直接从本轮唯一尾标 [T:xxxxxx] 之后截取整页可见文字（不依赖任何 <main>/<article> 标签！）
+        let afterMarker = '';
+        const idx = body.lastIndexOf(turnTag);
+        if (idx >= 0) {
+          afterMarker = body.slice(idx + turnTag.length).trim();
+          if (compText && afterMarker.endsWith(compText)) {
+            afterMarker = afterMarker.slice(0, afterMarker.length - compText.length).trim();
+          }
+          // 清理底部常见免责提示或空输入框占位词
+          afterMarker = afterMarker.replace(/(?:Muse\s*(?:可能会出错|can make mistakes|AI)|Ask anything|输入消息|发送消息|按 Enter 发送)[\s\S]{0,80}$/i, '').trim();
+        }
+
+        // 通道 B：广谱文本节点增量扫描（覆盖 div[dir="auto"] / p / pre / code / [role="log"] / [data-testid*="message"]）
+        const maxLen = expectJson ? 6000 : 30000;
+        const nodes = [...document.querySelectorAll('article, [data-testid*="message"], [role="listitem"], [role="log"] *, [dir="auto"], pre, code, p, main *')]
+          .map(el => String(el.innerText || '').trim())
+          .filter(t => t.length >= 6 && t.length <= maxLen && !t.includes(turnTag) && !t.includes('【严格隔离') && (!promptHead || !t.startsWith(promptHead)))
+          .slice(-24);
+
+        return { rateLimited, streaming, afterMarker: afterMarker.slice(0, maxLen), nodes };
+      })(${JSON.stringify({ expectJson: Boolean(expectJson), promptHead, turnTag })})`, true).catch(() => null);
+
+      if (!snap) continue;
+      if (snap.rateLimited) {
         throw Object.assign(new Error('Muse 账号触发频率限制，已自动进入冷却。'), { code: 'rate_limit' });
       }
-      if (expectJson && state.jsonMatch && !beforeSet.has(state.jsonMatch)) {
-        try {
-          JSON.parse(state.jsonMatch);
-          return state.jsonMatch;
-        } catch {}
-      }
-      const freshNodes = (state.nodes || []).filter(t => !beforeSet.has(t));
-      const candidate = expectJson
-        ? (freshNodes[freshNodes.length - 1] || '')
-        : freshNodes.slice().sort((a, b) => b.length - a.length)[0] || '';
-      if (candidate && candidate === lastReply) {
-        stableTicks++;
-        if (expectJson && stableTicks >= 4 && /\{[\s\S]*\}/.test(candidate)) return candidate;
-        if (!expectJson && stableTicks >= 5 && candidate.length >= 30) return candidate;
+
+      const afterText = String(snap.afterMarker || '').trim();
+      const freshNodes = (snap.nodes || []).filter(t => !beforeSet.has(t));
+      lastDiag = {
+        streaming: Boolean(snap.streaming),
+        afterLen: afterText.length,
+        tail: (afterText || freshNodes[freshNodes.length - 1] || '').replace(/\s+/g, ' ').slice(-110),
+      };
+
+      if (expectJson) {
+        const hitA = afterText ? pickReplyJsonFromText(afterText, beforeJsonSet) : '';
+        if (hitA) return hitA;
+        for (let i = freshNodes.length - 1; i >= 0; i--) {
+          const hitB = pickReplyJsonFromText(freshNodes[i], beforeJsonSet);
+          if (hitB) return hitB;
+        }
+        // 若非 JSON 纯文本稳定输出（如 Muse 解释拒绝），不继续傻等到超时
+        const nonJsonCand = afterText || freshNodes[freshNodes.length - 1] || '';
+        if (nonJsonCand && nonJsonCand === lastReply && !snap.streaming) {
+          stableTicks++;
+          if (stableTicks >= 4) {
+            const looseJson = pickReplyJsonFromText(nonJsonCand, null);
+            if (looseJson) return looseJson;
+          }
+        } else {
+          lastReply = nonJsonCand;
+          stableTicks = 0;
+        }
       } else {
-        lastReply = candidate;
-        stableTicks = 0;
+        const candidate = afterText.length >= 30
+          ? afterText
+          : (freshNodes.slice().sort((a, b) => b.length - a.length)[0] || '');
+        if (candidate && candidate === lastReply && !snap.streaming) {
+          stableTicks++;
+          if (stableTicks >= 4 && candidate.length >= 30) return candidate;
+        } else {
+          lastReply = candidate;
+          stableTicks = 0;
+        }
       }
     }
-    if (!expectJson && lastReply.length >= 60) return lastReply;
-    throw Object.assign(new Error(`等待 Muse 网页回复超时（${Math.round(waitMs / 1000)} 秒）。`), { code: 'timeout' });
+
+    if (!expectJson && lastReply.length >= 50) return lastReply;
+    const diagStr = `submitted=true input=${inputMethod}(${insertedLen}) btn=${btnInfo?.label || 'enter'} streaming=${lastDiag.streaming} afterLen=${lastDiag.afterLen}${lastDiag.tail ? ` tail="${lastDiag.tail}"` : ''}`;
+    throw Object.assign(new Error(`等待 Muse 网页回复超时（${Math.round(waitMs / 1000)} 秒）。`), { code: 'timeout', diagnostic: diagStr });
   }
 
-  async function ask({ prompt = '', imageBase64 = '', mimeType = 'image/jpeg', purpose = '界面辅助定位', expectJson = true, timeoutMs = 0 } = {}) {
+  function summarizeMuseReply(text, expectJson) {
+    const raw = String(text || '').trim();
+    if (!raw) return '返回内容为空';
+    if (expectJson) {
+      const hit = pickReplyJsonFromText(raw) || raw;
+      try {
+        const obj = JSON.parse(hit);
+        if (obj && typeof obj === 'object') {
+          const act = String(obj.action || '').trim();
+          const mark = obj.markId ?? obj.mark_id ?? obj.id;
+          const rsn = String(obj.reason || '').trim();
+          if (act) return `Muse 决策：${act}${mark ? ` (#${mark})` : ''}${rsn ? ` · ${rsn}` : ''}`.slice(0, 160);
+          if (obj.ok === true) return '连通性校验返回 {"ok":true}';
+          if (obj.found === true) return `命中目标${mark ? ` (#${mark})` : ''}${rsn ? ` · ${rsn}` : ''}`.slice(0, 160);
+        }
+      } catch {}
+    }
+    return raw.replace(/\s+/g, ' ').slice(0, 150);
+  }
+
+  async function ask({ prompt = '', imageBase64 = '', mimeType = 'image/jpeg', purpose = '界面辅助定位', expectJson = true, timeoutMs = 0, targetAccount = '', pageUrl = '' } = {}) {
     const pool = readPool();
     if (!pool.enabled) throw new Error('Muse 免费账号池尚未启用。');
     const sanitized = sanitizePromptForMuse(prompt, { mode: expectJson ? 'ui' : 'growth' });
@@ -811,49 +1233,89 @@ function createMusePoolService({
           ? await askImpl({ account: candidate, prompt: sanitized, imageBase64: sendImg, mimeType, purpose, expectJson, timeoutMs })
           : await askViaWindow(candidate, sanitized, { imageBase64: sendImg, mimeType, expectJson, timeoutMs });
         const latencyMs = Math.max(1, clock() - startedAt);
+        const cleanReply = String(text || '').trim();
+        const summaryText = summarizeMuseReply(cleanReply, expectJson);
         updatePool('记录 Muse 调用成功', p => {
           const idx = p.accounts.findIndex(a => a.id === candidate.id);
-          if (idx < 0) return;
-          const rolled = rollQuotaCounters(p.accounts[idx], clock());
-          rolled.minuteUsed += 1;
-          rolled.todayUsed += 1;
-          rolled.todaySuccess += 1;
-          rolled.totalLatencyMs += latencyMs;
-          rolled.avgLatencyMs = Math.round(rolled.totalLatencyMs / Math.max(1, rolled.todaySuccess));
-          rolled.lastUsedAt = new Date(clock()).toISOString();
-          rolled.status = 'ready';
-          rolled.statusMessage = `已就绪 · 最近响应 ${(latencyMs / 1000).toFixed(1)}s`;
-          rolled.lastError = '';
-          p.accounts[idx] = rolled;
+          if (idx >= 0) {
+            const rolled = rollQuotaCounters(p.accounts[idx], clock());
+            rolled.minuteUsed += 1;
+            rolled.todayUsed += 1;
+            rolled.todaySuccess += 1;
+            rolled.totalLatencyMs += latencyMs;
+            rolled.avgLatencyMs = Math.round(rolled.totalLatencyMs / Math.max(1, rolled.todaySuccess));
+            rolled.lastUsedAt = new Date(clock()).toISOString();
+            rolled.status = 'ready';
+            rolled.statusMessage = `已就绪 · 最近响应 ${(latencyMs / 1000).toFixed(1)}s`;
+            rolled.lastError = '';
+            p.accounts[idx] = rolled;
+          }
+          if (!Array.isArray(p.logs)) p.logs = [];
+          p.logs.unshift(normalizeMuseCallLog({
+            at: new Date(clock()).toISOString(),
+            accountId: candidate.id,
+            accountName: candidate.name,
+            provider: 'muse-pool',
+            purpose,
+            action: expectJson ? 'ask' : 'growth',
+            summary: summaryText,
+            targetAccount,
+            pageUrl,
+            ok: true,
+            code: 'ok',
+            latencyMs,
+            replyPreview: cleanReply.slice(0, 180),
+          }));
+          if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
         });
-        logger?.info?.('muse-pool:ask-ok', JSON.stringify({ accountId: candidate.id, accountName: candidate.name, purpose, latencyMs }));
-        return { text: String(text || '').trim(), accountId: candidate.id, accountName: candidate.name, latencyMs, provider: 'muse-pool' };
+        logger?.info?.('muse-pool:ask-ok', JSON.stringify({ accountId: candidate.id, accountName: candidate.name, purpose, latencyMs, summary: summaryText }));
+        return { text: cleanReply, accountId: candidate.id, accountName: candidate.name, latencyMs, provider: 'muse-pool' };
       } catch (err) {
-        const code = String(err?.code || '');
+        const latencyMs = Math.max(1, clock() - startedAt);
+        const code = String(err?.code || 'error');
         const msg = String(err?.message || err || 'Muse 调用失败').slice(0, 180);
+        const diagnostic = String(err?.diagnostic || '').slice(0, 220);
         errors.push(`${candidate.name}: ${msg}`);
         updatePool('记录 Muse 调用异常', p => {
           const idx = p.accounts.findIndex(a => a.id === candidate.id);
-          if (idx < 0) return;
-          const rolled = rollQuotaCounters(p.accounts[idx], clock());
-          rolled.todayUsed += 1;
-          rolled.todayFailed += 1;
-          rolled.lastUsedAt = new Date(clock()).toISOString();
-          rolled.lastError = msg;
-          if (code === 'needs_login') {
-            rolled.status = 'needs_login';
-            rolled.statusMessage = '登录已过期，请点击「打开登录」重新登录';
-          } else if (code === 'rate_limit') {
-            rolled.status = 'cooldown';
-            rolled.cooldownUntil = new Date(clock() + 180000).toISOString();
-            rolled.statusMessage = '触发频率限制，冷却 3 分钟后自动恢复';
-          } else if (code === 'region_blocked') {
-            rolled.status = 'error';
-            rolled.statusMessage = '当前网络暂不可访问 Muse，请检查网络连接或代理';
+          if (idx >= 0) {
+            const rolled = rollQuotaCounters(p.accounts[idx], clock());
+            rolled.todayUsed += 1;
+            rolled.todayFailed += 1;
+            rolled.lastUsedAt = new Date(clock()).toISOString();
+            rolled.lastError = msg;
+            if (code === 'needs_login') {
+              rolled.status = 'needs_login';
+              rolled.statusMessage = '登录已过期，请点击「打开登录」重新登录';
+            } else if (code === 'rate_limit') {
+              rolled.status = 'cooldown';
+              rolled.cooldownUntil = new Date(clock() + 180000).toISOString();
+              rolled.statusMessage = '触发频率限制，冷却 3 分钟后自动恢复';
+            } else if (code === 'region_blocked') {
+              rolled.status = 'error';
+              rolled.statusMessage = '当前网络暂不可访问 Muse，请检查网络连接或代理';
+            }
+            p.accounts[idx] = rolled;
           }
-          p.accounts[idx] = rolled;
+          if (!Array.isArray(p.logs)) p.logs = [];
+          p.logs.unshift(normalizeMuseCallLog({
+            at: new Date(clock()).toISOString(),
+            accountId: candidate.id,
+            accountName: candidate.name,
+            provider: 'muse-pool',
+            purpose,
+            action: 'error',
+            summary: msg,
+            targetAccount,
+            pageUrl,
+            ok: false,
+            code,
+            latencyMs,
+            diagnostic,
+          }));
+          if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
         });
-        logger?.warn?.('muse-pool:ask-fail', JSON.stringify({ accountId: candidate.id, code, error: msg }));
+        logger?.warn?.('muse-pool:ask-fail', JSON.stringify({ accountId: candidate.id, code, error: msg, diagnostic }));
       } finally {
         busyIds.delete(candidate.id);
         emit();
@@ -870,43 +1332,122 @@ function createMusePoolService({
       const latencyMs = Math.max(1, clock() - startedAt);
       updatePool('Muse 账号测试通过', p => {
         const idx = p.accounts.findIndex(a => a.id === id);
-        if (idx < 0) return;
-        const rolled = rollQuotaCounters(p.accounts[idx], clock());
-        rolled.status = 'ready';
-        rolled.statusMessage = `测试通过 · ${(latencyMs / 1000).toFixed(1)}s`;
-        rolled.lastError = '';
-        rolled.avgLatencyMs = latencyMs;
-        p.accounts[idx] = rolled;
+        if (idx >= 0) {
+          const rolled = rollQuotaCounters(p.accounts[idx], clock());
+          rolled.minuteUsed += 1;
+          rolled.todayUsed += 1;
+          rolled.todaySuccess += 1;
+          rolled.totalLatencyMs += latencyMs;
+          rolled.avgLatencyMs = Math.round(rolled.totalLatencyMs / Math.max(1, rolled.todaySuccess));
+          rolled.lastUsedAt = new Date(clock()).toISOString();
+          rolled.status = 'ready';
+          rolled.statusMessage = `测试通过 · ${(latencyMs / 1000).toFixed(1)}s`;
+          rolled.lastError = '';
+          p.accounts[idx] = rolled;
+        }
+        if (!Array.isArray(p.logs)) p.logs = [];
+        p.logs.unshift(normalizeMuseCallLog({
+          at: new Date(clock()).toISOString(),
+          accountId: acc.id,
+          accountName: acc.name,
+          provider: 'muse-pool',
+          purpose: '账号连通性测试',
+          action: 'test',
+          summary: `连通性测试通过 · 响应 ${(latencyMs / 1000).toFixed(1)}s`,
+          ok: true,
+          code: 'ok',
+          latencyMs,
+          replyPreview: String(reply || '').slice(0, 120),
+        }));
+        if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
       });
       return { ok: true, latencyMs, reply: String(reply || '').slice(0, 120), pool: getSnapshot() };
     }
     await ensureSandboxWindow(id, { show: false });
     const probe = await inspectWindowLogin(id);
     if (!probe?.hasComposer) {
-      return {
+      const msg = probe?.isRegionBlocked
+        ? '当前网络暂不可访问 Muse，请检查网络连接或独立代理设置。'
+        : '账号尚未登录 Muse，请先点「打开登录」在弹出的窗口完成登录。';
+      recordCallLog({
+        accountId: acc.id,
+        accountName: acc.name,
+        provider: 'muse-pool',
+        purpose: '账号连通性测试',
+        action: 'test',
+        summary: msg,
         ok: false,
-        needsLogin: true,
-        message: probe?.isRegionBlocked
-          ? '当前网络暂不可访问 Muse，请检查网络连接或独立代理设置。'
-          : '账号尚未登录 Muse，请先点「打开登录」在弹出的窗口完成登录。',
-        pool: getSnapshot(),
-      };
+        code: probe?.isRegionBlocked ? 'region_blocked' : 'needs_login',
+        latencyMs: Math.max(1, clock() - startedAt),
+      });
+      return { ok: false, needsLogin: true, message: msg, pool: getSnapshot() };
     }
     try {
-      const reply = await askViaWindow(acc, sanitizePromptForMuse('连通性健康检查：请只输出纯 JSON {"ok":true}'));
+      const reply = await askViaWindow(acc, sanitizePromptForMuse('连通性健康检查：请只输出纯 JSON {"ok":true}'), { timeoutMs: 24000 });
       const latencyMs = Math.max(1, clock() - startedAt);
       updatePool('Muse 账号测试通过', p => {
         const idx = p.accounts.findIndex(a => a.id === id);
-        if (idx < 0) return;
-        const rolled = rollQuotaCounters(p.accounts[idx], clock());
-        rolled.status = 'ready';
-        rolled.statusMessage = `测试通过 · 响应 ${(latencyMs / 1000).toFixed(1)}s`;
-        rolled.lastError = '';
-        p.accounts[idx] = rolled;
+        if (idx >= 0) {
+          const rolled = rollQuotaCounters(p.accounts[idx], clock());
+          rolled.minuteUsed += 1;
+          rolled.todayUsed += 1;
+          rolled.todaySuccess += 1;
+          rolled.totalLatencyMs += latencyMs;
+          rolled.avgLatencyMs = Math.round(rolled.totalLatencyMs / Math.max(1, rolled.todaySuccess));
+          rolled.lastUsedAt = new Date(clock()).toISOString();
+          rolled.status = 'ready';
+          rolled.statusMessage = `测试通过 · 响应 ${(latencyMs / 1000).toFixed(1)}s`;
+          rolled.lastError = '';
+          p.accounts[idx] = rolled;
+        }
+        if (!Array.isArray(p.logs)) p.logs = [];
+        p.logs.unshift(normalizeMuseCallLog({
+          at: new Date(clock()).toISOString(),
+          accountId: acc.id,
+          accountName: acc.name,
+          provider: 'muse-pool',
+          purpose: '账号连通性测试',
+          action: 'test',
+          summary: `连通性测试通过 · 响应 ${(latencyMs / 1000).toFixed(1)}s`,
+          ok: true,
+          code: 'ok',
+          latencyMs,
+          replyPreview: String(reply || '').slice(0, 120),
+        }));
+        if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
       });
       return { ok: true, latencyMs, reply: String(reply || '').slice(0, 120), pool: getSnapshot() };
     } catch (e) {
-      return { ok: false, message: String(e?.message || e), pool: getSnapshot() };
+      const latencyMs = Math.max(1, clock() - startedAt);
+      const msg = String(e?.message || e);
+      const diag = String(e?.diagnostic || '');
+      updatePool('Muse 账号测试失败', p => {
+        const idx = p.accounts.findIndex(a => a.id === id);
+        if (idx >= 0) {
+          const rolled = rollQuotaCounters(p.accounts[idx], clock());
+          rolled.todayUsed += 1;
+          rolled.todayFailed += 1;
+          rolled.lastUsedAt = new Date(clock()).toISOString();
+          rolled.lastError = msg.slice(0, 200);
+          p.accounts[idx] = rolled;
+        }
+        if (!Array.isArray(p.logs)) p.logs = [];
+        p.logs.unshift(normalizeMuseCallLog({
+          at: new Date(clock()).toISOString(),
+          accountId: acc.id,
+          accountName: acc.name,
+          provider: 'muse-pool',
+          purpose: '账号连通性测试',
+          action: 'test',
+          summary: msg,
+          ok: false,
+          code: String(e?.code || 'error'),
+          latencyMs,
+          diagnostic: diag,
+        }));
+        if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
+      });
+      return { ok: false, message: diag ? `${msg}（${diag}）` : msg, pool: getSnapshot() };
     }
   }
 
@@ -931,8 +1472,11 @@ function createMusePoolService({
     saveAccount,
     deleteAccount,
     openLoginWindow,
+    showAccountWindow,
     startAllEnabled,
     testAccount,
+    recordCallLog,
+    clearLogs,
     ask,
     close,
   };
@@ -946,6 +1490,9 @@ module.exports = {
   validateMusePortalUrl,
   validateProxyUrl,
   sanitizePromptForMuse,
+  extractBalancedJsonObjects,
+  pickReplyJsonFromText,
+  normalizeMuseCallLog,
   normalizeMuseAccount,
   defaultMusePoolState,
   normalizeMusePoolState,

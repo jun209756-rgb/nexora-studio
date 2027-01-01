@@ -163,9 +163,97 @@ export function MusePoolView() {
 
   const [filterStatus, setFilterStatus] = useState('all');
   const [search, setSearch] = useState('');
+  const [logFilter, setLogFilter] = useState('all'); // 'all' | 'ok' | 'fail' | 'browser'
   const [editModal, setEditModal] = useState(null); // null | { mode: 'add' } | { mode: 'edit', account }
   const [busyId, setBusyId] = useState('');
   const [startingAll, setStartingAll] = useState(false);
+
+  const tz = state.settings?.timezone || undefined;
+  const formatLogTime = iso => {
+    if (!iso) return '--';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso).slice(0, 19);
+    try {
+      return new Intl.DateTimeFormat('zh-CN', {
+        timeZone: tz,
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(d);
+    } catch {
+      return d.toISOString().replace('T', ' ').slice(5, 19);
+    }
+  };
+
+  // 合并 Muse 账号池持久化日志 + 浏览器视觉代理日志，按最新在前排序
+  const allCallLogs = useMemo(() => {
+    const list = [];
+    const poolLogs = Array.isArray(snap.logs) ? snap.logs : [];
+    for (const item of poolLogs) {
+      if (!item || typeof item !== 'object') continue;
+      list.push({
+        id: item.id || `${item.at}_${item.purpose}`,
+        at: item.at || '',
+        accountName: item.accountName || item.provider || 'Muse',
+        provider: item.provider || 'muse-pool',
+        purpose: item.purpose || 'AI 辅助调用',
+        action: item.action || 'ask',
+        summary: item.summary || item.replyPreview || '',
+        targetAccount: item.targetAccount || '',
+        pageUrl: item.pageUrl || '',
+        ok: item.ok === true,
+        code: item.code || (item.ok ? 'ok' : 'error'),
+        latencyMs: Number(item.latencyMs) || 0,
+        replyPreview: item.replyPreview || '',
+        diagnostic: item.diagnostic || '',
+      });
+    }
+    const existingKeys = new Set(list.map(x => `${String(x.at).slice(0, 19)}_${x.purpose}_${x.ok}`));
+    const visionLogs = Array.isArray(state.logs) ? state.logs.filter(l => l && l.category === 'ai-vision') : [];
+    for (const vl of visionLogs) {
+      const m = vl.meta || {};
+      const at = m.at || vl.time || '';
+      const purpose = m.purpose || 'AI 界面辅助';
+      const ok = Boolean(m.ok);
+      const dedupKey = `${String(at).slice(0, 19)}_${purpose}_${ok}`;
+      if (existingKeys.has(dedupKey)) continue;
+      const outcomeAction = m.outcome === 'agent-click' ? 'click'
+        : m.outcome === 'agent-type' ? 'type'
+          : m.outcome === 'agent-done' ? 'done'
+            : m.outcome === 'blocked' ? 'blocked'
+              : m.outcome === 'error' ? 'error' : 'ask';
+      list.push({
+        id: vl.id || dedupKey,
+        at,
+        accountName: m.model || m.provider || 'AI',
+        provider: m.provider || 'ai-vision',
+        purpose,
+        action: outcomeAction,
+        summary: m.reason || vl.text || '',
+        targetAccount: m.accountName || '',
+        pageUrl: m.pageUrl || '',
+        ok,
+        code: m.outcome || (ok ? 'ok' : 'error'),
+        latencyMs: Number(m.durationMs) || 0,
+        replyPreview: '',
+        diagnostic: '',
+      });
+    }
+    list.sort((a, b) => (Date.parse(b.at || '') || 0) - (Date.parse(a.at || '') || 0));
+    return list.slice(0, 150);
+  }, [snap.logs, state.logs]);
+
+  const filteredLogs = useMemo(() => {
+    return allCallLogs.filter(item => {
+      if (logFilter === 'ok' && !item.ok) return false;
+      if (logFilter === 'fail' && item.ok) return false;
+      if (logFilter === 'browser' && !['click', 'type', 'scroll', 'wait', 'done', 'blocked'].includes(item.action)) return false;
+      return true;
+    });
+  }, [allCallLogs, logFilter]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -209,6 +297,27 @@ export function MusePoolView() {
       notify(e.message || '无法打开登录窗口', 'error');
     } finally {
       setBusyId('');
+    }
+  }
+
+  async function handleShowWindow(acc) {
+    setBusyId(acc.id);
+    try {
+      await perform('muse-pool:account:show', { id: acc.id });
+      notify(`已显示「${acc.name}」的实时 Muse 会话窗口，可直接观察收发与回复。`);
+    } catch (e) {
+      notify(e.message || '无法显示 Muse 窗口', 'error');
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleClearLogs() {
+    try {
+      await perform('muse-pool:logs:clear', {});
+      notify('已清空 Muse AI 调用日志');
+    } catch (e) {
+      notify(e.message || '清空失败', 'error');
     }
   }
 
@@ -321,6 +430,10 @@ export function MusePoolView() {
             <label className="mp-hero-check" title="开启后每次改帖直接优先交给 Muse 自主看页面、识别任意语言并完成点击改帖，失败再自动回退内置引擎">
               <input type="checkbox" checked={snap.museAgentFirst !== false} onChange={e => savePoolConfig({ museAgentFirst: e.target.checked })} />
               <span>🤖 改帖优先由 Muse 自主操控浏览器</span>
+            </label>
+            <label className="mp-hero-check" title="开启后调用 Muse 时会把独立会话窗口显示出来，方便你亲眼看到 Muse 收发指令与思考过程">
+              <input type="checkbox" checked={snap.showWindowOnAsk === true} onChange={e => savePoolConfig({ showWindowOnAsk: e.target.checked })} />
+              <span>👁️ 调用时显示 Muse 窗口（实时观看）</span>
             </label>
             <label className="mp-hero-check">
               <input type="checkbox" checked={snap.allowScreenshot !== false} onChange={e => savePoolConfig({ allowScreenshot: e.target.checked })} />
@@ -467,6 +580,9 @@ export function MusePoolView() {
                           <Button variant="small primary" icon="globe" disabled={isBusy} onClick={() => handleOpenLogin(acc)}>
                             打开登录
                           </Button>
+                          <Button variant="small" icon="eye" disabled={isBusy} title="把后台运行的 Muse 会话窗口切到前台查看收发状态" onClick={() => handleShowWindow(acc)}>
+                            查看窗口
+                          </Button>
                           <Button variant="small" icon="refresh" disabled={isBusy} onClick={() => handleTest(acc)}>
                             {isBusy ? '检测中…' : '测试'}
                           </Button>
@@ -487,8 +603,100 @@ export function MusePoolView() {
         )}
       </Card>
 
+      {/* V8.1.84: Muse AI 实时调用与浏览器操控日志面板 */}
+      <Card
+        title={`📋 Muse AI 调用与浏览器操控日志（共 ${allCallLogs.length} 条）`}
+        description="实时记录每一次 Muse 账号池调用、连通性测试、浏览器点击/输入动作、耗时与成败诊断（已脱敏，不含 Cookie 或本地路径）。"
+        actions={
+          <div className="row wrap" style={{ gap: 8 }}>
+            <div className="segmented">
+              {[
+                ['all', `全部 (${allCallLogs.length})`],
+                ['ok', `成功 (${allCallLogs.filter(x => x.ok).length})`],
+                ['fail', `失败 / 异常 (${allCallLogs.filter(x => !x.ok).length})`],
+                ['browser', `浏览器动作 (${allCallLogs.filter(x => ['click', 'type', 'scroll', 'wait', 'done', 'blocked'].includes(x.action)).length})`],
+              ].map(([key, label]) => (
+                <button key={key} type="button" className={logFilter === key ? 'active' : ''} onClick={() => setLogFilter(key)}>{label}</button>
+              ))}
+            </div>
+            {allCallLogs.length > 0 && (
+              <Button variant="small ghost" icon="trash" onClick={handleClearLogs}>
+                清空日志
+              </Button>
+            )}
+          </div>
+        }
+      >
+        {!filteredLogs.length ? (
+          <Empty
+            icon="spark"
+            title={allCallLogs.length ? '当前筛选下暂无调用记录' : '还没有 AI 调用日志'}
+            description="点击上方账号行的「测试」验证连通性，或在「发布记录 / 自动改帖」执行一次改帖后，这里会立刻显示 Muse 每一步点击了哪个按钮、输入了什么、耗时几秒以及是否成功。"
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 126 }}>时间</th>
+                  <th style={{ width: 145 }}>调用账号 / 引擎</th>
+                  <th style={{ width: 210 }}>任务场景与目标</th>
+                  <th>AI 做了什么（动作、回复与诊断）</th>
+                  <th style={{ width: 118, textAlign: 'right' }}>结果 / 耗时</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredLogs.map(log => {
+                  const isBlocked = log.code === 'blocked' || log.action === 'blocked';
+                  const statusTone = log.ok ? 'green' : (isBlocked ? 'orange' : 'red');
+                  const statusLabel = log.ok ? '成功' : (isBlocked ? '安全拦截' : (log.code === 'timeout' ? '回复超时' : log.code === 'send_not_submitted' ? '发送未提交' : '失败'));
+                  const shortPath = log.pageUrl ? log.pageUrl.replace(/^https?:\/\/(?:www\.)?facebook\.com/i, '') : '';
+                  return (
+                    <tr key={log.id} className={!log.ok ? 'mp-log-row-fail' : ''}>
+                      <td><small className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{formatLogTime(log.at)}</small></td>
+                      <td>
+                        <div className="stack" style={{ gap: 2 }}>
+                          <strong style={{ fontSize: 12.5 }}>{log.accountName || 'Muse'}</strong>
+                          <small className="muted">{log.provider === 'muse-pool' ? 'Muse 账号池' : log.provider}</small>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="stack" style={{ gap: 2 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 500 }}>{log.purpose}</span>
+                          {log.targetAccount && <small className="muted">FB 账号：{log.targetAccount}</small>}
+                          {shortPath && <small className="muted clamp1" title={log.pageUrl}>{shortPath}</small>}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="stack" style={{ gap: 3 }}>
+                          <span style={{ fontSize: 12.5 }}>{log.summary || '—'}</span>
+                          {log.replyPreview && log.replyPreview !== log.summary && (
+                            <small className="muted clamp2" title={log.replyPreview}>回复：{log.replyPreview}</small>
+                          )}
+                          {log.diagnostic && (
+                            <div className="mp-log-diag" title={log.diagnostic}>诊断：{log.diagnostic}</div>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="stack" style={{ gap: 3, alignItems: 'flex-end' }}>
+                          <Badge tone={statusTone}>{statusLabel}</Badge>
+                          <small className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            {log.latencyMs > 0 ? `${(log.latencyMs / 1000).toFixed(1)}s` : '--'}
+                          </small>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
       <Note>
-        使用提示：第 1 步点「添加 Muse 账号」并在弹出的独立窗口中登录你的 Muse 账号 → 第 2 步关掉窗口转入后台 → 第 3 步打开上方蓝色卡片里的「总开关」。以后每次发帖、改帖遇到界面变化或使用「AI 内容增长作战室」分析数据时，软件都会自动调用已就绪的 Muse 账号，并实时扣减上方额度计数。
+        使用提示：第 1 步点「添加 Muse 账号」并在弹出的独立窗口中登录你的 Muse 账号 → 第 2 步关掉窗口转入后台 → 第 3 步先点一次「测试」确认回复秒回，并打开上方蓝色卡片里的「总开关」。以后每次改帖、发帖排障或使用「AI 内容增长作战室」时，软件都会自动调用已就绪的 Muse 账号，并在上方日志表实时展示每一步操作与成败。
       </Note>
 
       {editModal && (

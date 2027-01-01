@@ -141,7 +141,7 @@ class AIService{
     const candidates=(list.models||[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent')&&!/image|tts|robotics|computer|embedding|vision-only/i.test(m.name));
     return (candidates.find(m=>/flash/.test(m.name)&&!/preview|experimental|exp-/.test(m.name))||candidates[0])?.name?.replace(/^models\//,'')||'';
   }
-  async locateUIElement({prompt='',imageBase64='',mimeType='image/jpeg',purpose='界面元素定位'}={}){
+  async locateUIElement({prompt='',imageBase64='',mimeType='image/jpeg',purpose='界面元素定位',timeoutMs=0,targetAccount='',pageUrl=''}={}){
     const keys=this.vault.getKeys(),settings=this.store.read().settings||{};
     const errors=[];
     const poolEnabled=Boolean(this.musePool&&typeof this.musePool.isEnabled==='function'&&this.musePool.isEnabled());
@@ -154,8 +154,8 @@ class AIService{
         return null;
       }
       try{
-        const mResp=await this.musePool.ask({prompt,imageBase64,mimeType,purpose});
-        if(mResp&&mResp.text)return {provider:'muse-pool',model:mResp.accountName||'Muse',text:mResp.text};
+        const mResp=await this.musePool.ask({prompt,imageBase64,mimeType,purpose,timeoutMs,targetAccount,pageUrl});
+        if(mResp&&mResp.text)return {provider:'muse-pool',model:mResp.accountName||'Muse',accountId:mResp.accountId||'',text:mResp.text};
         errors.push('muse-pool:返回内容为空');
       }catch(e){
         errors.push('muse-pool:'+String(e?.message||e||'调用失败').slice(0,110));

@@ -1,6 +1,6 @@
 'use strict';
 
-// V8.1.83: 旧版数据库无损升级回归测试（确保从 V8.1.72 / V8.1.67 等无 postEdits/batches 字段的旧库启动时直接无损打开，绝不误报“本地数据库损坏或格式不支持”）。
+// V8.1.84: 旧版数据库无损升级回归测试（确保从 V8.1.72 / V8.1.67 等无 postEdits/batches 字段的旧库启动时直接无损打开，绝不误报“本地数据库损坏或格式不支持”）。
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,9 +14,9 @@ const { createPostEditScheduler } = require('../src/main/post-edits.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
-test('V8.1.83: 版本号与 validateState 中可选列表默认值必须在 LISTS 校验循环之前', () => {
+test('V8.1.84: 版本号与 validateState 中可选列表默认值必须在 LISTS 校验循环之前', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.83');
+  assert.equal(pkg.version, '8.1.84');
 
   const domainSrc = fs.readFileSync(path.join(ROOT, 'src/main/domain.cjs'), 'utf8');
   const loopIdx = domainSrc.indexOf('for (const kind of LISTS)');
@@ -30,7 +30,7 @@ test('V8.1.83: 版本号与 validateState 中可选列表默认值必须在 LIST
   assert.ok(mainSrc.includes("startup/runtime:cause"), 'fatal() must also record error.cause in startup.log');
 });
 
-test('V8.1.83: 真实 V8.1.72 与 V8.1.67 旧 SQLite 数据库（缺少 postEdits / batches）可直接无损打开并正常创建改帖', async t => {
+test('V8.1.84: 真实 V8.1.72 与 V8.1.67 旧 SQLite 数据库（缺少 postEdits / batches）可直接无损打开并正常创建改帖', async t => {
   const SQL = await loadSQL();
 
   for (const label of ['v8172-no-postEdits', 'v8167-no-batches-no-postEdits']) {

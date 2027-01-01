@@ -26,11 +26,11 @@ const {
   previewAutoEditSequence,
 } = require('../src/main/auto-edit-rules.cjs');
 
-test('V8.1.83 版本号为 8.1.83', () => {
-  assert.equal(pkg.version, '8.1.83');
+test('V8.1.84 版本号为 8.1.84', () => {
+  assert.equal(pkg.version, '8.1.84');
 });
 
-test('V8.1.83 Reels「查看成效分析 -> 帖子成效分析 -> ... -> 编辑帖子 -> /post/edit/ -> 更改/保存」全链路与多语言正则', async () => {
+test('V8.1.84 Reels「查看成效分析 -> 帖子成效分析 -> ... -> 编辑帖子 -> /post/edit/ -> 更改/保存」全链路与多语言正则', async () => {
   // 多语言（简/繁/英/俄/塞/日/韩等）正则校验
   for (const txt of ['查看成效分析', '查看洞察報告', '檢視洞察報告', 'See insights', 'View insights', 'Посмотреть статистику', 'Prikaži uvide']) {
     assert.ok(INSIGHTS_BTN_RE.test(txt), `INSIGHTS_BTN_RE 应识别「${txt}」`);
@@ -117,7 +117,7 @@ test('V8.1.83 Reels「查看成效分析 -> 帖子成效分析 -> ... -> 编辑�
   assert.equal(res.beforeMetrics?.views, 12800, '从帖子成效分析页应顺手补齐 Reels 真实浏览量');
 });
 
-test('V8.1.83 启用 Muse 免费账号池后，改帖优先真正调用 Muse 自主看页面并计入额度统计', async t => {
+test('V8.1.84 启用 Muse 免费账号池后，改帖优先真正调用 Muse 自主看页面并计入额度统计', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8183-muse-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -205,7 +205,7 @@ test('V8.1.83 启用 Muse 免费账号池后，改帖优先真正调用 Muse 自
   assert.ok(snap.summary.todayCalls >= 3 && snap.summary.todaySuccess >= 3, 'Muse 免费账号池统计应实时记录调用次数与成功次数');
 });
 
-test('V8.1.83 5 种路线模式 + 每条帖文随机浮动次数与时间 + 手动编辑路线按编辑结果执行 + 距离上次时间窗口推迟', async t => {
+test('V8.1.84 5 种路线模式 + 每条帖文随机浮动次数与时间 + 手动编辑路线按编辑结果执行 + 距离上次时间窗口推迟', async t => {
   // 1) 5 种模式均可精准生成对应轮次
   for (const pace of ['balanced', 'random', 'even', 'back_fast', 'wave']) {
     const r = generateFrontLoadedRoute({ rounds: 15, pace, totalMinutes: 1440, jitter: true });
@@ -305,7 +305,7 @@ test('V8.1.83 5 种路线模式 + 每条帖文随机浮动次数与时间 + 手�
   }).shouldDefer, false);
 });
 
-test('V8.1.83 界面与源码校验：改帖总览缩略图字段、路线模式、逐轮编辑按钮、时间窗口推迟、Muse 后台保活', () => {
+test('V8.1.84 界面与源码校验：改帖总览缩略图字段、路线模式、逐轮编辑按钮、时间窗口推迟、Muse 后台保活', () => {
   const overviewSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'EditOverview.jsx'), 'utf8');
   assert.ok(overviewSrc.includes('r.thumbMedia || c.thumbMedia'), '改帖总览必须读取 thumbMedia 显示真实缩略图');
 

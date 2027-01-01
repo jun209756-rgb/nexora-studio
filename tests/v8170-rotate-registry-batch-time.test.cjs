@@ -17,11 +17,11 @@ const { planOwnPostsBatch } = require('../src/main/batch-post.cjs');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const tick = () => new Promise(r => setImmediate(r));
 
-test('V8.1.83 version bumped', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '8.1.83');
+test('V8.1.84 version bumped', () => {
+  assert.equal(JSON.parse(read('package.json')).version, '8.1.84');
 });
 
-test('V8.1.83 "Can\'t Create Page" toast is classified as a rate limit', () => {
+test('V8.1.84 "Can\'t Create Page" toast is classified as a rate limit', () => {
   for (const t of [
     "Can't Create Page: You can't create new pages at this time.",
     "You can't create new pages at this time.",
@@ -57,7 +57,7 @@ async function setup(accountCount, settingsPatch = {}) {
 
 const limited = { ok: false, code: 'too-many-pages', rateLimited: true, message: "Can't Create Page" };
 
-test('V8.1.83 rate-limited account is paused and the job moves to another account (never back); pool is honoured', async () => {
+test('V8.1.84 rate-limited account is paused and the job moves to another account (never back); pool is honoured', async () => {
   const ctx = await setup(3);
   const { store, accs, launched, automation } = ctx;
   try {
@@ -89,7 +89,7 @@ test('V8.1.83 rate-limited account is paused and the job moves to another accoun
   }
 });
 
-test('V8.1.83 created page is registered (page + permitted account + account link) to the registry sheet', async () => {
+test('V8.1.84 created page is registered (page + permitted account + account link) to the registry sheet', async () => {
   const registry = 'https://docs.google.com/spreadsheets/d/REGISTRY_SYNTH_01/edit#gid=0';
   const ctx = await setup(1, { registrySheetUrl: registry });
   const { store, accs, launched, appended, automation } = ctx;
@@ -119,7 +119,7 @@ test('V8.1.83 created page is registered (page + permitted account + account lin
   }
 });
 
-test('V8.1.83 setting the registry sheet later back-fills pages that were already created', async () => {
+test('V8.1.84 setting the registry sheet later back-fills pages that were already created', async () => {
   const ctx = await setup(1);
   const { store, accs, launched, appended, automation } = ctx;
   try {
@@ -140,7 +140,7 @@ test('V8.1.83 setting the registry sheet later back-fills pages that were alread
   }
 });
 
-test('V8.1.83 google.appendSheetRows maps by header, adds missing headers, appends rows, rejects published links', async () => {
+test('V8.1.84 google.appendSheetRows maps by header, adds missing headers, appends rows, rejects published links', async () => {
   const requests = [];
   const google = new GoogleService({
     getKeys: () => ({ googleOAuthToken: JSON.stringify({ access_token: 'tok_test_123456', expiry_date: Date.now() + 3600000 }) }),
@@ -191,7 +191,7 @@ const pickOf = (seed, random) => planOwnPostsBatch(synthState(), {
   ...(seed !== undefined ? { seed } : {}), ...(random === false ? { random: false } : {}),
 }).entries.map(e => e.post);
 
-test('V8.1.83 random pick: same seed is stable, different seed differs, random:false keeps import order', () => {
+test('V8.1.84 random pick: same seed is stable, different seed differs, random:false keeps import order', () => {
   assert.deepEqual(pickOf('abc'), pickOf('abc'));
   assert.notDeepEqual(pickOf('abc'), pickOf('xyz'));
   assert.deepEqual(pickOf('abc', false).sort(), ['p0', 'p1', 'p2']);
@@ -199,7 +199,7 @@ test('V8.1.83 random pick: same seed is stable, different seed differs, random:f
   assert.equal(new Set(pickOf('abc')).size, 3);
 });
 
-test('V8.1.83 UI + main wiring: select-all, stepper, specified time, random pick, registry card', () => {
+test('V8.1.84 UI + main wiring: select-all, stepper, specified time, random pick, registry card', () => {
   const bp = read('src/renderer/BatchPost.jsx');
   for (const s of ['DateTimePicker', 'startAtISO', 'seed', 'bp-stepper', 'toggleAllShown', '全选全部专页', '指定时间', '多久后开始', '重新随机抽取', '<details className="bp-adv">']) assert.ok(bp.includes(s), s);
   const main = read('src/main/main.cjs');

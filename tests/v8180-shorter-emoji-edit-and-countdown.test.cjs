@@ -12,11 +12,11 @@ const {
   readEditorText,
 } = require('../src/main/browser-post-actions.cjs');
 
-test('V8.1.83 版本号为 8.1.83', () => {
-  assert.equal(pkg.version, '8.1.83');
+test('V8.1.84 版本号为 8.1.84', () => {
+  assert.equal(pkg.version, '8.1.84');
 });
 
-test('V8.1.83 长文案改短为纯表情（✝️✝️）不依赖 fill() 且通过真实键击激活灰色保存按钮', async () => {
+test('V8.1.84 长文案改短为纯表情（✝️✝️）不依赖 fill() 且通过真实键击激活灰色保存按钮', async () => {
   const originalLong = '这是一段很长的原始帖文文案，包含很多字符和换行。\n第二行原始正文内容，远大于两个表情符号的长度。';
   let editorText = originalLong;
   let dialogOpen = true;
@@ -109,7 +109,7 @@ test('V8.1.83 长文案改短为纯表情（✝️✝️）不依赖 fill() 且�
   assert.ok(keyboardTyped.includes(' '), '检测到禁用保存按钮后应自动发送真实 Space+Backspace 键击激活保存按钮');
 });
 
-test('V8.1.83 表情变体选择符（✝️ vs ✝）与 <img alt> 表情节点读取兼容', async () => {
+test('V8.1.84 表情变体选择符（✝️ vs ✝）与 <img alt> 表情节点读取兼容', async () => {
   assert.equal(captionsMatchForEdit('✝✝', '✝️✝️'), true);
   assert.equal(captionsMatchForEdit('✝️✝️', '✝✝'), true);
   assert.equal(captionsMatchForEdit('短文案', '这是很长的原始文案'), false);
@@ -122,7 +122,7 @@ test('V8.1.83 表情变体选择符（✝️ vs ✝）与 <img alt> 表情节点
   assert.equal(await readEditorText(fakeImgEditor, ''), '✝️✝️');
 });
 
-test('V8.1.83 修改已发布帖文弹窗与改帖记录行内编辑支持快速倒计时与自定义倒计时', () => {
+test('V8.1.84 修改已发布帖文弹窗与改帖记录行内编辑支持快速倒计时与自定义倒计时', () => {
   const modalSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'PostEditModal.jsx'), 'utf8');
   for (const label of ['10分钟后', '20分钟后', '30分钟后', '1小时后', '2小时后', '3小时后', '4小时后', '自定义倒计时']) {
     assert.ok(modalSrc.includes(label), `PostEditModal.jsx 应包含「${label}」快捷倒计时选项`);
