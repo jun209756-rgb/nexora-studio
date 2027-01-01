@@ -585,8 +585,15 @@ function decideAutoCloseBrowser({settingEnabled = true, taskType = '', taskStatu
   // 不走这条路 (submitted 为假, 仍保留浏览器); 其他任务页/用户页/
   // 待核查页/同账号运行任务仍按原规则保留浏览器, 只关本任务页。
   // 默认两个开关都是 false, 旧调用与旧测试的行为一个字都不变。
-  const closingAfterDiagnosis = (taskStatus === 'failed' && closeFailedPreSubmit === true)
-    || (taskStatus === 'needs_user' && closeNeedsReviewAfterDiagnosis === true && submitted === true);
+  // V8.1.98: 「诊断后自动关闭」仅适用于 publish（自动排帖）任务。
+  // 人工触发的「重新核查链接 (recheck-link)」与「读取已打开帖文链接 (recover-link)」在
+  // 未找到链接或刚为你打开浏览器（needs_user / failed）时必须保留浏览器窗口供人工核对，
+  // 绝不能刚弹出来就闪退关窗；仅在确认回填成功（succeeded）后按设置自动关闭。
+  const isPublishTask = taskType === 'publish';
+  const closingAfterDiagnosis = isPublishTask && (
+    (taskStatus === 'failed' && closeFailedPreSubmit === true)
+    || (taskStatus === 'needs_user' && closeNeedsReviewAfterDiagnosis === true && submitted === true)
+  );
   if (!AUTO_CLOSE_TYPES.has(taskType)) return noPages('not-publish-task', '非发布类任务，不自动关闭浏览器。');
   if (taskStatus === 'needs_user' && !closingAfterDiagnosis) return noPages('needs-review', '任务待核查，保留浏览器窗口供核查。');
   if (taskStatus !== 'succeeded' && !closingAfterDiagnosis) return noPages(taskStatus === 'failed' || taskStatus === 'canceled' ? 'failed' : 'not-succeeded', `任务未成功（${taskStatus}），保留浏览器窗口。`);
@@ -3057,6 +3064,55 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   // 不新发明匹配算法。检查结果写入运行日志与 job 行
   // (postcheckDurationMs / postcheckPassed / postcheckError)。
   // 返回 {passed, durationMs, checks, pendingApproval, error}。
+  async function readDetailFallbackCaption(page, { targetIdx = -1, preferColorBg = false } = {}) {
+    if (!page || typeof page.evaluate !== 'function') return '';
+    return await page.evaluate(({ targetIdx: idx, preferColorBg: colorBg }) => {
+      const visible = n => {
+        if (!n || typeof n.getBoundingClientRect !== 'function') return false;
+        const r = n.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const isCommentNode = n => Boolean(n.closest('form,[contenteditable="true"],[aria-label*="Comment" i],[aria-label*="评论"],[aria-label*="評論"],[aria-label*="Komentar" i],[data-testid*="comment" i]'));
+      const roots = [...document.querySelectorAll('[role="article"],article')].filter(el => visible(el) && !el.parentElement?.closest('[role="article"],article'));
+      const scope = (Number.isInteger(idx) && idx >= 0 && roots[idx])
+        || roots[0]
+        || document.querySelector('[role="main"]')
+        || document.body;
+      if (!scope) return '';
+      const parts = [];
+      const seen = new Set();
+      const pushText = raw => {
+        const t = String(raw || '').trim();
+        if (!t || t.length < 3 || seen.has(t)) return;
+        seen.add(t);
+        parts.push(t);
+      };
+      // 优先收集彩色背景文字卡 / data-ad-preview / dir="auto" 可见块
+      const selectors = colorBg
+        ? '[style*="background-image"] [dir="auto"],[style*="background-image"],[style*="background-color"] [dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"],div[dir="auto"],span[dir="auto"]'
+        : '[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"],div[dir="auto"]';
+      const collectFrom = rootEl => {
+        if (!rootEl) return;
+        for (const node of rootEl.querySelectorAll(selectors)) {
+          if (!visible(node) || isCommentNode(node)) continue;
+          const isBgCard = colorBg && Boolean(node.closest('[style*="background-image"],[style*="background-color"]'));
+          if (node.closest('h1,h2,h3,h4,[role="toolbar"],nav')) continue;
+          if (!isBgCard && node.closest('button,[role="button"]')) continue;
+          const outerArt = node.closest('[role="article"],article');
+          if (outerArt && outerArt !== rootEl && rootEl.matches && rootEl.matches('[role="article"],article')) continue;
+          pushText(node.innerText || node.textContent || '');
+          if (parts.length >= 24) break;
+        }
+      };
+      collectFrom(scope);
+      if (colorBg && parts.length < 4) {
+        const mainEl = document.querySelector('[role="main"]');
+        if (mainEl && mainEl !== scope) collectFrom(mainEl);
+      }
+      return parts.join('\n').slice(0, 8000);
+    }, { targetIdx, preferColorBg }).catch(() => '');
+  }
+
   async function runPostPublishCheck(task, {page, job, link, file, files = [], pageEntity, caption}) {
     const started = clock();
     // 待管理员审核的小组帖文（my_pending_content / pending_posts）已提交成功并按已发布处理，
@@ -3108,51 +3164,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           // 若常规 articleScan 未完整读出正文，在已打开的真实详情页内补充读取主帖可见文本（严格排除评论区与表单），避免误报「待核查」。
           if (!captionOk && comparableCaption(caption) && linkOpened && typeof page.evaluate === 'function') {
             const isColorBgPost = job.publishMode === 'bg_text' || job.publishMode === 'bg_text_image' || Boolean(job.bgId);
-            const fallbackBody = await page.evaluate(({ targetIdx, preferColorBg }) => {
-              const visible = n => {
-                if (!n || typeof n.getBoundingClientRect !== 'function') return false;
-                const r = n.getBoundingClientRect();
-                return r.width > 0 && r.height > 0;
-              };
-              const isCommentNode = n => Boolean(n.closest('form,[contenteditable="true"],[aria-label*="Comment" i],[aria-label*="评论"],[aria-label*="評論"],[aria-label*="Komentar" i],[data-testid*="comment" i]'));
-              const roots = [...document.querySelectorAll('[role="article"],article')].filter(el => visible(el) && !el.parentElement?.closest('[role="article"],article'));
-              const scope = (Number.isInteger(targetIdx) && targetIdx >= 0 && roots[targetIdx])
-                || roots[0]
-                || document.querySelector('[role="main"]')
-                || document.body;
-              if (!scope) return '';
-              const parts = [];
-              const seen = new Set();
-              const pushText = raw => {
-                const t = String(raw || '').trim();
-                if (!t || t.length < 3 || seen.has(t)) return;
-                seen.add(t);
-                parts.push(t);
-              };
-              // 优先收集彩色背景文字卡 / data-ad-preview / dir="auto" 可见块
-              const selectors = preferColorBg
-                ? '[style*="background-image"] [dir="auto"],[style*="background-image"],[style*="background-color"] [dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"],div[dir="auto"],span[dir="auto"]'
-                : '[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"],div[dir="auto"]';
-              const collectFrom = rootEl => {
-                if (!rootEl) return;
-                for (const node of rootEl.querySelectorAll(selectors)) {
-                  if (!visible(node) || isCommentNode(node)) continue;
-                  const isBgCard = preferColorBg && Boolean(node.closest('[style*="background-image"],[style*="background-color"]'));
-                  if (node.closest('h1,h2,h3,h4,[role="toolbar"],nav')) continue;
-                  if (!isBgCard && node.closest('button,[role="button"]')) continue;
-                  const outerArt = node.closest('[role="article"],article');
-                  if (outerArt && outerArt !== rootEl && rootEl.matches && rootEl.matches('[role="article"],article')) continue;
-                  pushText(node.innerText || node.textContent || '');
-                  if (parts.length >= 24) break;
-                }
-              };
-              collectFrom(scope);
-              if (preferColorBg && parts.length < 4) {
-                const mainEl = document.querySelector('[role="main"]');
-                if (mainEl && mainEl !== scope) collectFrom(mainEl);
-              }
-              return parts.join('\n').slice(0, 8000);
-            }, { targetIdx: articleIndex, preferColorBg: isColorBgPost }).catch(() => '');
+            const fallbackBody = await readDetailFallbackCaption(page, { targetIdx: articleIndex, preferColorBg: isColorBgPost });
             if (fallbackBody && captionsMatchForPublished(fallbackBody, caption)) {
               captionOk = true;
             }
@@ -5787,6 +5799,20 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     if (!id || !actingId || String(actingId) === String(id)) return;
     try { store.update('专页执行身份编号', s => { const p = s.pages.find(p => p.id === String(id)); if (p && p.actingId !== String(actingId)) p.actingId = String(actingId); }); } catch {}
   }
+  function learnPageActingIdFromUrl(pageObj, landedUrl) {
+    if (!pageObj || !pageObj.id || !landedUrl) return pageObj;
+    const pk = profileKey(landedUrl);
+    const landedId = String(pk?.id || '').trim();
+    if (!/^\d+$/.test(landedId) || landedId === String(pageObj.id)) return pageObj;
+    const s = state();
+    const isPersonalAccount = (s.accounts || []).some(acc => String(acc?.fbid || '').trim() === landedId);
+    const isOtherPage = (s.pages || []).some(p => String(p.id) !== String(pageObj.id) && String(p.id) === landedId);
+    if (isPersonalAccount || isOtherPage) return pageObj;
+    if (String(pageObj.actingId || '') !== landedId) {
+      savePageActingId(pageObj.id, landedId);
+    }
+    return {...pageObj, actingId: landedId};
+  }
   async function listIdentities(task) {
     const result=await loginOne(task,task.accountId);
     if(!result.verified)throw new UserActionError(result.message);
@@ -6812,6 +6838,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       const cookieActorId = await identityCookieId(context).catch(() => '');
       let actorId = String(cookieActorId || pageEntity.actingId || pageEntity.id || '');
       let actorSource = cookieActorId ? 'i_user-cookie' : (pageEntity.actingId ? 'page-actingId' : 'page-id');
+      if (cookieActorId && /^\d+$/.test(cookieActorId) && cookieActorId !== String(pageEntity.id) && cookieActorId !== String(pageEntity.actingId || '') && cookieActorId !== String(a?.fbid || '')) {
+        savePageActingId(pageEntity.id, cookieActorId);
+        pageEntity = {...pageEntity, actingId: cookieActorId};
+      }
       if (!cookieActorId) {
         const liveActor = await fetchLiveActorId(adapterRequest, {fallbackActorId: actorId});
         if (liveActor.ok && liveActor.actorId && liveActor.source === 'me-html') {
@@ -6828,7 +6858,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       try {
         adapterResult = await withStageTimeout(publishColorPost({
           request: adapterRequest, jobId: id, text: caption, bgId: String(job.bgId || ''),
-          actorId, pageId: String(pageEntity.id || ''), targetKind: group ? 'group' : 'page',
+          actorId, pageId: String(pageEntity.id || ''), allowedPageIds: pageKnownIds(pageEntity),
+          targetKind: group ? 'group' : 'page',
           groupId: group ? String(group.id || '') : '', imageFiles,
           cacheKey: String(task.postingAccountId || task.accountId || '') + ':' + actorId,
           readDomToken: readPageDtsgToken,
@@ -6895,7 +6926,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         task.publishSubmission = {state: 'submitted', confirmed: true, method: 'color-post-adapter', at: stamp()};
         task.submissionAttempted = true;
         setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), error: '已提交发布，正在确认链接与核查结果。'}, '发布提交标记');
-        const backfill = buildLinkBackfill({jobId: id, pageId: String(pageEntity.id || ''), target: group ? String(group.id || '') : '@page', postId: adapterResult.postId, accountId: String(task.postingAccountId || task.accountId || ''), link: adapterResult.url, photoAttachmentIds: adapterResult.photoIds, publishMethod: 'color-post-adapter', source: 'color-post-adapter'});
+        const backfill = buildLinkBackfill({jobId: id, pageId: String(pageEntity.id || ''), actorId, allowedPageIds: pageKnownIds(pageEntity), target: group ? String(group.id || '') : '@page', postId: adapterResult.postId, accountId: String(task.postingAccountId || task.accountId || ''), link: adapterResult.url, photoAttachmentIds: adapterResult.photoIds, publishMethod: 'color-post-adapter', source: 'color-post-adapter'});
         logger?.info('彩色背景直接适配链接回填', JSON.stringify({jobId: id, pendingApproval: !!adapterResult.pendingApproval, warnings: adapterResult.warnings || undefined, ...backfill}));
         // V8.1.97: 若该账号浏览器安装了第三方扩展（如「FB 发帖填表工具 V3」），在页面跳转核查前停留 2.5 秒，
         // 给插件内容脚本与后台服务线程留足捕获 ComposerStoryCreateMutation 响应并触发填表的时间。
@@ -7666,7 +7697,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
   }
 
-  async function savePublishedResult(task, id, page, link, method) {
+  async function savePublishedResult(task, id, page, link, method, { deferSucceeded = false } = {}) {
     const original = state().jobs.find(j=>j.id===id);
     if(!original || !['needs_review','rechecking'].includes(original.status) || !original.submissionAttemptedAt) throw new UserActionError('任务已不处于提交待核查状态，未写入。');
     if(!targetMatches(link, jobWithGroupAliases(original), state().pages.find(p=>p.id===original.page))) throw new UserActionError('链接不属于目标发布位置，未写入。');
@@ -7715,7 +7746,87 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     } catch {}
     logger?.info('发布链接写入成功',JSON.stringify({jobId:id,taskId:task.id,method,link}));
     await step(task, page, '发布成功，已保存实际帖文链接');
-    change(task, {status: 'succeeded', completed: 1, message: '发布完成，实际帖文链接已保存', results: [{status: 'succeeded', jobId: id, link}]});
+    if (deferSucceeded) {
+      change(task, {status: 'running', message: '实际帖文链接已保存，正在自动补发置顶留言…', results: [{status: 'succeeded', jobId: id, link}]});
+    } else {
+      change(task, {status: 'succeeded', completed: 1, message: '发布完成，实际帖文链接已保存', results: [{status: 'succeeded', jobId: id, link}]});
+    }
+  }
+
+  function resolvePendingPinnedCommentForJob(jobId, link, method = '') {
+    if (!jobId || !link) return '';
+    if (String(method || '').includes('pending-approval') || /\/(?:my_pending_content|pending_posts)(?:[\/?#]|$)/i.test(String(link))) return '';
+    const s = state();
+    const jobRow = (s.jobs || []).find(j => j.id === jobId);
+    if (!jobRow) return '';
+    if (['done', 'commented_not_pinned'].includes(String(jobRow.pinnedCommentStatus || ''))) return '';
+    const postRow = (s.posts || []).find(p => p.id === jobRow.post) || null;
+    return String((postRow && postRow.pinnedComment !== undefined ? postRow.pinnedComment : jobRow.pinnedComment) || '').trim();
+  }
+
+  async function runRecoveredPinnedComment(task, { jobId, page, link, pageEntity, accountId, method = '' }) {
+    const pinnedComment = resolvePendingPinnedCommentForJob(jobId, link, method);
+    if (!pinnedComment) return;
+    const jobRow = (state().jobs || []).find(j => j.id === jobId) || null;
+    const updateMeta = (meta, { appendHistory = false } = {}) => {
+      try {
+        store.update('核查恢复后更新自动置顶留言状态', s => {
+          const jr = s.jobs.find(j => j.id === jobId);
+          if (jr) Object.assign(jr, meta);
+          const rr = s.records.find(r => r.contentSnapshot?.jobId === jobId || r.link === link);
+          if (rr) {
+            if (appendHistory) {
+              const accId = accountId || jobRow?.account || task.accountId || '';
+              const accObj = (s.accounts || []).find(x => x.id === accId);
+              appendRecordPinnedComment(rr, {
+                text: meta.pinnedCommentText || '',
+                status: meta.pinnedCommentStatus || 'done',
+                error: meta.pinnedCommentError || '',
+                at: meta.pinnedCommentAt || stamp(),
+                accountId: accId,
+                accountName: accObj?.name || accObj?.email || '',
+                source: 'auto_publish',
+              });
+            } else {
+              Object.assign(rr, meta);
+            }
+          }
+        });
+      } catch {}
+    };
+    try {
+      const pinContext = (typeof page?.context === 'function' ? page.context() : null) || contexts.get(accountId) || null;
+      const pinRes = await commentAndPinOnPostInBrowser({
+        page,
+        context: pinContext,
+        link,
+        commentText: pinnedComment,
+        pageEntity,
+        ensurePageIdentity,
+        isGroup: Boolean(jobRow?.target && jobRow.target !== '@page'),
+        initialDelayMs: launchContext ? 0 : 2500,
+        ai,
+        store,
+        settings: state().settings,
+        task,
+        step,
+        logger,
+        sleep,
+      });
+      const status = !pinRes?.ok ? 'failed' : pinRes.pinned ? 'done' : 'commented_not_pinned';
+      updateMeta({
+        pinnedCommentText: pinnedComment,
+        pinnedCommentStatus: status,
+        pinnedCommentError: status === 'done' ? '' : String(pinRes?.error || pinRes?.message || ''),
+        pinnedCommentAt: stamp(),
+      }, { appendHistory: status === 'done' || status === 'commented_not_pinned' });
+      logger?.info('核查回填后自动置顶留言结果', JSON.stringify({taskId: task.id, jobId, link, status, pinned: !!pinRes?.pinned, commented: !!pinRes?.commented, message: pinRes?.message || pinRes?.error || ''}));
+    } catch (pinErr) {
+      if (pinErr instanceof TaskCanceled) throw pinErr;
+      const errMsg = safeError(pinErr).slice(0, 260);
+      updateMeta({pinnedCommentText: pinnedComment, pinnedCommentStatus: 'failed', pinnedCommentError: errMsg, pinnedCommentAt: stamp()});
+      logger?.warn('核查回填后自动置顶留言失败（不影响已保存链接）', JSON.stringify({taskId: task.id, jobId, link, error: errMsg}));
+    }
   }
 
   // V8.1.29: 扫描小组“我的待审核内容”页面 (/groups/<id>/my_pending_content)。
@@ -8166,12 +8277,15 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       ? (isPageVideoJob ? reelsTabURLOf(entity) : ('https://www.facebook.com/' + encodeURIComponent(entity.id)))
       : 'https://www.facebook.com/groups/' + encodeURIComponent(job.target);
     if (!openContexts.length) {
-      // V8.1.14/V8.1.29: 立即打开该专页可用账号的新浏览器窗口（不排队、不受并发上限阻塞）
+      // V8.1.14/V8.1.29/V8.1.98: 立即打开该专页可用账号的新浏览器窗口（不排队、不受并发上限阻塞）；
+      // 若新版专页自动跳转到 profile.php?id=<actingId>，同步学习并保存 actingId，且任务结束后保持窗口打开不闪退。
       const openAccId = task.accountId || pickFastAccountForJob(job, false) || job.account;
+      task.postingAccountId = openAccId;
       try {
         const openedCtx = await contextFor(openAccId, {allowDraft: true, bypassCap: true});
         const openPage = await getPage(openedCtx, {fresh: true, taskId: task.id, jobId: job.id, accountId: openAccId, kind: 'recover-link'});
         await openPage.goto(targetURL, {waitUntil: 'domcontentloaded', timeout: 45000}).catch(() => {});
+        if (job.target === '@page') learnPageActingIdFromUrl(entity, openPage.url());
         await openPage.bringToFront().catch(() => {});
         const msg = '已立即为你打开账号浏览器及目标页面（无需排队）。请点进刚发布的帖文详情页，再点“读取已打开帖文链接”即可回填（不会重发）。';
         change(task, {status: 'needs_user', completed: 1, message: msg});
@@ -8201,8 +8315,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       });
       if (primaryBusy && !hasTargetOrOtherPostTab) {
         const chosen = openContexts[0];
+        task.postingAccountId = chosen.accId;
         const newTab = await getPage(chosen.ctx, {fresh: true, taskId: task.id, jobId: job.id, accountId: chosen.accId, kind: 'recover-link'});
         await newTab.goto(targetURL, {waitUntil: 'domcontentloaded', timeout: 45000}).catch(() => {});
+        if (job.target === '@page') learnPageActingIdFromUrl(entity, newTab.url());
         await newTab.bringToFront().catch(() => {});
         change(task, {status: 'needs_user', completed: 1, message: '已在当前浏览器新建标签页打开目标页面（无需等待其他任务）。请点进刚发布的帖文详情页，再点“读取已打开帖文链接”。'});
         return;
@@ -8231,13 +8347,20 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     if(distinct.length!==1)throw new UserActionError('打开了多个符合目标的不同帖文，请只保留你确认的那条详情页，再点击读取。');
     const page=distinct[0];
+    const ownerOpenCtx = openContexts.find(x => x.ctx.pages().includes(page));
+    if (ownerOpenCtx?.accId) task.postingAccountId = ownerOpenCtx.accId;
     let link=page.url();
     const linkId = postIdentity(link);
     if (linkId?.pendingApproval && !/#/.test(link)) {
       link = cleanPublishedLink(link) + '#pending_' + encodeURIComponent(job.id);
     }
     ensureOfficial(page); checkCanceled(task);
-    await savePublishedResult(task,job.id,page,link,'user-confirmed-open-post');
+    const pendingPin = resolvePendingPinnedCommentForJob(job.id, link, 'user-confirmed-open-post');
+    await savePublishedResult(task, job.id, page, link, 'user-confirmed-open-post', { deferSucceeded: Boolean(pendingPin) });
+    if (pendingPin) {
+      await runRecoveredPinnedComment(task, { jobId: job.id, page, link, pageEntity: entity, accountId: task.postingAccountId || task.accountId || job.account, method: 'user-confirmed-open-post' });
+      change(task, {status: 'succeeded', completed: 1, message: '发布完成，实际帖文链接已保存', results: [{status: 'succeeded', jobId: job.id, link}]});
+    }
   }
 
   // Re-verify the link of a submitted-but-unconfirmed job (V8.1.4). This
@@ -8258,7 +8381,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // The display name is the Facebook-side author alias; resolve it best
     // effort so the unified author check can use it. A failure here must
     // not fail the recheck: ID/slug aliases still apply.
-    const pageEntity=await resolveExpectedPage(context,{...entity},task).catch(()=>({...entity}));
+    let pageEntity=await resolveExpectedPage(context,{...entity},task).catch(()=>({...entity}));
     const targetURL=job.target==='@page'?'https://www.facebook.com/'+encodeURIComponent(entity.id):'https://www.facebook.com/groups/'+encodeURIComponent(job.target);
     const caption=(job.caption||'')+(job.promo?'\n'+job.promo:'');
     // V8.1.8: 像素核对门控只看去掉 promo 后的正文 (见 runTask 处同名变量)。
@@ -8269,7 +8392,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     const page=await getPage(context,{fresh:true, taskId: task.id, jobId: task.jobId, accountId: recheckAccId, kind: 'recheck-link'});
     await page.goto(targetURL,{waitUntil:'domcontentloaded',timeout:45000});
     await sleep(1200); ensureOfficial(page); checkCanceled(task);
+    // V8.1.98: 访问专页主页时若 Facebook 重定向到新版专页 profile.php?id=<actingId>，立即学习并保存 actingId，
+    // 随后主动水合信息流中的懒加载时间戳链接（href="#"），确保新版专页刚发的帖文链接完整可见且能被 targetMatches 命中。
+    if (job.target === '@page') pageEntity = learnPageActingIdFromUrl(pageEntity, page.url());
     if (await expandSeeMoreInPage(page)) await sleep(300);
+    if (await hydrateArticleTimestampLinks(page, 6)) await sleep(300);
     let scan=await page.evaluate(articleScan); scan.currentURL=page.url();
     for(let n=0;n<2;n++){
       checkCanceled(task);
@@ -8277,6 +8404,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         await page.evaluate(()=>{const feed=document.querySelector('[role="feed"]');if(feed)feed.scrollTop=feed.scrollHeight;window.scrollTo(0,document.body.scrollHeight);});
         await sleep(1200);
         if (await expandSeeMoreInPage(page)) await sleep(250);
+        if (await hydrateArticleTimestampLinks(page, 6)) await sleep(250);
         const more=await page.evaluate(articleScan); more.currentURL=page.url();
         scan=mergeArticleScans(scan,more);
       }catch(error){logger?.info('重新核查滚动加载失败',JSON.stringify({taskId:task.id,jobId:job.id,scroll:n+1,error:safeError(error).slice(0,200)}));break;}
@@ -8514,6 +8642,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const detailTooOld=Number.isFinite(detailAge)&&detailAge>recheckMaxAgeMinutes;
           let authorOk=assessment.authorOk||(candidate.authorMatched===true&&assessment.authorUnknown===true);
           let captionOk=!comparableCaption(caption)||captionsMatchForPublished(first.body||'',caption);
+          if(!captionOk&&comparableCaption(caption)&&typeof page.evaluate==='function'){
+            const isColorBgRecheck=job.publishMode==='bg_text'||job.publishMode==='bg_text_image'||Boolean(job.bgId);
+            const fallbackBody=await readDetailFallbackCaption(page,{targetIdx:assessment.articleIndex,preferColorBg:isColorBgRecheck});
+            if(fallbackBody&&captionsMatchForPublished(fallbackBody,caption))captionOk=true;
+          }
           if(isVideoRecheck&&(!authorOk||!captionOk)){
             await expandReelCaptionIfTruncated(page).catch(()=>{});
             const videoEv=await inspectOpenedReelPage(page,pageEntity,caption,{isBrandNewId:true}).catch(()=>null);
@@ -8557,8 +8690,16 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         logger?.info('重新核查检测到小组待审核提示，按发布成功保存链接', JSON.stringify({taskId: task.id, jobId: job.id, groupId: job.target, link}));
       }
     }
-    if(!link)throw new UserActionError('重新核查未找到可确认的帖文链接，已保留待核查状态，不会重发。请打开实际帖文详情核对后手动回填。');
-    await savePublishedResult(task,job.id,page,link,method);
+    if (!link) {
+      await page.bringToFront().catch(() => {});
+      throw new UserActionError('重新核查未找到可确认的帖文链接，已保留待核查状态，不会重发。请打开实际帖文详情核对后手动回填。');
+    }
+    const pendingPin = resolvePendingPinnedCommentForJob(job.id, link, method);
+    await savePublishedResult(task, job.id, page, link, method, { deferSucceeded: Boolean(pendingPin) });
+    if (pendingPin) {
+      await runRecoveredPinnedComment(task, { jobId: job.id, page, link, pageEntity, accountId: recheckAccId, method });
+      change(task, {status: 'succeeded', completed: 1, message: '发布完成，实际帖文链接已保存', results: [{status: 'succeeded', jobId: job.id, link}]});
+    }
   }
 
   async function captureAvatar(task) {

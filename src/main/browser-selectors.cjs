@@ -437,7 +437,17 @@ function targetMatches(link, job, page = {}, group = null) {
     if (identity.ownerType !== 'group') return false;
     return groupKnownOwners(job, group).includes(String(identity.owner || '').trim().toLowerCase());
   }
-  return identity.ownerType !== 'group' && ((['page', 'owner'].includes(identity.ownerType) && (identity.owner === String(job.page) || (identity.ownerType === 'page' && profileMatches('https://www.facebook.com/'+encodeURIComponent(identity.owner),{...page,id:job.page})))) || ['photo', 'video'].includes(identity.type));
+  // V8.1.98: 新版公共主页的 permalink.php?story_fbid=...&id=<actingId> 解析为 ownerType='owner'，
+  // 其 owner 是专页执行身份 ID（actingId）而非旧 page.id。对 'page' 与 'owner' 统一按
+  // pageKnownIds + profileMatches 校验，同时严格拒绝其他专页或个人号 ID。
+  const targetPage = {...page, id: job.page};
+  const ownerStr = String(identity.owner || '').trim();
+  const ownerMatchesPage = ['page', 'owner'].includes(identity.ownerType) && Boolean(ownerStr) && (
+    ownerStr === String(job.page)
+    || pageKnownIds(targetPage).includes(ownerStr)
+    || profileMatches('https://www.facebook.com/' + encodeURIComponent(ownerStr), targetPage)
+  );
+  return identity.ownerType !== 'group' && (ownerMatchesPage || ['photo', 'video'].includes(identity.type));
 }
 function inferGroupSlugFromScan(scan = {}, job = {}, group = null) {
   if (!job || !job.target || job.target === '@page') return [];

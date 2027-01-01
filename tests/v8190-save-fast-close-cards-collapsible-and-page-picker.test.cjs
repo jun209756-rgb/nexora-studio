@@ -12,9 +12,9 @@ const summary = require('../src/main/post-edit-summary.cjs');
 test('V8.1.90 版本号与源码完整性校验', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.97');
-  assert.equal(lock.version, '8.1.97');
-  assert.equal(lock.packages[''].version, '8.1.97');
+  assert.equal(pkg.version, '8.1.98');
+  assert.equal(lock.version, '8.1.98');
+  assert.equal(lock.packages[''].version, '8.1.98');
 });
 
 test('V8.1.90 修复改帖保存后卡死 60 秒：纯表情 ☦️☦️ 保存回到 Reels 剧场后立即识别已关闭，绝不触发激活重试与误按键盘', async () => {

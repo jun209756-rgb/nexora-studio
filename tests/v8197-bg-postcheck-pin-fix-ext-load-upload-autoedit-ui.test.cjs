@@ -23,9 +23,9 @@ const TINY_PNG = Buffer.from(
 );
 
 test('V8.1.97 版本号、CHANGELOG、卡片排版防裁切、上传自动改帖 UI、宽版头像插件同步列表与置顶上下文修复校验', () => {
-  assert.equal(pkg.version, '8.1.97');
-  assert.equal(lock.version, '8.1.97');
-  assert.equal(lock.packages[''].version, '8.1.97');
+  assert.equal(pkg.version, '8.1.98');
+  assert.equal(lock.version, '8.1.98');
+  assert.equal(lock.packages[''].version, '8.1.98');
 
   const changelog = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');
   assert.ok(changelog.includes('## v8.1.97'), 'CHANGELOG 应包含 v8.1.97 更新说明');

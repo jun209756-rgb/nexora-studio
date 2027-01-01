@@ -213,9 +213,9 @@ function extractPostIdFromLink(link) {
   try { u = new URL(String(link || '').trim()); } catch { return ''; }
   for (const key of ['story_fbid', 'fbid', 'v']) {
     const v = u.searchParams.get(key);
-    if (v && /^\d+$/.test(v)) return v;
+    if (v && /^(?:\d+|pfbid[A-Za-z0-9]+)$/.test(v)) return v;
   }
-  const m = u.pathname.match(/\/(?:posts|permalink|videos|reels?)\/(\d+)/) || u.pathname.match(/^\/(\d+)\/?$/);
+  const m = u.pathname.match(/\/(?:posts|permalink|videos|reels?)\/(\d+|pfbid[A-Za-z0-9]+)/) || u.pathname.match(/^\/(\d+)\/?$/);
   return m ? m[1] : '';
 }
 
@@ -224,7 +224,7 @@ function extractPostIdFromLink(link) {
 // 一道关, 拒绝明显不是帖文链接的输入, 绝不编造链接)。
 // pageId: 目标专页数字 ID (可空); groupId: 目标小组 ID
 // ('@page' 或空表示专页主页)。
-function validatePublishedLink(link, {pageId = '', groupId = ''} = {}) {
+function validatePublishedLink(link, {pageId = '', actorId = '', allowedPageIds = [], groupId = ''} = {}) {
   const raw = text(link);
   if (!raw) return {ok: false, normalizedUrl: '', postId: '', kind: '', error: '请粘贴实际帖文链接。'};
   let u;
@@ -256,8 +256,18 @@ function validatePublishedLink(link, {pageId = '', groupId = ''} = {}) {
   }
   const ownerId = u.searchParams.get('id');
   const cleanPageId = text(pageId);
-  if (ownerId && cleanPageId && /^\d+$/.test(cleanPageId) && ownerId !== cleanPageId) {
-    return {ok: false, normalizedUrl: '', postId: '', kind: '', error: `此链接的作者 ID（${ownerId}）与目标专页 ${cleanPageId} 不一致，请核对后再登记。`};
+  const cleanActorId = text(actorId);
+  // V8.1.98: 新版公共主页（New Pages Experience）的真实执行身份 ID（actingId / i_user）
+  // 常与专页主页编号 pageId 不同，Facebook 发帖接口返回的 permalink.php?story_fbid=...&id=<actingId>
+  // 携带的是 actingId。只要 ownerId 属于当前目标专页的已知 ID 集合（pageId / actingId / allowedPageIds），
+  // 均视为本专页合法链接；仍严格拦截无关专页或个人号 ID。
+  const validPageIds = new Set(
+    [cleanPageId, cleanActorId, ...(Array.isArray(allowedPageIds) ? allowedPageIds : [])]
+      .map(v => text(v))
+      .filter(v => /^\d+$/.test(v)),
+  );
+  if (ownerId && validPageIds.size > 0 && !validPageIds.has(ownerId)) {
+    return {ok: false, normalizedUrl: '', postId: '', kind: '', error: `此链接的作者 ID（${ownerId}）与目标专页 ${cleanPageId || cleanActorId} 不一致，请核对后再登记。`};
   }
   const postId = extractPostIdFromLink(raw);
   const kind = /\/photo/i.test(path) || u.searchParams.has('fbid') ? 'photo' : 'post';
@@ -279,11 +289,11 @@ function guardAgainstRepost({job = null, existingRecord = null, existingLink = '
 // 在用户/插件能提供图片 ID 时填, 否则空数组。返回的字段与
 // domain.saveRecord 接受的 record 形状对齐 (jobId/page/post/
 // target/link), 外加回填专用的登记字段供记录详情展示。
-function buildLinkBackfill({jobId = '', pageId = '', target = '@page', postId = '', accountId = '', link = '', photoAttachmentIds = [], publishedAt = '', publishMethod = '', source = ''} = {}) {
+function buildLinkBackfill({jobId = '', pageId = '', actorId = '', allowedPageIds = [], target = '@page', postId = '', accountId = '', link = '', photoAttachmentIds = [], publishedAt = '', publishMethod = '', source = ''} = {}) {
   if (!text(jobId)) throw new Error('登记链接需要任务 ID。');
   if (!text(pageId)) throw new Error('登记链接需要专页 ID。');
   if (!text(postId)) throw new Error('登记链接需要帖文 ID。');
-  const checked = validatePublishedLink(link, {pageId, groupId: target});
+  const checked = validatePublishedLink(link, {pageId, actorId, allowedPageIds, groupId: target});
   if (!checked.ok) throw new Error(checked.error);
   let publishedAtIso = null;
   if (text(publishedAt)) {

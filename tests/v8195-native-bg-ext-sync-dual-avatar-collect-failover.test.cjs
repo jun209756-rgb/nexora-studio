@@ -24,7 +24,7 @@ const TINY_PNG = Buffer.from(
 );
 
 test('V8.1.95 版本号、CHANGELOG 与界面回归校验（原生背景ID多传、双头像、采集分组、单帖独立展开）', () => {
-  assert.equal(pkg.version, '8.1.97');
+  assert.equal(pkg.version, '8.1.98');
   const changelog = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');
   assert.ok(changelog.includes('## v8.1.95'), 'CHANGELOG 应包含 v8.1.95 中文更新说明');
 

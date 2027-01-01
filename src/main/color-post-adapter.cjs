@@ -584,6 +584,7 @@ async function publishColorPost({
   bgId = '',
   actorId = '',
   pageId = '',
+  allowedPageIds = [],
   targetKind = 'page',
   groupId = '',
   imageFiles = [],
@@ -663,7 +664,12 @@ async function publishColorPost({
     const classified = classifyAdapterError({stage: 'post-graphql', status, bodyText: parsed.error});
     return fail('post-graphql', parsed.error, parsed.graphqlErrors ? classified.kind : 'graphql-error', rejected ? 'no' : 'unknown', {responseShape: describeUploadResponse({status, contentType: responseContentType(res), raw})});
   }
-  const checked = validateLink(parsed.url, {pageId: pageId || actorId, groupId: kind === 'group' ? groupId : ''});
+  const checked = validateLink(parsed.url, {
+    pageId: pageId || actorId,
+    actorId,
+    allowedPageIds: [pageId, actorId, ...(Array.isArray(allowedPageIds) ? allowedPageIds : [])].filter(Boolean),
+    groupId: kind === 'group' ? groupId : '',
+  });
   if (!checked.ok) {
     return fail('verify-link', '发帖接口返回的链接未通过校验：' + checked.error, 'no-story-url', 'unknown');
   }
