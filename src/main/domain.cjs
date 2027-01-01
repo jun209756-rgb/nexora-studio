@@ -41,7 +41,7 @@ const JOB_STATUSES = new Set(['draft','queued','armed','waiting_interval','runni
 //   running / awaiting_review / rechecking / posted / paused /
 //   needs_review / failed / canceled 语义不变。
 // 合法转移见 scheduler.cjs 的 JOB_TRANSITIONS。
-const SETTINGS = new Set(['timezone','collector','collectAccounts','collectSilent','editPostSilent','autoCollectEnabled','autoCollectIntervalMinutes','autoCollectDays','autoCollectLastRunAt','geminiModel','groqModel','graphVersion','aiLabel','defaultFbAiLabel','defaultWhatsappButton','aiVisionSendScreenshot','aiVisionBlockSensitivePages','keyRotationDays','autoCheckUpdates','updateRepo','driveFolder','browserPath','publishIntervalMinutes','defaultPageIntervalMinutes','defaultScheduleDelayMs','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost','warmUpDurationMs','backgroundCollect','zoomFactor','uiScale','groupsViewMode','accountsViewMode','poolsViewMode','postsViewMode','customGroups','maxBrowsers','autoCloseBrowserAfterPost','autoCloseBrowserAfterDiagnostics','humanLikeSession','preflightPageLoadWaitMs','preflightContentWaitMs','preflightContentCheckCount','preflightHomeCheckWaitMs','preflightPageCheckWaitMs','preflightGroupCheckWaitMs','preflightManualPreviewMs','postPublishCheckWaitMs','postPublishDisplayCheckWaitMs','postPublishManualViewMs','schedulerEnabled','overdueMaxMinutes','overduePolicy','failedJobRetryEnabled','failedJobRetryDelayMinutes','failedJobMaxRetries','minimizeToTray','closeToTray','openAtLogin','preventSleepWhenPending','autoCloseSweepStrayTabs']);
+const SETTINGS = new Set(['timezone','collector','collectAccounts','collectSilent','editPostSilent','autoCollectEnabled','autoCollectIntervalMinutes','autoCollectDays','autoCollectLastRunAt','geminiModel','groqModel','graphVersion','aiLabel','defaultFbAiLabel','defaultWhatsappButton','aiVisionSendScreenshot','aiVisionBlockSensitivePages','keyRotationDays','autoCheckUpdates','updateRepo','driveFolder','browserPath','publishIntervalMinutes','defaultPageIntervalMinutes','defaultScheduleDelayMs','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost','warmUpDurationMs','backgroundCollect','zoomFactor','uiScale','groupsViewMode','accountsViewMode','poolsViewMode','postsViewMode','customGroups','groupPageBindings','maxBrowsers','autoCloseBrowserAfterPost','autoCloseBrowserAfterDiagnostics','humanLikeSession','preflightPageLoadWaitMs','preflightContentWaitMs','preflightContentCheckCount','preflightHomeCheckWaitMs','preflightPageCheckWaitMs','preflightGroupCheckWaitMs','preflightManualPreviewMs','postPublishCheckWaitMs','postPublishDisplayCheckWaitMs','postPublishManualViewMs','schedulerEnabled','overdueMaxMinutes','overduePolicy','failedJobRetryEnabled','failedJobRetryDelayMinutes','failedJobMaxRetries','minimizeToTray','closeToTray','openAtLogin','preventSleepWhenPending','autoCloseSweepStrayTabs']);
 // V8.1.12 B 路：backgroundCollect 已废弃（采集只走账号浏览器，不再
 // 读这个键）。稳妥起见仍留在 SETTINGS 里：旧库里的存量值能正常加载，
 // settings:save 收到旧键也不报错；只是不再有任何代码读它，新库
@@ -259,12 +259,32 @@ function defaultState() {
       // 默认 true (最小化进托盘); closeToTray 默认 false (关闭即退出);
       // openAtLogin 默认 false (不开机自启); preventSleepWhenPending
       // 默认 false (有待执行任务时才防自动休眠, 不锁显示器)。
-      minimizeToTray:true,closeToTray:false,openAtLogin:false,preventSleepWhenPending:false},sources:{},nurture:normalizeNurtureState(),sheetAutomation:normalizeSheetAutomationState(),autoEditConfig:normalizeAutoEditConfig(),musePool:normalizeMusePoolState(),revision:0,version:8};
+      minimizeToTray:true,closeToTray:false,openAtLogin:false,preventSleepWhenPending:false,groupPageBindings:{}},sources:{},nurture:normalizeNurtureState(),sheetAutomation:normalizeSheetAutomationState(),autoEditConfig:normalizeAutoEditConfig(),musePool:normalizeMusePoolState(),revision:0,version:8};
+}
+function normalizeGroupPageBindings(raw, validPageIds = null) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 500) break;
+    const g = text(k).slice(0, 40);
+    const pid = text(v).slice(0, 40);
+    if (!g || !pid) continue;
+    if (validPageIds && !validPageIds.has(pid)) continue;
+    out[g] = pid;
+    count++;
+  }
+  return out;
+}
+function clampMediaRepeatCount(raw) {
+  const n = Math.trunc(Number(raw));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(10, n);
 }
 function validatePost(row) {
   if (typeof row.foreign !== 'string' || typeof row.zh !== 'string') throw new Error('引导语与中文引导语必须是文本。');
   if (row.drive) driveId(row.drive);
-  if (!row.foreign.trim() && !text(row.drive)) throw new Error('引导语可选；不填写时，必须提供 Google Drive 图片或视频链接。');
+  if (!row.foreign.trim() && !text(row.drive) && !text(row.mediaId)) throw new Error('引导语可选；不填写时，必须提供图片或视频素材（Google Drive 链接或本地文件）。');
   if (row.promo) { const u=new URL(row.promo); if (u.protocol!=='https:' || u.username || u.password) throw new Error('推广链接必须是 HTTPS 链接。'); }
   // 背景样式 ID 只认字符串形式的数字 (^\d{5,30}$), 绝不接受数字类型
   // (JSON 数字长 ID 会丢精度); 校验前先确认它是字符串。
@@ -314,6 +334,8 @@ function validateState(s) {
   // single `zoomFactor` source on load (see src/main/zoom.cjs).
   migrateZoomSettings(s.settings);
   s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);
+  const validPageSet = new Set(Array.isArray(s.pages) ? s.pages.map(p => String(p?.id || '')).filter(Boolean) : []);
+  s.settings.groupPageBindings = normalizeGroupPageBindings(s.settings.groupPageBindings, validPageSet.size ? validPageSet : null);
   if (!Number.isSafeInteger(s.revision) || s.revision < 0) throw new Error('工作区版本号无效。');
   const sets = {};
   // V8.1.68 / V8.1.74: 旧库没有“批量发帖批次”或“改帖记录”列表，读入时必须在 LISTS 校验前补空数组（无损迁移）。
@@ -488,6 +510,12 @@ function mergeDuplicateJobs(s) {
 function postContentKey(post) {
   const content=['foreign','zh','guideNo','promo','bgId'].map(key=>String(post[key]??''));
   content.push(post.drive?driveId(post.drive):'');
+  if (!post.drive && text(post.mediaId)) {
+    const mids = Array.isArray(post.mediaIds) && post.mediaIds.length
+      ? post.mediaIds.map(x => text(x)).filter(Boolean)
+      : [text(post.mediaId)];
+    content.push('local:' + mids.join(','));
+  }
   if (text(post.cover)) content.push('cover:'+text(post.cover));
   if (post.publishMode==='reels') content.push('mode:reels');
   return crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex');
@@ -584,6 +612,19 @@ function prepareEntity(kind,input,existing,settings=null) {
     for(const field of ['foreign','zh','guideNo','promo','bgId','drive','cover','note','pinnedComment'])row[field]??='';
     row.note=text(row.note).slice(0,300);
     row.pinnedComment=String(row.pinnedComment||'').replace(/\r\n/g,'\n').trim().slice(0,4000);
+    // V8.1.91: 支持本地拖放/文件导入直接携带已缓存的 mediaId / mediaIds / thumbMedia / mediaMime
+    if(!existing&&HASH.test(String(input.mediaId||''))){
+      row.mediaId=String(input.mediaId);
+      const validIds=Array.isArray(input.mediaIds)?input.mediaIds.map(x=>String(x||'')).filter(x=>HASH.test(x)):[];
+      row.mediaIds=validIds.length?validIds:[row.mediaId];
+      if(typeof input.mediaMime==='string'&&input.mediaMime.trim())row.mediaMime=input.mediaMime.trim().slice(0,60);
+      if(Array.isArray(input.mediaMimes))row.mediaMimes=input.mediaMimes.map(x=>String(x||'').trim().slice(0,60));
+      if(HASH.test(String(input.thumbMedia||'')))row.thumbMedia=String(input.thumbMedia);
+      if(HASH.test(String(input.thumbSource||'')))row.thumbSource=String(input.thumbSource);
+      row.mediaSyncStatus='ready';
+      row.mediaSyncedAt=now();
+    }
+    row.mediaRepeatCount=clampMediaRepeatCount(input.mediaRepeatCount!==undefined?input.mediaRepeatCount:existing?.mediaRepeatCount);
     // 背景样式 ID 一律按字符串保存 (长数字 ID 用数字存会丢精度)。
     if(row.bgId!==''&&row.bgId!=null)row.bgId=String(row.bgId);
     // V8.1.10/V8.1.20 发布模式: 支持表格中文/英文类型名 (如 Reels/视频/图文/文字贴/合成图)
@@ -1470,7 +1511,9 @@ function createDomain(store) {
       s.settings.collectSilent=s.settings.collectSilent===true;
       s.settings.editPostSilent=s.settings.editPostSilent===true;
       migrateZoomSettings(s.settings);
-  s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);return s.settings;}); },
+  s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);
+  const validPageSet = new Set(Array.isArray(s.pages) ? s.pages.map(p => String(p?.id || '')).filter(Boolean) : []);
+  s.settings.groupPageBindings = normalizeGroupPageBindings(s.settings.groupPageBindings, validPageSet.size ? validPageSet : null);return s.settings;}); },
     setPool(page,groupIds) { if(!Array.isArray(groupIds))throw new Error('小组池格式无效。');return mutate('保存专页小组池',s=>{page=String(page??'').trim();exists(s,'pages',page);const groups=[...new Set(groupIds.map(id=>String(id??'').trim()).filter(Boolean))];groups.forEach(id=>exists(s,'groups',id));s.pools=s.pools.filter(r=>r.page!==page).concat(groups.map(group=>({page,group,enabled:true})));return s.pools.filter(r=>r.page===page);}); },
     setBindings(page,accountIds) {if(!Array.isArray(accountIds))throw new Error('账号绑定格式无效。');return mutate('保存专页账号绑定',s=>{page=String(page??'').trim();const p=exists(s,'pages',page);const ids=[...new Set(accountIds.map(id=>String(id??'').trim()).filter(Boolean))];ids.forEach(id=>exists(s,'accounts',id));s.bindings=s.bindings.filter(r=>r.page!==page).concat(ids.map(account=>({page,account,identity:p.name})));p.maxConcurrentBrowsers=clampPageMaxConcurrentBrowsers(p.maxConcurrentBrowsers,Math.max(1,ids.length));return s.bindings.filter(r=>r.page===page);});},
     createJobs({entries,startAt,intervalMinutes,mode='automatic',draft=false,saveAsDraft,colorBgPublishMethod='color-bg-direct',randomizeTimes=false,preferredHours=[],batch=null}={}) {
@@ -1621,7 +1664,7 @@ function createDomain(store) {
           const bgMethod=isBg?((colorBgPublishMethod==='color-bg-manual'||mode==='review')?'color-bg-manual':'color-bg-direct'):'';
           const jobStatus=asDraft?'draft':(bgMethod==='color-bg-manual'?'awaiting_manual':'armed');
           jobs.push({id:uid('job'),page:item.page,post:item.post,target:item.target,account:uniqueAccounts[0],accounts:uniqueAccounts,time:(item.time&&Number.isFinite(Date.parse(item.time))?new Date(item.time).toISOString():slot.time),intervalMinutes:clampDefaultPageIntervalMinutes(interval),autoDelayed:slot.autoDelayed,autoDelayReason:slot.autoDelayReason,mode,status:jobStatus,armedAt:jobStatus==='armed'?now():'',startedAt:'',finishedAt:'',publishedAt:'',delayReason:'',delayUntil:'',phase:'',intervalBaseAt:'',browserCloseResult:'',preflightDurationMs:null,postcheckDurationMs:null,postcheckPassed:null,postcheckError:'',caption:jobCaption,publishCaptionWithComposite:pubMode==='local_composite'?publishCaption:true,assetDrive:pubMode==='local_composite'?'':post.drive,assetMedia:assetId,assetMediaIds,assetThumbMedia:(legacyIgnored&&post.origThumbMedia)||post.thumbMedia||'',assetCover:post.coverMedia||'',assetCoverSource:post.cover||'',assetMime:mime,assetComposite:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeSha256:pubMode==='local_composite'?(post.compositeMedia||''):'' ,assetCompositeWidth:pubMode==='local_composite'?(post.compositeMeta?.width||''):'' ,assetCompositeHeight:pubMode==='local_composite'?(post.compositeMeta?.height||''):'' ,assetKind:pubMode==='local_composite'?'composite':(post.mediaId?'original':'text'),assetZh:post.zh,bgId:(isBg||pubMode==='local_composite')?post.bgId:'',promo:post.promo,error:'',created:now(),
-            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,pinnedComment:String(post.pinnedComment||'').trim().slice(0,4000),...(allowRepeat?{allowRepeat:true}:{}),...(batch&&batch.id?{batchId:String(batch.id),batchLabel:String(batch.label||'').slice(0,60)}:{})});
+            publishMode:pubMode,bgStyleId:isBg?(post.bgId||''):'',originalMediaId:post.mediaId||'',originalMediaIds:origMediaIds,originalDrive:post.drive||'',assetMediaRepeatCount:clampMediaRepeatCount(post.mediaRepeatCount),legacyCompositeIgnored:legacyIgnored,colorBg:isBg,publishMethod:bgMethod,fbAiLabel:post.fbAiLabel===true,whatsappButton:post.whatsappButton===true,pinnedComment:String(post.pinnedComment||'').trim().slice(0,4000),...(allowRepeat?{allowRepeat:true}:{}),...(batch&&batch.id?{batchId:String(batch.id),batchLabel:String(batch.label||'').slice(0,60)}:{})});
         }
         s.jobs.push(...jobs);
         if(batch&&batch.id){
@@ -1928,6 +1971,7 @@ function createDomain(store) {
       if(!applyAll&&!idSet.size)throw new Error('请先选择帖文。');
       const clean={};
       for(const key of ['fbAiLabel','whatsappButton'])if(patch&&patch[key]!==undefined)clean[key]=patch[key]===true;
+      if(patch&&patch.mediaRepeatCount!==undefined)clean.mediaRepeatCount=clampMediaRepeatCount(patch.mediaRepeatCount);
       if(!Object.keys(clean).length)throw new Error('没有需要修改的开关。');
       return mutate(applyAll?'全库一键修改帖文发布开关':'修改帖文发布开关',s=>{
         let updatedCount=0;

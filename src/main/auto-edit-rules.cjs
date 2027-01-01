@@ -727,9 +727,19 @@ function lookupCaptionZh(captionTable, text, poolEmojis = []) {
 }
 
 // 组合「文案表 + 表情表」随机改帖：
-// 1) 如果原帖已经自带正文文案（且不是从文案表抽出来的），严格保留原正文，仅追加/加减 3–5 个表情符号！
-// 2) 如果原帖无正文（如空白文案 Reels/视频）或正文来自文案表，且文案表不为空：
-//    自动从文案表随机挑一条文案 + 从表情表随机挑 3–5 个表情符号组成「文案 + 符号组合」！
+// 1) 如果当前帖文已有自己专属的正文文案（且不是从文案表抽出来的），基于当前正文保留原内容并随机加减/换新 3–5 个表情符号（绝不回退到旧 baseCaption！）；
+// 2) 如果原帖无正文（如空白文案 Reels/视频）或当前正文来自文案表，且文案表不为空：
+//    自动从文案表随机挑一条与本帖/其他帖近期不同的文案 + 从表情表随机挑 3–5 个表情符号组成「文案 + 符号组合」！
+function normalizeCaptionCompareKey(s) {
+  return String(s || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/[„“”"«»'’‘]/g, '"')
+    .replace(/(?:[\p{Extended_Pictographic}\uFE0F\u200D\u20E3\u{1F3FB}-\u{1F3FF}]+\s*)+$/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 function buildSmartRandomCaption({
   baseCaption = '',
   currentCaption = '',
@@ -738,6 +748,7 @@ function buildSmartRandomCaption({
   captionStrategy = 'smart',
   minCount = 3,
   maxCount = 5,
+  recentCaptions = [],
   rng = Math.random,
 } = {}) {
   const enabledPool = (Array.isArray(emojiTable) ? emojiTable : DEFAULT_EMOJI_TABLE)
@@ -749,21 +760,28 @@ function buildSmartRandomCaption({
     .map(x => ({ text: String(x.text).trim(), zh: String(x.zh || '').trim(), label: String(x.label || '').trim() }));
   const enabledCaptions = enabledCaptionRows.map(x => x.text);
   const captionZhMap = new Map(enabledCaptionRows.map(x => [x.text, x.zh]));
+  const captionKeySet = new Set(enabledCaptions.map(normalizeCaptionCompareKey));
 
   const cleanBase = String(baseCaption || '').replace(/\r\n/g, '\n').trim();
   const cleanCur = String(currentCaption || '').replace(/\r\n/g, '\n').trim();
-  const { core: curCore } = extractTrailingPoolEmojis(cleanCur || cleanBase, cleanBase, pool);
-  const { core: baseCore } = extractTrailingPoolEmojis(cleanBase, cleanBase, pool);
+  const effectiveSource = cleanCur || cleanBase;
+  const { core: curCore } = extractTrailingPoolEmojis(effectiveSource, cleanCur ? cleanCur : cleanBase, pool);
+  const curKey = normalizeCaptionCompareKey(curCore);
+  const curIsFromPool = Boolean(curKey && captionKeySet.has(curKey));
+  const curHasOwnText = hasSubstantiveText(curCore, pool) && !curIsFromPool;
+  const alreadyHasOwnCaption = captionStrategy !== 'combo_always' && curHasOwnText;
 
-  const captionSet = new Set(enabledCaptions);
-  const baseHasOwnText = hasSubstantiveText(baseCore, pool) && !captionSet.has(baseCore);
-  const curHasOwnText = hasSubstantiveText(curCore, pool) && !captionSet.has(curCore);
-  const alreadyHasOwnCaption = baseHasOwnText || curHasOwnText;
-
-  // 规则核心：如果已经是文案了 -> 保留原正文，仅追加/加减 3-5 个表情符号！
+  // 规则核心：如果当前已有自己专属正文 -> 基于当前正文保留原内容，仅随机加减/换新 3-5 个表情符号！
   if (captionStrategy === 'emoji_only' || !enabledCaptions.length || alreadyHasOwnCaption) {
-    const adj = buildEmojiAdjustedCaption({ baseCaption: cleanBase, currentCaption: cleanCur, emojiTable, minCount, maxCount, rng });
-    const matchedZh = lookupCaptionZh(captionTable, curCore || baseCore, pool);
+    const adj = buildEmojiAdjustedCaption({
+      baseCaption: cleanCur ? curCore : cleanBase,
+      currentCaption: effectiveSource,
+      emojiTable,
+      minCount,
+      maxCount,
+      rng,
+    });
+    const matchedZh = lookupCaptionZh(captionTable, curCore || cleanBase, pool);
     return {
       ...adj,
       action: 'emoji_adjust',
@@ -773,15 +791,15 @@ function buildSmartRandomCaption({
     };
   }
 
-  // 原帖无正文（或当前正文来自文案池）：真随机打乱抽取「文案 + 表情符号组合」，无固定规律！
+  // 原帖无正文（或当前正文来自文案池，或用户选择 combo_always）：真随机打乱抽取「文案 + 表情符号组合」，并避开近期同帖/他帖刚用过的文案！
   const r = resolveRng(rng);
   const lo = Math.max(1, Math.min(15, Math.round(Number(minCount) || 3)));
   const hi = Math.max(lo, Math.min(15, Math.round(Number(maxCount) || 5)));
   const emojiCount = lo + Math.floor(Math.max(0, Math.min(0.999999, r())) * (hi - lo + 1));
 
-  // 若已有文案池文案，偶发（22%）保留文案只换全新表情，绝大多数（78%）随机打乱换新文案+全新随机表情
-  if (captionStrategy === 'smart' && curCore && captionSet.has(curCore) && r() < 0.22) {
-    const adj = buildEmojiAdjustedCaption({ baseCaption: curCore, currentCaption: cleanCur, emojiTable, minCount, maxCount, rng: r });
+  // 若已有文案池文案，偶发（18%）保留当前文案只换全新表情，绝大多数（82%）随机打乱换新文案+全新随机表情
+  if (captionStrategy === 'smart' && curCore && curIsFromPool && enabledCaptions.length > 1 && r() < 0.18) {
+    const adj = buildEmojiAdjustedCaption({ baseCaption: curCore, currentCaption: effectiveSource, emojiTable, minCount, maxCount, rng: r });
     return {
       ...adj,
       action: 'emoji_adjust',
@@ -792,8 +810,16 @@ function buildSmartRandomCaption({
     };
   }
 
-  const otherCaptions = enabledCaptions.filter(c => c !== curCore);
-  const shuffledCaptions = fisherYatesShuffle(otherCaptions.length ? otherCaptions : enabledCaptions, r);
+  const recentKeys = new Set(
+    (Array.isArray(recentCaptions) ? recentCaptions : [])
+      .map(c => normalizeCaptionCompareKey(extractTrailingPoolEmojis(String(c || ''), '', pool).core))
+      .filter(Boolean)
+  );
+  if (curKey) recentKeys.add(curKey);
+  const freshCaptions = enabledCaptions.filter(c => !recentKeys.has(normalizeCaptionCompareKey(c)));
+  const otherCaptions = enabledCaptions.filter(c => normalizeCaptionCompareKey(c) !== curKey);
+  const candidatePool = freshCaptions.length ? freshCaptions : (otherCaptions.length ? otherCaptions : enabledCaptions);
+  const shuffledCaptions = fisherYatesShuffle(candidatePool, r);
   const chosenCaption = shuffledCaptions[0];
   const chosenCaptionZh = captionZhMap.get(chosenCaption) || '';
   const emojis = pickRandomDistinct(pool, emojiCount, new Set(), r);
@@ -1028,6 +1054,7 @@ function evaluateAutoEditDecision({
   lastBaselineMetrics = null,
   lastBaselineAt = '',
   fixedCaption = '',
+  recentCaptions = [],
   rng = Math.random,
 } = {}) {
   const cfg = normalizeAutoEditConfig(rule);
@@ -1162,6 +1189,7 @@ function evaluateAutoEditDecision({
     captionStrategy: cfg.captionStrategy,
     minCount: cfg.emojiMinCount,
     maxCount: cfg.emojiMaxCount,
+    recentCaptions,
     rng,
   });
   const valText = liveVal != null ? `${liveVal.toLocaleString('en-US')} / ${thresholdValue.toLocaleString('en-US')}` : `暂未读到 / 目标 ${thresholdValue.toLocaleString('en-US')}`;

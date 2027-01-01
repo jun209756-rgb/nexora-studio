@@ -151,7 +151,7 @@ function createPostEditScheduler({
       if (row.status === 'succeeded') throw new Error('该改帖已完成；如需再次修改请点「改帖」新建一条。');
       row.mode = 'now';
       row.status = 'queued';
-      row.scheduledAt = nowIso;
+      row.scheduledAt = '';
       row.error = '';
       found = { ...row };
     });
@@ -191,17 +191,18 @@ function createPostEditScheduler({
         if (cap.length > 20000) throw new Error('改帖文案过长（最多 20000 字）。');
         if (row.editKind !== 'auto_rule' && !cap.trim()) throw new Error('改帖文案不能为空。');
         row.newCaption = cap;
+        // V8.1.91: 用户在编辑框输入的内容同时锁定到 newCaption 与 fixedCaption，执行时严格一字不差按此修改，绝不被随机规则覆写！
+        row.fixedCaption = cap.trim() ? cap : '';
         if (cap.trim() && row.editKind === 'auto_rule') {
-          // 用户明确指定了固定文案后转为手动固定文案执行，避免到期时被随机文案覆盖
           row.editKind = 'manual';
-          row.triggerSummary = '已人工修改为指定改帖文案';
+          row.triggerSummary = '已人工修改为指定改帖文案（严格按编辑框内容修改）';
         }
       }
       if (runImmediately) {
         if (row.status === 'succeeded') throw new Error('该改帖已完成；如需再次修改请点「改帖」新建一条。');
         row.mode = 'now';
         row.status = 'queued';
-        row.scheduledAt = nowIso;
+        row.scheduledAt = '';
         row.error = '';
       } else if (scheduledAt !== undefined && String(scheduledAt || '').trim()) {
         const parsed = Date.parse(String(scheduledAt));

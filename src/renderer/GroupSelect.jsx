@@ -36,13 +36,40 @@ function pageAvatarSrc(page) {
 }
 
 function PageMiniAvatar({ page }) {
+  const rawSrc = pageAvatarSrc(page);
   const [broken, setBroken] = useState(false);
-  const src = broken ? '' : pageAvatarSrc(page);
+  useEffect(() => { setBroken(false); }, [rawSrc]);
+  const src = broken ? '' : rawSrc;
   if (src) {
     return <img className="sf-gs-page-avatar" src={src} alt="" onError={() => setBroken(true)} />;
   }
   const ch = String(page?.name || page?.id || '专').trim().slice(0, 1);
   return <span className="sf-gs-page-avatar fallback" aria-hidden="true">{ch}</span>;
+}
+
+function ClockFilterIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+function SortFilterIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3" />
+    </svg>
+  );
+}
+
+function FunnelFilterIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 5h16l-6 7v6l-4 2v-8z" />
+    </svg>
+  );
 }
 
 function ChevronIcon({ open }) {
@@ -303,12 +330,15 @@ export function SmartSelect({
   options = [], // [{ value, label, desc?, badge? }]
   placeholder = '请选择',
   ariaLabel = '下拉选择',
-  variant = 'field',
+  variant = 'field', // 'field' | 'filter' | 'compact'
+  icon = '', // '' | 'clock' | 'sort' | 'filter'
+  highlightActive = false,
+  defaultValue = '',
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
-  const pos = useFloatingPosition(open, triggerRef, 260, 340);
+  const pos = useFloatingPosition(open, triggerRef, variant === 'filter' ? 218 : 260, 360);
 
   useEffect(() => {
     if (!open) return;
@@ -326,18 +356,28 @@ export function SmartSelect({
   }, [open]);
 
   const active = options.find(o => o.value === value);
+  const isTinted = Boolean(highlightActive && value !== defaultValue);
+  const iconEl = icon === 'clock'
+    ? <ClockFilterIcon size={14} />
+    : icon === 'sort'
+      ? <SortFilterIcon size={14} />
+      : icon === 'filter'
+        ? <FunnelFilterIcon size={14} />
+        : null;
 
   return (
-    <div className={`sf-gs-wrap sf-gs-${variant}`}>
+    <div className={`sf-gs-wrap sf-gs-${variant}${variant === 'filter' ? ' sf-select-filter' : ''}`}>
       <button
         ref={triggerRef}
         type="button"
-        className={`sf-gs-trigger${open ? ' open' : ''}`}
+        className={`sf-gs-trigger${open ? ' open' : ''}${isTinted ? ' has-group' : ''}`}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        title={active?.label || placeholder}
         onClick={() => setOpen(v => !v)}
       >
+        {iconEl && <span className="sf-gs-icon">{iconEl}</span>}
         <span className="sf-gs-label">{active?.label || placeholder}</span>
         {active?.badge && <span className="sf-gs-trigger-count">{active.badge}</span>}
         <ChevronIcon open={open} />
@@ -351,17 +391,19 @@ export function SmartSelect({
           style={{ top: pos.top, left: pos.left, width: pos.width }}
         >
           <div className="sf-gs-list">
-            {options.map(opt => {
+            {options.map((opt, idx) => {
               const selected = opt.value === value;
+              const isAllKind = variant === 'filter' && idx === 0;
               return (
                 <button
                   key={opt.value}
                   type="button"
                   role="option"
                   aria-selected={selected}
-                  className={`sf-gs-option${selected ? ' selected' : ''}`}
+                  className={`sf-gs-option${selected ? ' selected' : ''}${isAllKind ? ' kind-all' : ''}`}
                   onClick={() => { onChange?.(opt.value); setOpen(false); }}
                 >
+                  {variant === 'filter' && <span className="sf-gs-opt-dot" />}
                   <span className="sf-gs-opt-body">
                     <span className="sf-gs-opt-text">{opt.label}</span>
                     {opt.desc && <span className="sf-gs-opt-desc">{opt.desc}</span>}
@@ -397,7 +439,7 @@ export function SmartPageSelect({
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
   const searchRef = useRef(null);
-  const pos = useFloatingPosition(open, triggerRef, variant === 'compact' ? 248 : 292, 360);
+  const pos = useFloatingPosition(open, triggerRef, variant === 'compact' ? 248 : 300, 400);
 
   useEffect(() => {
     if (!open) { setSearch(''); return; }

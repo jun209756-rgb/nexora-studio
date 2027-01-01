@@ -9,9 +9,12 @@ const { pageKnownIds } = require('./browser-identity.cjs');
 const EDITOR_PLACEHOLDER_RE = /^(?:描述一下你的\s*reels?\.{0,3}|描述你的\s*reels?\.{0,3}|分享新鲜事\.{0,3}|你在想什么\.{0,3}|describe your reels?\.{0,3}|what'?s on your mind\.{0,3}|write something\.{0,3}|опишите свой ролик\.{0,3}|opiši svoj reel\.{0,3}|describe tu reel\.{0,3}|décrivez votre reel\.{0,3}|beschreibe dein reel\.{0,3}|descreva seu reel\.{0,3})$/i;
 
 const COMMENT_BOX_RE = /写评论|发表评论|评论|留言|撰寫留言|留個言|以.*身份.*(?:评论|留言)|write a comment|comment as|write a public comment|public comment|write an answer|napiši komentar|напиши коментар|напишите комментарий|escribe un comentario|écrivez un commentaire|kommentieren|escreva um comentário|scrivi un commento|tulis komentar|viết bình luận|เขียนความคิดเห็น|コメントする|댓글을 입력하세요/i;
-const COMMENT_TOGGLE_RE = /^(?:评论|留言|发表评论|撰写评论|comment|comments|leave a comment|komentar|коментар|комментировать|comentar|commenter|kommentieren|commenta|bình luận|แสดงความคิดเห็น|コメント|댓글)$/i;
-const COMMENT_SUBMIT_RE = /^(?:评论|留言|发送|提交|回复|comment|send|submit|pošalji|пошаљи|отправить|enviar|envoyer|senden|invia|kirim|gửi|ส่ง|送信|전송)$/i;
+const COMMENT_TOGGLE_RE = /^(?:评论|留言|发表评论|撰写评论|查看评论|显示评论|打開留言|查看留言|comment|comments|leave a comment|view comments|show comments|komentar|коментар|комментировать|comentar|commenter|kommentieren|commenta|bình luận|แสดงความคิดเห็น|コメント|댓글)(?:\s*[\d,.\u4e00-\u9fa5()（）]+)?$/i;
+const COMMENT_SUBMIT_RE = /^(?:评论|留言|发送|提交|回复|发布评论|发表评论|comment|send|submit|post comment|pošalji|пошаљи|отправить|enviar|envoyer|senden|invia|kirim|gửi|ส่ง|送信|전송)$/i;
 const COMMENT_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|評論操作|comment actions|更多|more|操作|opcije komentara|действия с комментарием|acciones del comentario/i;
+const COMMENT_SORT_RELEVANT_RE = /^(?:最相关|最相關|热门评论|熱門留言|most relevant|top comments|најрелевантнији|najrelevantniji|самые актуальные|más relevantes|les plus pertinents|relevanteste)$/i;
+const COMMENT_SORT_NEWEST_RE = /^(?:最新|最新评论|最新留言|所有评论|所有留言|全部评论|newest|all comments|most recent|најновији|najnoviji|сначала новые|más recientes|les plus récents|neueste)$/i;
+const POST_SAVE_PROMPT_RE = /发布原帖|發佈原貼|發佈原帖|分享原帖|同时发布到动态|同時發佈到動態|重新发布原帖|保留原帖|是否发布原帖|publish original|share original|share to feed|boost this (?:reel|post)|速推此/i;
 const PIN_MENU_RE = /置顶评论|置顶留言|置顶这条评论|置顶该评论|置頂留言|釘選留言|固定评论|pin comment|pin this comment|zakači komentar|закачи коментар|закрепить комментарий|fijar comentario|épingler le commentaire|kommentar fixieren|fixar comentário|fissa il commento|sematkan komentar|ghim bình luận|ปักหมุดความคิดเห็น|コメントを固定|댓글 고정|^置顶$|^置頂$|^釘選$|^pin$/i;
 const UNPIN_RE = /取消置顶|取消置頂|取消釘選|unpin|otkači|откачи|открепить|desfijar|désépingler|lösen|desafixar|rimuovi.*fissato|lepas sematan|bỏ ghim|เลิกปักหมุด|固定を解除|고정 해제/i;
 const PIN_CONFIRM_RE = /^(?:置顶|置頂|釘選|确认|確認|确定|確定|pin|confirm|potvrdi|потврди|подтвердить|confirmar|confirmer|bestätigen|conferma|konfirmasi|xác nhận|ยืนยัน|確認|확인)$/i;
@@ -200,7 +203,7 @@ async function findVisibleCommentBox(page) {
   }, { boxReSrc: COMMENT_BOX_RE.source }).catch(() => ({ found: false }));
 }
 
-const SAVE_EDIT_EXCLUDE_RE = /保存帖子|收藏帖子|保存视频|保存链接|保存草稿|儲存貼文|儲存影片|save\s+(?:post|video|reel|link|draft)|bookmark/i;
+const SAVE_EDIT_EXCLUDE_RE = /保存帖子|收藏帖子|保存视频|保存链接|保存草稿|儲存貼文|儲存影片|发布原帖|發佈原貼|發佈原帖|分享原帖|重新发布|同时发布|速推|save\s+(?:post|video|reel|link|draft)|bookmark|publish\s+original|share\s+to\s+feed|boost/i;
 
 async function clickVisibleButtonMatching(page, patternSources, { scopeSelector = '', excludeSelector = '', minY = 0, excludeLabelReSrc = '' } = {}) {
   return page.evaluate(({ patternSources, scopeSelector, excludeSelector, minY, excludeLabelReSrc }) => {
@@ -257,8 +260,8 @@ async function clickVisibleButtonMatching(page, patternSources, { scopeSelector 
   }, { patternSources, scopeSelector, excludeSelector, minY, excludeLabelReSrc }).catch(() => ({ clicked: false }));
 }
 
-async function findPostedCommentAndMenu(page, snippet) {
-  return page.evaluate(({ snippet, menuReSrc }) => {
+async function findPostedCommentAndMenu(page, snippet, altSnippets = []) {
+  return page.evaluate(({ snippet, altSnippets, menuReSrc }) => {
     /*FIND_POSTED_COMMENT*/
     const menuRe = new RegExp(menuReSrc, 'i');
     const isVis = el => {
@@ -268,27 +271,43 @@ async function findPostedCommentAndMenu(page, snippet) {
       const st = getComputedStyle(el);
       return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
     };
-    const norm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const articles = [...document.querySelectorAll('[role="article"]')].filter(isVis);
-    const matching = articles.filter(art => {
-      const cloneText = norm(art.innerText || '');
-      if (!cloneText.includes(snippet)) return false;
-      // 排除嵌套在外层的帖子本体：若子节点中还有匹配该留言的 article，选最内层
-      const innerMatch = [...art.querySelectorAll('[role="article"]')].some(c => isVis(c) && norm(c.innerText || '').includes(snippet));
+    const norm = s => String(s || '').replace(/\uFE0F/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const needles = [snippet, ...(Array.isArray(altSnippets) ? altSnippets : [])].map(norm).filter(x => x.length >= 2);
+    const matchesNeedles = raw => {
+      const txt = norm(raw);
+      return Boolean(txt && needles.some(n => txt.includes(n)));
+    };
+    const primaryNodes = [...document.querySelectorAll('[role="article"]')].filter(isVis);
+    let matching = primaryNodes.filter(art => {
+      if (!matchesNeedles(art.innerText || '')) return false;
+      const innerMatch = [...art.querySelectorAll('[role="article"]')].some(c => isVis(c) && matchesNeedles(c.innerText || ''));
       return !innerMatch;
     });
+    if (!matching.length) {
+      const fallbackNodes = [...document.querySelectorAll('[aria-label*="评论"], [aria-label*="留言"], [aria-label*="Comment"], [role="listitem"], ul li')]
+        .filter(el => isVis(el) && !el.closest('[role="textbox"], form') && matchesNeedles(el.innerText || ''));
+      matching = fallbackNodes.filter(node => {
+        const inner = [...node.querySelectorAll('[aria-label*="评论"], [aria-label*="留言"], [aria-label*="Comment"], [role="listitem"], li')]
+          .some(c => c !== node && isVis(c) && matchesNeedles(c.innerText || ''));
+        return !inner;
+      });
+    }
     const target = matching[matching.length - 1] || null;
     if (!target) return { found: false };
     target.scrollIntoView({ block: 'center', behavior: 'instant' });
     const tr = target.getBoundingClientRect();
-    const searchScope = target.parentElement || target;
+    const searchScope = target.parentElement?.parentElement || target.parentElement || target;
     const btns = [...searchScope.querySelectorAll('button, [role="button"]')].filter(isVis);
     let menuBtn = null;
     for (const b of btns) {
       const aria = String(b.getAttribute('aria-label') || '').trim();
       const txt = String(b.innerText || '').trim();
       const hasPopup = b.getAttribute('aria-haspopup') === 'menu';
-      if (menuRe.test(aria) || menuRe.test(txt) || hasPopup) {
+      const looksLikeDots = !txt && !aria && Boolean(b.querySelector('svg')) && (() => {
+        const br = b.getBoundingClientRect();
+        return br.width >= 16 && br.width <= 44 && br.height >= 16 && br.height <= 44 && br.left >= tr.left + tr.width * 0.4;
+      })();
+      if (menuRe.test(aria) || menuRe.test(txt) || hasPopup || looksLikeDots) {
         const br = b.getBoundingClientRect();
         if (Math.abs(br.top - tr.top) < Math.max(tr.height + 60, 140)) {
           menuBtn = { bx: Math.round(br.left + br.width / 2), by: Math.round(br.top + br.height / 2), label: aria || txt || 'menu' };
@@ -298,11 +317,61 @@ async function findPostedCommentAndMenu(page, snippet) {
     }
     return {
       found: true,
-      hoverX: Math.round(tr.left + Math.min(tr.width / 2, 160)),
-      hoverY: Math.round(tr.top + Math.min(tr.height / 2, 32)),
+      hoverX: Math.round(tr.left + Math.min(tr.width * 0.5, 160)),
+      hoverY: Math.round(tr.top + Math.min(tr.height * 0.5, 32)),
+      hoverRightX: Math.round(tr.right - 20),
       menuBtn,
     };
-  }, { snippet, menuReSrc: COMMENT_MENU_RE.source }).catch(() => ({ found: false }));
+  }, { snippet, altSnippets, menuReSrc: COMMENT_MENU_RE.source }).catch(() => ({ found: false }));
+}
+
+async function submitCommentInsideForm(page, submitReSrc) {
+  const res = await page.evaluate(({ boxReSrc, submitReSrc }) => {
+    /*SUBMIT_COMMENT_IN_FORM*/
+    const boxRe = new RegExp(boxReSrc, 'i');
+    const submitRe = new RegExp(submitReSrc, 'i');
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const boxes = [...document.querySelectorAll('[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea')].filter(isVis);
+    const activeBox = boxes.find(el => {
+      const lbl = [el.getAttribute('aria-label') || '', el.getAttribute('aria-placeholder') || '', el.getAttribute('placeholder') || '', el.closest('form')?.getAttribute('aria-label') || ''].join(' ');
+      return boxRe.test(lbl);
+    });
+    const form = activeBox?.closest('form') || activeBox?.parentElement?.parentElement || null;
+    if (!form) return { clicked: false };
+    const btns = [...form.querySelectorAll('button, [role="button"], input[type="submit"]')].filter(isVis);
+    for (const b of btns) {
+      if (b.disabled === true || b.getAttribute('aria-disabled') === 'true') continue;
+      const aria = String(b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      const txt = String(b.innerText || '').replace(/\s+/g, ' ').trim();
+      const idAttr = String(b.getAttribute('id') || '').toLowerCase();
+      if (submitRe.test(aria) || submitRe.test(txt) || idAttr.includes('submit')) {
+        b.click();
+        return { clicked: true, label: aria || txt || idAttr };
+      }
+    }
+    return { clicked: false };
+  }, { boxReSrc: COMMENT_BOX_RE.source, submitReSrc }).catch(() => ({ clicked: false }));
+  return (res && typeof res === 'object') ? res : { clicked: false };
+}
+
+function buildCommentSearchSnippets(cleanComment) {
+  const full = String(cleanComment || '').replace(/\r\n/g, '\n').trim();
+  const primary = normSnippet(full);
+  const alts = [];
+  const lines = full.split('\n').map(l => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    const noUrl = line.replace(/https?:\/\/\S+/gi, '').trim();
+    if (noUrl.length >= 4) alts.push(normSnippet(noUrl));
+  }
+  const urlMatch = full.match(/https?:\/\/([^\s/?#]+(?:\/[^\s?#]{1,18})?)/i);
+  if (urlMatch && urlMatch[1]) alts.push(urlMatch[1].toLowerCase());
+  return { primary, alts: [...new Set(alts.filter(x => x && x !== primary))] };
 }
 
 async function clickPinInOpenMenu(page) {
@@ -341,8 +410,11 @@ async function clickPinInOpenMenu(page) {
 
 async function commentAndPinOnPostInBrowser({
   page,
+  context = null,
   link,
   commentText,
+  pageEntity = null,
+  ensurePageIdentity = null,
   isGroup = false,
   initialDelayMs = 4500,
   ai = null,
@@ -361,65 +433,91 @@ async function commentAndPinOnPostInBrowser({
     await sleep(initialDelayMs);
   }
 
+  // V8.1.91: 确保以目标专页身份打开帖文留评，否则小组/Reels 页面无法出现「置顶评论」选项
+  if (pageEntity && context && typeof ensurePageIdentity === 'function') {
+    try { await ensurePageIdentity(page, context, pageEntity, task); } catch {}
+  }
+
   if (!sameFacebookPostUrl(page.url?.(), link)) {
     await step(task, page, '正在打开刚发布的帖文准备置顶留言…');
     await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await sleep(2200);
+    await sleep(2500);
   }
   await dismissFacebookObstructions(page, { logger, sleep });
 
-  // 1. 寻找评论输入框（Reels 等页面可能需要先点开“评论”图标）
+  // 1. 寻找评论输入框（Reels / 剧场页可能需要先点开“评论”图标或等待抽屉加载）
   let box = await findVisibleCommentBox(page);
-  if (!box.found) {
-    await clickVisibleButtonMatching(page, [COMMENT_TOGGLE_RE.source]);
-    await sleep(1500);
-    box = await findVisibleCommentBox(page);
-  }
-  if (!box.found && page.mouse?.wheel) {
-    await page.mouse.wheel(0, 380).catch(() => {});
-    await sleep(900);
+  for (let tryOpen = 0; !box.found && tryOpen < 3; tryOpen++) {
+    if (tryOpen === 0) {
+      await clickVisibleButtonMatching(page, [COMMENT_TOGGLE_RE.source], { excludeLabelReSrc: /点赞|讚|分享|转发|收藏|举报|like|share|save|report/i.source });
+      await sleep(1600);
+    } else if (tryOpen === 1 && page.mouse?.wheel) {
+      await page.mouse.wheel(0, 420).catch(() => {});
+      await sleep(1100);
+    } else {
+      await sleep(1400);
+    }
     box = await findVisibleCommentBox(page);
   }
   if (!box.found) {
     return { ok: false, commented: false, pinned: false, error: '未在帖文页面找到评论输入框（可能该帖未开放评论或布局暂未加载）。' };
   }
 
-  // 2. 聚焦输入框、逐字填入留言并提交
+  // 2. 聚焦评论输入框、逐字填入留言并精准提交（先尝试评论表单内部按钮，否则 Enter 提交，绝不误点全页「评论」开关或「发送」分享按钮！）
   await step(task, page, '正在自动发表留言…');
   if (page.mouse?.click && box.bx > 0 && box.by > 0) {
     await page.mouse.move?.(box.bx, box.by).catch(() => {});
     await sleep(100);
     await page.mouse.click(box.bx, box.by).catch(() => {});
   }
-  await sleep(350);
+  await sleep(400);
 
   const fallbackLoc = typeof page.locator === 'function' ? page.locator('[role="textbox"][contenteditable="true"]').last() : null;
   await typeMultilineText(page, cleanComment, fallbackLoc);
-  await sleep(500);
+  await sleep(550);
 
-  const submitted = await clickVisibleButtonMatching(page, [COMMENT_SUBMIT_RE.source]);
-  if (!submitted.clicked && page.keyboard?.press) {
+  const formSubmitted = await submitCommentInsideForm(page, COMMENT_SUBMIT_RE.source);
+  if (!formSubmitted.clicked && page.keyboard?.press) {
     await page.keyboard.press('Enter').catch(() => {});
   }
 
-  // 3. 等待新留言出现在评论区
-  const snippet = normSnippet(cleanComment);
+  // 3. 等待新留言出现在评论区（兼容 URL 链接截断、表情与「最相关 → 最新」排序切换）
+  const { primary: snippet, alts: altSnippets } = buildCommentSearchSnippets(cleanComment);
   let commentHit = { found: false };
-  for (let i = 0; i < 10; i++) {
+  let switchedSort = false;
+  for (let i = 0; i < 12; i++) {
     await sleep(1200);
-    commentHit = await findPostedCommentAndMenu(page, snippet);
+    commentHit = await findPostedCommentAndMenu(page, snippet, altSnippets);
     if (commentHit.found) break;
+    if (i === 1) {
+      const retryBtn = await submitCommentInsideForm(page, COMMENT_SUBMIT_RE.source);
+      if (!retryBtn.clicked && page.keyboard?.press) await page.keyboard.press('Enter').catch(() => {});
+    }
+    if (i === 3 && !switchedSort) {
+      switchedSort = true;
+      const sortBtn = await clickVisibleButtonMatching(page, [COMMENT_SORT_RELEVANT_RE.source]);
+      if (sortBtn.clicked) {
+        await sleep(600);
+        await clickVisibleButtonMatching(page, [COMMENT_SORT_NEWEST_RE.source], { scopeSelector: '[role="menu"], [role="dialog"]' });
+        await sleep(900);
+      }
+    }
   }
   if (!commentHit.found) {
-    return { ok: false, commented: false, pinned: false, error: '已提交留言，但 12 秒内未在评论区确认到该留言。' };
+    return { ok: false, commented: false, pinned: false, error: '已提交留言，但 14 秒内未在评论区确认到该留言（请检查该专页在此帖是否允许评论）。' };
   }
 
   // 4. 悬停该留言并打开「…」菜单，点击「置顶评论 / Pin comment」
   await step(task, page, '留言已发出，正在置顶这条留言…');
   if (page.mouse?.move && commentHit.hoverX > 0) {
     await page.mouse.move(commentHit.hoverX, commentHit.hoverY).catch(() => {});
-    await sleep(550);
-    commentHit = await findPostedCommentAndMenu(page, snippet);
+    await sleep(450);
+    commentHit = await findPostedCommentAndMenu(page, snippet, altSnippets);
+    if (!commentHit.menuBtn && commentHit.hoverRightX > 0) {
+      await page.mouse.move(commentHit.hoverRightX, commentHit.hoverY).catch(() => {});
+      await sleep(450);
+      commentHit = await findPostedCommentAndMenu(page, snippet, altSnippets);
+    }
   }
   if (!commentHit.menuBtn) {
     return { ok: true, commented: true, pinned: false, message: '已自动发表留言，但未定位到该留言的菜单按钮，请人工置顶。' };
@@ -1876,7 +1974,7 @@ async function editFacebookPostInBrowser({
       const origEditorVisible = typeof editor.isVisible === 'function'
         ? await withShortTimeout(editor.isVisible(), 1200, true)
         : true;
-      const domState = await withShortTimeout(page.evaluate(({ tagged, saveReSrc, nonPostSrc, editHeadingSrc, captionSnippet }) => {
+      const domState = await withShortTimeout(page.evaluate(({ tagged, saveReSrc, nonPostSrc, editHeadingSrc, postSavePromptSrc, captionSnippet }) => {
         /*CHECK_EDIT_DIALOG_STATE*/
         const saveRe = new RegExp(saveReSrc, 'i');
         const nonPostRe = new RegExp(nonPostSrc, 'i');
@@ -1900,14 +1998,18 @@ async function editFacebookPostInBrowser({
           .map(h => String(h.innerText || '').replace(/\s+/g, ' ').trim())
           .join(' ');
         const hasEditHeading = editHeadingRe.test(headingText) || editHeadingRe.test(dlgText.slice(0, 120));
-        // 小组帖编辑提交后常见“等待管理员批准 / 已保存更改”确认弹窗
+        // 小组帖编辑提交后常见“等待管理员批准 / 已保存更改”确认弹窗，或 Facebook 保存后弹出的“是否发布原帖/分享到动态/速推”提示
         const pendingApprovalNotice = /等待管理员批准|等待管理員核准|待审核|待審核|pending approval|submitted for approval|changes saved|已保存更改|已儲存變更|измене су сачуване|cambios guardados|modifications enregistrées/i.test(dlgText);
+        const postSavePrompt = new RegExp(postSavePromptSrc, 'i').test(dlgText);
         const editors = [...scope.querySelectorAll('[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea')]
           .filter(el => {
             if (!isVis(el)) return false;
             const lbl = [el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || '', el.getAttribute('aria-placeholder') || '', el.closest('form')?.getAttribute('aria-label') || ''].join(' ');
             return !nonPostRe.test(lbl);
           });
+        if (postSavePrompt && !editors.length) {
+          return { closed: true, reason: 'post-save-prompt', notice: dlgText.slice(0, 120) };
+        }
         if (pendingApprovalNotice && !editors.length) {
           return { closed: true, reason: 'approval-or-saved-notice', notice: dlgText.slice(0, 120) };
         }
@@ -1961,6 +2063,7 @@ async function editFacebookPostInBrowser({
         saveReSrc: savePattern,
         nonPostSrc: NON_POST_EDITOR_RE.source,
         editHeadingSrc: EDIT_DIALOG_HEADING_RE.source,
+        postSavePromptSrc: POST_SAVE_PROMPT_RE.source,
         captionSnippet: String(targetCaption || '').trim().split(/\r?\n/)[0].slice(0, 24),
       }), 3000, null);
       if (domState && typeof domState === 'object') {
@@ -2030,9 +2133,14 @@ async function editFacebookPostInBrowser({
       }
     }
 
-    // 若确认框（如「待审核」）出现，顺手关闭确认提示
+    // 若确认框（如「待审核」）或保存后的「是否发布原帖 / 速推」附加弹窗出现，安全关闭提示且绝不点「发布原帖」
     if (closed && lastState?.reason === 'approval-or-saved-notice') {
       await clickVisibleButtonMatching(page, [/^(?:确定|確定|好的|完成|关闭|關閉|ok|done|close|got it)$/i.source], { scopeSelector: '[role="dialog"]' }).catch(() => {});
+    } else if (closed && lastState?.reason === 'post-save-prompt') {
+      await clickVisibleButtonMatching(page, [SAFE_DISMISS_BTN_RE.source, /^(?:取消|不了|跳过|跳過|not now|cancel|skip|close)$/i.source], {
+        scopeSelector: '[role="dialog"]',
+        excludeLabelReSrc: POST_SAVE_PROMPT_RE.source,
+      }).catch(() => {});
     }
 
     if (!closed) {
@@ -2050,23 +2158,57 @@ async function editFacebookPostInBrowser({
       throw actionError(`点击「保存」后编辑弹窗未关闭，未能确认改帖是否保存成功，请检查原帖。${extraHint}`);
     }
   } else if (fullPageEdit) {
-    // 整页 /post/edit/ 或 /videos/edit：等待跳转离开编辑页或保存按钮消失
-    let leftEdit = false;
-    for (let i = 0; i < 24; i++) {
+    // V8.1.91: 整页 /post/edit/ 或 /videos/edit：快速检测跳转离开、保存提示或保存按钮消失/禁用，绝不盲点失效坐标导致误触「发布原帖」！
+    let fullSaved = false;
+    for (let i = 0; i < 16; i++) {
       await sleep(600);
-      if (!/\/(?:post|videos?)\/edit\b/i.test(String(page.url?.() || ''))) { leftEdit = true; break; }
+      if (!/\/(?:post|videos?)\/edit\b/i.test(String(page.url?.() || ''))) { fullSaved = true; break; }
+      const fullState = await withShortTimeout(page.evaluate(({ saveReSrc, excludeSrc, postSavePromptSrc }) => {
+        const saveRe = new RegExp(saveReSrc, 'i');
+        const exRe = new RegExp(excludeSrc, 'i');
+        const promptRe = new RegExp(postSavePromptSrc, 'i');
+        const isVis = el => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 10 || r.height < 10) return false;
+          const st = getComputedStyle(el);
+          return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+        };
+        const bodyTxt = String(document.body?.innerText || '').slice(0, 8000);
+        if (promptRe.test(bodyTxt) || /已保存更改|已儲存變更|更改已保存|changes saved|post updated|reel updated/i.test(bodyTxt)) {
+          return { saved: true, hasPrompt: promptRe.test(bodyTxt) };
+        }
+        const activeSave = [...document.querySelectorAll('button, [role="button"], input[type="submit"]')].find(b => {
+          if (!isVis(b) || b.disabled === true || b.getAttribute('aria-disabled') === 'true') return false;
+          const lbl = String(b.getAttribute('aria-label') || b.innerText || '').replace(/\s+/g, ' ').trim();
+          return saveRe.test(lbl) && !exRe.test(lbl);
+        });
+        return { saved: !activeSave, hasPrompt: false };
+      }, { saveReSrc: savePattern, excludeSrc: saveExclude, postSavePromptSrc: POST_SAVE_PROMPT_RE.source }), 2000, null);
+      if (fullState?.saved) {
+        fullSaved = true;
+        if (fullState.hasPrompt) {
+          await clickVisibleButtonMatching(page, [SAFE_DISMISS_BTN_RE.source, /^(?:取消|不了|跳过|跳過|not now|cancel|skip|close)$/i.source], {
+            scopeSelector: '[role="dialog"]',
+            excludeLabelReSrc: POST_SAVE_PROMPT_RE.source,
+          }).catch(() => {});
+        }
+        break;
+      }
     }
-    if (!leftEdit && page.mouse?.click && saveClick.bx > 0) {
-      await scrollEditContainerToRevealSave(page, '');
-      await page.mouse.click(saveClick.bx, saveClick.by).catch(() => {});
-      await sleep(2200);
+    if (!fullSaved) {
+      // 仅在仍能找到实时可点击的「保存/更改」按钮时才补点一次，绝不盲点历史坐标
+      const liveRetry = await clickSaveButtonOnce();
+      if (liveRetry.clicked) await sleep(1800);
     }
   } else {
     // 内嵌编辑面板（如照片灯箱内嵌编辑）：等待保存提交
-    await sleep(2500);
+    await sleep(2200);
   }
 
-  await sleep(1000);
+  // 清除页面可能挂载的 beforeunload 挽留弹窗，保证自动关闭标签页干净利落
+  try { await withShortTimeout(page.evaluate?.(() => { try { window.onbeforeunload = null; } catch {} }), 1000, null); } catch {}
+  await sleep(700);
   logger?.info?.('自动改帖成功', JSON.stringify({ link, accountId: account?.id || '', captionLen: targetCaption.length, isReel, isGroupPost, isPhotoTheater, isVideoWatch, autoAction: autoDecision?.action || '' }));
   return {
     ok: true,
@@ -2080,6 +2222,7 @@ async function editFacebookPostInBrowser({
 
 module.exports = {
   COMMENT_BOX_RE,
+  COMMENT_TOGGLE_RE,
   PIN_MENU_RE,
   POST_MENU_RE,
   COMMENT_ONLY_MENU_RE,
@@ -2087,6 +2230,8 @@ module.exports = {
   EDIT_POST_MENU_RE,
   EDIT_POST_LOOSE_RE,
   SAVE_EDIT_RE,
+  SAVE_EDIT_EXCLUDE_RE,
+  POST_SAVE_PROMPT_RE,
   MBS_SAVE_EDIT_RE,
   SAFE_PROTECTED_DIALOG_RE,
   SAFE_HARMLESS_PROMO_RE,

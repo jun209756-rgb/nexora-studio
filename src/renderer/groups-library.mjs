@@ -331,3 +331,75 @@ export function filterPostsByPublishStatus(posts = [], filterId = 'all', jobs = 
   const usage = buildPostUsageIndex(jobs, records);
   return (posts || []).filter(p => matchesLibraryPublishFilter(p, filterId, usage));
 }
+
+// V8.1.91: 根据帖文分组自动匹配默认发布专页（优先级：显式绑定 groupPageBindings → 精确名称匹配 → 去前缀如 RS-/BG- 匹配 → 包含匹配 → 该分组历史发帖最多的专页）。
+function normalizeGroupPageMatchKey(s) {
+  return String(s || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z0-9]{1,8}[\s\-_—·:：/]+/i, '')
+    .replace(/[\s\-_—·]+/g, '');
+}
+export function resolveDefaultPageForGroup(groupName, state = {}) {
+  const g = String(groupName || '').trim();
+  const pages = Array.isArray(state?.pages) ? state.pages.filter(p => p && p.id) : [];
+  if (!g || !pages.length) return '';
+  const pageById = new Map(pages.map(p => [String(p.id), p]));
+
+  // 1) 显式保存的分组↔专页绑定
+  const explicit = state?.settings?.groupPageBindings?.[g];
+  if (explicit && pageById.has(String(explicit))) return String(explicit);
+
+  const gLower = g.toLowerCase();
+  const gStripped = normalizeGroupPageMatchKey(g);
+
+  // 2) 精确匹配专页名称 / fbName / 专页 ID
+  for (const p of pages) {
+    const names = [p.name, p.fbName, p.id].map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
+    if (names.includes(gLower)) return String(p.id);
+  }
+
+  // 3) 去掉国家/语言前缀后精确匹配（如「RS-我心中的图曼修道院」↔「我心中的图曼修道院」）
+  if (gStripped) {
+    for (const p of pages) {
+      const candidates = [p.name, p.fbName].map(normalizeGroupPageMatchKey).filter(Boolean);
+      if (candidates.includes(gStripped)) return String(p.id);
+    }
+  }
+
+  // 4) 子串包含匹配（优先匹配更长的专页名）
+  const containsHits = [];
+  for (const p of pages) {
+    const pNames = [p.name, p.fbName].map(x => String(x || '').trim()).filter(Boolean);
+    for (const pn of pNames) {
+      const pnLower = pn.toLowerCase();
+      const pnStripped = normalizeGroupPageMatchKey(pn);
+      if ((pnLower.length >= 2 && gLower.includes(pnLower))
+        || (gLower.length >= 2 && pnLower.includes(gLower))
+        || (pnStripped.length >= 2 && gStripped && (gStripped.includes(pnStripped) || pnStripped.includes(gStripped)))) {
+        containsHits.push({ id: String(p.id), score: Math.max(pnLower.length, pnStripped.length) });
+        break;
+      }
+    }
+  }
+  if (containsHits.length) {
+    containsHits.sort((a, b) => b.score - a.score);
+    return containsHits[0].id;
+  }
+
+  // 5) 历史记录/排帖中最常发布该分组帖文的专页
+  const groupPostIds = new Set((state?.posts || []).filter(p => String(p?.group || '').trim() === g).map(p => p.id));
+  if (groupPostIds.size) {
+    const tally = new Map();
+    for (const r of [...(state?.records || []), ...(state?.jobs || [])]) {
+      if (!r?.post || !r?.page || !groupPostIds.has(r.post)) continue;
+      const pid = String(r.page);
+      if (!pageById.has(pid)) continue;
+      tally.set(pid, (tally.get(pid) || 0) + 1);
+    }
+    if (tally.size) {
+      return [...tally.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    }
+  }
+  return '';
+}

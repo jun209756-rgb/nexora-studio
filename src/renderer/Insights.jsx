@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useMuse, SectionHead, Card, Button, Empty, Kpi, Icon, BrandMark, Avatar, Badge, Status, Media, Field, Note, Table, IconButton, DatePicker, DateRangePresets, SmartPageSelect, known, number, postTitle, imageFor, hasCachedThumb } from './ui.jsx';
+import { useMuse, SectionHead, Card, Button, Empty, Kpi, Icon, BrandMark, Avatar, Badge, Status, Media, Field, Note, Table, IconButton, DatePicker, DateRangePresets, SmartPageSelect, SmartSelect, known, number, postTitle, imageFor, hasCachedThumb } from './ui.jsx';
 import { displayDate, displayDateTime, zonedDate, zonedInput } from './time.mjs';
 import { compareRecords, sortRows } from './sort.mjs';
 import { buildRecordsCopyTSV, computeGrowthAnalytics, isPageOnlyRecord } from './insights-engine.mjs';
@@ -170,6 +170,31 @@ function inPeriod(published,period,zone,customDate=''){
 
 const RECORDS_FILTER_KEY='nexora-records-filter-v1';
 const COLLECT_CONSOLE_OPEN_KEY='nexora-collect-console-open-v1';
+const RECORD_PERIOD_OPTIONS=[
+  {value:'all',label:'所有发布时间'},
+  {value:'today',label:'今天'},
+  {value:'yesterday',label:'昨天'},
+  {value:'3',label:'最近 3 天'},
+  {value:'7',label:'最近 7 天'},
+  {value:'15',label:'最近 15 天'},
+  {value:'30',label:'最近 30 天'},
+  {value:'90',label:'最近 90 天'},
+  {value:'date',label:'指定发帖日期…'},
+];
+const RECORD_SORT_OPTIONS=[
+  {value:'published-desc',label:'发布时间最新在前'},
+  {value:'published-asc',label:'发布时间最早在前'},
+  {value:'likes-desc',label:'点赞多在前'},
+  {value:'likes-asc',label:'点赞少在前'},
+  {value:'comments-desc',label:'评论多在前'},
+  {value:'comments-asc',label:'评论少在前'},
+  {value:'shares-desc',label:'分享多在前'},
+  {value:'shares-asc',label:'分享少在前'},
+  {value:'total-desc',label:'总互动多在前'},
+  {value:'total-asc',label:'总互动少在前'},
+  {value:'captured-desc',label:'数据更新最新在前'},
+  {value:'captured-asc',label:'数据更新最早在前'},
+];
 function loadRecordsFilter(){
   try{
     const raw=JSON.parse(localStorage.getItem(RECORDS_FILTER_KEY)||'{}');
@@ -274,9 +299,33 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
   const allRowsChecked=rows.length>0&&rows.every(r=>selectedIds.includes(r.id));
   const toggleRowCheck=id=>setSelectedIds(prev=>prev.includes(id)?prev.filter(x=>x!==id):[...prev,id]);
   const toggleAllRows=checked=>setSelectedIds(prev=>checked?[...new Set([...prev,...rows.map(r=>r.id)])]:prev.filter(id=>!rows.some(r=>r.id===id)));
+  const resolveCollectorIds=(recList=[])=>{
+    if(collectors.length)return collectors;
+    const allAccounts=state.accounts||[];
+    const healthy=a=>a&&a.cooldown!==true&&a.status!=='account_restricted'&&a.status!=='disabled'&&a.status!=='banned';
+    const pageIds=[...new Set((recList||[]).map(r=>String(r?.page||'')).filter(Boolean))];
+    if(pageIds.length){
+      const boundSet=new Set((state.bindings||[]).filter(b=>pageIds.includes(String(b.page))).map(b=>b.account));
+      const boundHealthy=allAccounts.filter(a=>boundSet.has(a.id)&&healthy(a));
+      const verifiedBound=boundHealthy.filter(a=>a.status==='verified');
+      if(verifiedBound.length)return verifiedBound.map(a=>a.id);
+      if(boundHealthy.length)return boundHealthy.map(a=>a.id);
+    }
+    const verifiedAny=allAccounts.filter(a=>healthy(a)&&a.status==='verified');
+    if(verifiedAny.length)return [verifiedAny[0].id];
+    const healthyAny=allAccounts.filter(healthy);
+    if(healthyAny.length)return [healthyAny[0].id];
+    return allAccounts.length?[allAccounts[0].id]:[];
+  };
   const start=ids=>{
-    if(!collectors.length){notify('请先勾选至少一个用于采集的 Facebook 账号。','error');return;}
-    run('collect:start',{accountId:collectors[0],accountIds:collectors,recordIds:ids,options:{range:period,silent:collectSilent}},`已启动 ${collectors.length} 个账号${collectSilent?'后台静默':''}采集（共 ${ids.length} 条）`);
+    const recObjs=(ids||[]).map(id=>state.records.find(r=>r.id===id)).filter(Boolean);
+    const accIds=resolveCollectorIds(recObjs);
+    if(!accIds.length){notify('请先勾选至少一个用于采集的 Facebook 账号。','error');return;}
+    const autoPicked=!collectors.length;
+    const msg=ids.length===1
+      ?`正在刷新该条帖文最新观看、点赞、评论与分享数据…`
+      :`已启动${autoPicked?'（自动匹配专页账号）':''} ${accIds.length} 个账号${collectSilent?'后台静默':''}采集（共 ${ids.length} 条）`;
+    run('collect:start',{accountId:accIds[0],accountIds:accIds,recordIds:ids,options:{range:period,silent:collectSilent}},msg);
   };
   const forceStopCollect=()=>{for(const t of activeCollectTasks)run('tasks:cancel',{id:t.id||t.taskId,force:true},'已强制暂停采集任务');};
   // V8.1.34: 一键复制采集结果（9 列：帖文缩略图、引导语、专页头像、专页名字、发布时间、点赞、评论、分享、帖文链接）
@@ -320,7 +369,7 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
         </select>
         {collecting
           ?<Button icon="stop" variant="danger-solid" onClick={forceStopCollect}>强制暂停采集</Button>
-          :<Button icon="play" variant="primary" disabled={!selected.length||!collectors.length} onClick={()=>start(selected.map(r=>r.id))}>{`一键采集 ${selected.length} 条`}</Button>}
+          :<Button icon="play" variant="primary" disabled={!selected.length||!state.accounts.length} onClick={()=>start(selected.map(r=>r.id))}>{`一键采集 ${selected.length} 条`}</Button>}
         <Button variant="small ghost" onClick={()=>navigate('accounts')}>账号管理</Button>
         <Button variant="small" icon={collectConsoleOpen?'chevron':'settings'} onClick={()=>setCollectConsoleOpen(v=>!v)}>
           {collectConsoleOpen?'收起采集面板':'展开采集设置'}
@@ -400,19 +449,19 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
     </div>}
   </section>
   <AutoEditConsoleCard selectedRecords={checkedRows}/>
-  <div className="kpi-grid small-kpis"><div className="mini-kpi"><span>当前列表</span><strong>{stats.count}<small>条链接</small></strong></div><div className="mini-kpi"><span>三项完整</span><strong>{stats.complete}<small>条</small></strong></div><div className="mini-kpi"><span>待补数据</span><strong>{stats.count-stats.complete}<small>条</small></strong></div><div className="mini-kpi"><span>完整覆盖率</span><strong>{stats.count?stats.coverage+'%':'—'}</strong></div></div><Card><div className="toolbar pad"><SmartPageSelect pages={state.pages} value={page} onChange={setPage} counts={pageRecordCounts} totalCount={pageRecords.length} allLabel="全部专页" ariaLabel="筛选发布记录专页"/><select aria-label="筛选发布时间" value={period} onChange={e=>{const v=e.target.value;setPeriod(v);if(v==='date'&&!customDate)setCustomDate(zonedDate(new Date().toISOString(),state.settings.timezone));}}><option value="all">所有发布时间</option><option value="today">今天</option><option value="yesterday">昨天</option><option value="3">最近 3 天</option><option value="7">最近 7 天</option><option value="15">最近 15 天</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option><option value="date">指定发帖日期…</option></select>{period==='date'&&<DatePicker value={customDate} onChange={setCustomDate} timezone={state.settings.timezone} placeholder="选择发帖日期" ariaLabel="指定发帖日期"/>}<select aria-label="排序" value={sort} onChange={e=>setSort(e.target.value)}><option value="published-desc">发布时间最新在前</option><option value="published-asc">发布时间最早在前</option><option value="likes-desc">点赞多在前</option><option value="likes-asc">点赞少在前</option><option value="comments-desc">评论多在前</option><option value="comments-asc">评论少在前</option><option value="shares-desc">分享多在前</option><option value="shares-asc">分享少在前</option><option value="total-desc">总互动多在前</option><option value="total-asc">总互动少在前</option><option value="captured-desc">数据更新最新在前</option><option value="captured-asc">数据更新最早在前</option></select><label className={`eo-silent-pill ${onlyEdited?'on':''}`} title="只显示包含已改或待改计划的帖文"><input type="checkbox" checked={onlyEdited} onChange={e=>setOnlyEdited(e.target.checked)}/><span>仅看有改帖 ({editedRecordIdSet.size})</span></label><span className="spacer"/><Button variant="small ghost" onClick={()=>setHideAllEditHistory(v=>!v)}>{hideAllEditHistory?'显示改帖卡片':'隐藏改帖卡片'}</Button><Button icon="copy" variant="small" disabled={!rows.length} title="复制：帖文缩略图(=IMAGE)、引导语、专页头像(=IMAGE)、专页名字、发布时间、点赞、评论、分享、帖文链接" onClick={()=>copyRecordsResult(false)}>复制表格 ({rows.length})</Button><Button icon="copy" variant="small ghost" disabled={!rows.some(r=>['likes','comments','shares'].some(k=>known(r[k])))} onClick={()=>copyRecordsResult(true)}>仅复制已采集</Button><span className="row nowrap"><small>缩略图尺寸</small>{[['small','小'],['medium','中'],['large','大']].map(([v,label])=><Button key={v} variant={thumbSize===v?'small':'small ghost'} onClick={()=>setThumbSize(v)}>{label}</Button>)}</span></div>
+  <div className="kpi-grid small-kpis"><div className="mini-kpi"><span>当前列表</span><strong>{stats.count}<small>条链接</small></strong></div><div className="mini-kpi"><span>三项完整</span><strong>{stats.complete}<small>条</small></strong></div><div className="mini-kpi"><span>待补数据</span><strong>{stats.count-stats.complete}<small>条</small></strong></div><div className="mini-kpi"><span>完整覆盖率</span><strong>{stats.count?stats.coverage+'%':'—'}</strong></div></div><Card><div className="toolbar pad"><SmartPageSelect pages={state.pages} value={page} onChange={setPage} counts={pageRecordCounts} totalCount={pageRecords.length} allLabel="全部专页" ariaLabel="筛选发布记录专页"/><SmartSelect variant="filter" icon="clock" highlightActive defaultValue="all" ariaLabel="筛选发布时间" value={period} options={RECORD_PERIOD_OPTIONS} onChange={v=>{setPeriod(v);if(v==='date'&&!customDate)setCustomDate(zonedDate(new Date().toISOString(),state.settings.timezone));}}/>{period==='date'&&<DatePicker value={customDate} onChange={setCustomDate} timezone={state.settings.timezone} placeholder="选择发帖日期" ariaLabel="指定发帖日期"/>}<SmartSelect variant="filter" icon="sort" highlightActive defaultValue="published-desc" ariaLabel="排序" value={sort} options={RECORD_SORT_OPTIONS} onChange={setSort}/><label className={`eo-silent-pill ${onlyEdited?'on':''}`} title="只显示包含已改或待改计划的帖文"><input type="checkbox" checked={onlyEdited} onChange={e=>setOnlyEdited(e.target.checked)}/><span>仅看有改帖 ({editedRecordIdSet.size})</span></label><span className="spacer"/><Button variant="small ghost" onClick={()=>setHideAllEditHistory(v=>!v)}>{hideAllEditHistory?'显示改帖卡片':'隐藏改帖卡片'}</Button><Button icon="copy" variant="small" disabled={!rows.length} title="复制：帖文缩略图(=IMAGE)、引导语、专页头像(=IMAGE)、专页名字、发布时间、点赞、评论、分享、帖文链接" onClick={()=>copyRecordsResult(false)}>复制表格 ({rows.length})</Button><Button icon="copy" variant="small ghost" disabled={!rows.some(r=>['likes','comments','shares'].some(k=>known(r[k])))} onClick={()=>copyRecordsResult(true)}>仅复制已采集</Button><span className="row nowrap"><small>缩略图尺寸</small>{[['small','小'],['medium','中'],['large','大']].map(([v,label])=><Button key={v} variant={thumbSize===v?'small':'small ghost'} onClick={()=>setThumbSize(v)}>{label}</Button>)}</span></div>
   {rows.length>0&&<div className="row wrap pe-batch-bar">
     <label className="check"><input type="checkbox" checked={allRowsChecked} onChange={e=>toggleAllRows(e.target.checked)}/>全选当前列表</label>
     <small className="muted">{checkedRows.length?`已勾选 ${checkedRows.length} 条帖文`:'勾选多条帖文可批量统一改帖或安排多轮随机改帖'}</small>
     <Button variant="small primary" icon="edit" disabled={!checkedRows.length} onClick={()=>{setEditModalTab('manual');setEditTargets(checkedRows);}}>批量改帖{checkedRows.length?`（${checkedRows.length} 条）`:''}</Button>
     <Button variant="small" icon="spark" disabled={!checkedRows.length} onClick={()=>{setEditModalTab('auto');setEditTargets(checkedRows);}}>🎲 批量随机改帖{checkedRows.length?`（${checkedRows.length} 条）`:''}</Button>
     {checkedRows.length>0&&<>
-      <Button variant="small" icon="refresh" disabled={collecting||!collectors.length} onClick={()=>start(checkedRows.map(r=>r.id))}>采集所选 ({checkedRows.length})</Button>
+      <Button variant="small" icon="refresh" disabled={collecting||!state.accounts.length} onClick={()=>start(checkedRows.map(r=>r.id))}>采集所选 ({checkedRows.length})</Button>
       <Button variant="small ghost" onClick={()=>setSelectedIds([])}>清空勾选</Button>
     </>}
   </div>}
   <Note>统计口径：点赞 = 全部表情反应合计（Facebook reaction_count），不是单独的 Like 数量；此处仅统计并采集专页发布记录。每条贴文链接下方可点「改帖」或「随机改帖」，改帖记录支持单条编辑与折叠隐藏。</Note><Table headers={[<input key="all" type="checkbox" aria-label="全选发布记录" checked={allRowsChecked} onChange={e=>toggleAllRows(e.target.checked)}/>,'帖文','发布专页','发布位置','发布时间','观看量','点赞','评论','分享','最近采集时间','采集状态','查看真实帖文','操作']} empty={!rows.length&&<Empty icon="records" title="还没有发布记录" description="发布后粘贴真实帖文链接，记录和任务状态会自动更新。" action={<Button onClick={()=>openModal({type:'record'})}>回填一条链接</Button>}/>}>
-    {rows.map(r=>{const edits=editsForRecord(state.postEdits,r.id);const succeededEdits=edits.filter(e=>e.status==='succeeded').length;return <React.Fragment key={r.id}><tr className={selectedIds.includes(r.id)?'pe-row-selected':''}><td><input type="checkbox" aria-label={`选择 ${r.link}`} checked={selectedIds.includes(r.id)} onChange={()=>toggleRowCheck(r.id)}/></td><td><button className="asset-cell" title="点击查看完整原始图片" onClick={()=>openModal({type:'recordDetail',record:r})}><Media id={recordImage(r)} style={{width:thumbPx,height:thumbPx}}/><span><strong className="clamp2">{recordCaption(r)}</strong><small>{displayDate(r.published,state.settings.timezone)}{succeededEdits>0?` · 已改帖 ${succeededEdits} 次`:''}</small>{pinnedBadgeFor(r)}</span></button></td><td><div className="row"><Avatar entity={state.pages.find(p=>p.id===r.page)} size={32}/><strong>{state.pages.find(p=>p.id===r.page)?.name||r.page}</strong></div></td><td><small>{r.target==='@page'?'专页主页':state.groups.find(g=>g.id===r.target)?.name||r.target}</small></td><td><small>{displayDate(r.published,state.settings.timezone)}</small></td>{['views','likes','comments','shares'].map(k=><td className="metric" key={k}>{r.metricApproximate?.[k]?'≈ ':''}{number(r[k])}</td>)}<td><small>{displayDate(r.captured,state.settings.timezone)}</small></td><td><small>{({succeeded:'已采集',partial:'部分可读',failed:'采集失败',needs_user:'等待登录'})[r.collectStatus]||(r.captured?'已采集':'未采集')}</small>{r.collectionMessage&&<small className="inline-error clamp2" title={r.collectionMessage}>{r.collectionMessage}</small>}</td><td><div className="pe-link-cell"><button className="text-link break-all clamp2" onClick={()=>run('external:open',{url:r.link})}>{r.link}</button><div className="row wrap" style={{gap:6}}><Button variant="small" icon="edit" title="手动修改此帖文文案（支持立即改或单次定时）" onClick={()=>{setEditModalTab('manual');setEditTargets([r]);}}>改帖</Button><Button variant="small ghost" icon="spark" title="启动先密后疏随机改帖路线（选次数、文案+符号组合、爆款跑量保护、达标挂链接）" onClick={()=>{setEditModalTab('auto');setEditTargets([r]);}}>随机改帖</Button></div></div></td><td><div className="row nowrap"><IconButton icon="refresh" label="重新采集本条（账号浏览器采集）" disabled={collecting||!collectors.length} onClick={()=>start([r.id])}/><IconButton icon="eye" label="查看详情和互动历史" onClick={()=>openModal({type:'recordDetail',record:r})}/><IconButton icon="edit" label="人工修正互动" onClick={()=>openModal({type:'metrics',record:r})}/></div></td></tr>{!hideAllEditHistory&&<RecordEditHistoryRow record={r} edits={edits} colSpan={13} onCollectOne={id=>start([id])}/>}</React.Fragment>;})}
+    {rows.map(r=>{const edits=editsForRecord(state.postEdits,r.id);const succeededEdits=edits.filter(e=>e.status==='succeeded').length;const pageObj=state.pages.find(p=>p.id===r.page);const statusLabel=({succeeded:'已采集',partial:'部分可读',failed:'采集失败',needs_user:'等待登录'})[r.collectStatus]||(r.captured?'已采集':'未采集');const statusMsgCls=r.collectStatus==='failed'?'inline-error':(r.collectStatus==='partial'||r.collectStatus==='needs_user'?'records-status-warn':'records-status-ok');return <React.Fragment key={r.id}><tr className={selectedIds.includes(r.id)?'pe-row-selected':''}><td><input type="checkbox" aria-label={`选择 ${r.link}`} checked={selectedIds.includes(r.id)} onChange={()=>toggleRowCheck(r.id)}/></td><td><button className="asset-cell" title="点击查看完整原始图片" onClick={()=>openModal({type:'recordDetail',record:r})}><Media id={recordImage(r)} style={{width:thumbPx,height:thumbPx}}/><span><strong className="clamp2">{recordCaption(r)}</strong><small>{displayDate(r.published,state.settings.timezone)}{succeededEdits>0?` · 已改帖 ${succeededEdits} 次`:''}</small>{pinnedBadgeFor(r)}</span></button></td><td><div className="records-page-cell"><Avatar entity={state.pages.find(p=>p.id===r.page)} size={34}/><span className="records-page-name" title={pageObj?.name||r.page}>{pageObj?.name||r.page}</span></div></td><td><span className="records-target">{r.target==='@page'?'专页主页':state.groups.find(g=>g.id===r.target)?.name||r.target}</span></td><td><span className="records-time">{displayDate(r.published,state.settings.timezone)}</span></td>{['views','likes','comments','shares'].map(k=><td className="metric records-metric" key={k}>{r.metricApproximate?.[k]?'≈ ':''}{number(r[k])}</td>)}<td><span className="records-time">{displayDate(r.captured,state.settings.timezone)}</span></td><td><div className="records-status-cell"><span className={`records-status-title ${r.collectStatus||''}`}>{statusLabel}</span>{r.collectionMessage&&<small className={`${statusMsgCls} clamp2`} title={r.collectionMessage}>{r.collectionMessage}</small>}</div></td><td><div className="pe-link-cell"><button className="text-link break-all clamp2" onClick={()=>run('external:open',{url:r.link})}>{r.link}</button><div className="row wrap" style={{gap:6}}><Button variant="small" icon="edit" title="手动修改此帖文文案（支持立即改或单次定时）" onClick={()=>{setEditModalTab('manual');setEditTargets([r]);}}>改帖</Button><Button variant="small ghost" icon="spark" title="启动先密后疏随机改帖路线（选次数、文案+符号组合、爆款跑量保护、达标挂链接）" onClick={()=>{setEditModalTab('auto');setEditTargets([r]);}}>随机改帖</Button></div></div></td><td><div className="row nowrap" style={{gap:6}}><Button variant="small" className="records-refresh-btn" icon="refresh" disabled={collecting||!state.accounts.length} title="重新采集本条（账号浏览器采集，立即刷新最新观看量、点赞、评论与分享）" onClick={()=>start([r.id])}>刷新数据</Button><IconButton icon="eye" label="查看详情和互动历史" onClick={()=>openModal({type:'recordDetail',record:r})}/><IconButton icon="edit" label="人工修正互动" onClick={()=>openModal({type:'metrics',record:r})}/></div></td></tr>{!hideAllEditHistory&&<RecordEditHistoryRow record={r} edits={edits} colSpan={13} onCollectOne={id=>start([id])}/>}</React.Fragment>;})}
     </Table></Card>{editTargets&&<PostEditModal records={editTargets} initialTab={editModalTab} onClose={()=>setEditTargets(null)}/>}</>;
 }
 

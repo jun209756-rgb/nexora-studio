@@ -470,7 +470,33 @@ class MediaService{
     if(!['pages','groups','accounts'].includes(kind))throw Error('头像类型无效');const results=[];
     for(const id of ids?.length?ids:this.store.read()[kind].map(x=>x.id))try{
       const state=this.store.read(),entity=state[kind].find(x=>x.id===id);if(!entity)throw Error('对象不存在');let url=entity.avatar,headers={};
-      if(kind==='pages'){if(!/^\d+$/.test(id))throw Error('专页 ID 必须为数字');const version=/^v\d+\.\d+$/.test(state.settings.graphVersion)?state.settings.graphVersion:'v27.0';let data=null;try{data=await graphPicture(id,version,'');}catch{}let usedToken=false;if(!data?.url){const keys=this.vault.getKeys();for(const token of avatarTokens('pages',id,keys)){usedToken=true;try{data=await graphPicture(id,version,token);}catch{}if(data?.url)break;}if(!data?.url)throw Error(usedToken?'接口未返回有效专页头像，请检查访问权限':'公开专页头像无法读取；如专页受限，请在配置中心保存专页头像 Token 或 App Token 后重试');}if(data.is_silhouette){this.store.update('专页无自定义头像',s=>{const x=s[kind].find(x=>x.id===id);if(x){x.avatarError='';x.avatarSyncedAt=now();}});results.push({id,status:'no_avatar',message:'该专页未设置自定义头像'});continue;}url=data.url;
+      if(kind==='pages'){if(!/^\d+$/.test(id))throw Error('专页 ID 必须为数字');const version=/^v\d+\.\d+$/.test(state.settings.graphVersion)?state.settings.graphVersion:'v27.0';
+        // V8.1.91: 多源同步专页头像 —— 依次尝试 Graph API（主 ID + 新专页 actingId + 令牌）、公开头像跳转、浏览器身份列表缓存头像及自定义备用链接，解决部分专页头像缺失！
+        const candidateIds=[id,...(entity.actingId&&/^\d+$/.test(String(entity.actingId))&&String(entity.actingId)!==id?[String(entity.actingId)]:[])];
+        let data=null;
+        for(const pid of candidateIds){try{data=await graphPicture(pid,version,'');}catch{}if(data?.url&&!data.is_silhouette)break;}
+        let usedToken=false;
+        if(!data?.url||data.is_silhouette){
+          const keys=this.vault.getKeys();
+          for(const pid of candidateIds){
+            for(const token of avatarTokens('pages',pid,keys)){usedToken=true;try{const td=await graphPicture(pid,version,token);if(td?.url&&!td.is_silhouette){data=td;break;}}catch{}}
+            if(data?.url&&!data.is_silhouette)break;
+          }
+        }
+        if(data?.url&&!data.is_silhouette){url=data.url;}
+        else {
+          // 优先尝试从账号已读取的 Facebook 身份列表里取同专页真实头像 URL
+          let browserAvatar='';
+          for(const acc of (state.accounts||[])){
+            const hit=(acc.availableIdentities||[]).find(it=>it&&it.avatar&&/^https:\/\//i.test(it.avatar)&&(String(it.pageId)===id||candidateIds.includes(String(it.id||''))));
+            if(hit){browserAvatar=hit.avatar;break;}
+          }
+          if(browserAvatar){url=browserAvatar;}
+          else if(url&&isGoogleDriveUrl(url)){const r=await this.google.download(url);const m=this.saveBuffer(await this.imageTools.thumbnail(r.bytes),id+'-avatar.jpg');this.store.update('专页备用头像缓存',s=>{const x=s.pages.find(x=>x.id===id);if(x){x.avatarMedia=m.id;x.avatarError='';x.avatarSyncedAt=now();}});results.push({id,status:'succeeded'});continue;}
+          else if(url&&/^https:\/\//i.test(url)){/* 使用用户填写或浏览器捕获的备用头像链接 */}
+          else if(data?.is_silhouette){this.store.update('专页无自定义头像',s=>{const x=s[kind].find(x=>x.id===id);if(x){x.avatarError='';x.avatarSyncedAt=now();}});results.push({id,status:'no_avatar',message:'该专页未设置自定义头像'});continue;}
+          else throw Error(usedToken?'接口未返回有效专页头像，请检查访问权限（或在账号管理刷新一次可切换身份即可自动抓取头像）':'公开专页头像无法读取；请在账号管理刷新一次可切换身份自动抓取，或在配置中心保存专页头像 Token 后重试');
+        }
       }else if(kind==='accounts'){
         const fbid=String(entity.fbid||'');if(!/^\d{1,30}$/.test(fbid))throw Error('请先填写 Facebook 账号 ID，再刷新账号头像');
         // A custom avatar link (e.g. a Google Drive / lh3 link pasted in

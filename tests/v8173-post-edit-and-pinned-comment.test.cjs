@@ -44,7 +44,7 @@ async function makeTempWorkspace(t) {
 
 test('V8.1.88: 版本号、IPC 白名单与前后端改帖/置顶留言接线完整', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.90');
+  assert.equal(pkg.version, '8.1.91');
 
   const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.cjs'), 'utf8');
   for (const ch of [
@@ -309,7 +309,7 @@ test('V8.1.88: 浏览器自动发表置顶留言（含小组无置顶选项时�
         if (src.includes('/*FIND_COMMENT_BOX*/')) {
           return { found: true, label: '以专页身份写评论', bx: 200, by: 500 };
         }
-        if (src.includes('/*CLICK_MATCHING_BTN*/')) {
+        if (src.includes('/*SUBMIT_COMMENT_IN_FORM*/') || src.includes('/*CLICK_MATCHING_BTN*/')) {
           if (!commentSubmitted) { commentSubmitted = true; return { clicked: true, text: '评论', bx: 300, by: 500 }; }
           return { clicked: false };
         }

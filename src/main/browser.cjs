@@ -1533,6 +1533,49 @@ function buildPublishDetailLog({task = {}, job = {}, link = '', postcheck = null
   };
 }
 
+// V8.1.91: 支持单帖重复上传同一张图片 N 次（如 1 张图发 2 次呈现并排双图网格效果）。
+// 通过在临时目录复制出不同文件名与不同 mtime 的独立副本，防止 Chromium/Facebook 前端按路径或文件名去重。
+function expandRepeatedImageFiles(files, repeatCount = 1, { jobId = '', dataDir = '' } = {}) {
+  const list = Array.isArray(files) ? files.filter(Boolean) : [];
+  const repeat = Math.min(10, Math.max(1, Math.trunc(Number(repeatCount) || 1)));
+  if (!list.length || repeat <= 1) return { files: list, repeatCount: 1, tempDir: '', cleanup: () => {} };
+  const hasVideo = list.some(f => /\.(?:mp4|mov|m4v|webm|avi|mkv)$/i.test(String(f || '')));
+  if (hasVideo) return { files: list, repeatCount: 1, tempDir: '', cleanup: () => {} };
+  const baseRoot = dataDir ? path.join(dataDir, 'tmp-upload') : path.join(os.tmpdir(), 'nexora-tmp-upload');
+  const safeJob = String(jobId || 'job').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'job';
+  const tempDir = path.join(baseRoot, `${safeJob}-${crypto.randomUUID().slice(0, 8)}`);
+  fs.mkdirSync(tempDir, { recursive: true });
+  const expanded = [];
+  const nowSec = Math.floor(Date.now() / 1000);
+  try {
+    for (let r = 1; r <= repeat; r++) {
+      for (let i = 0; i < list.length; i++) {
+        if (expanded.length >= 20) break;
+        const srcPath = list[i];
+        const ext = path.extname(srcPath) || '.jpg';
+        const stem = path.basename(srcPath, ext).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'img';
+        const destPath = path.join(tempDir, `r${r}_${i + 1}_${stem}${ext}`);
+        fs.copyFileSync(srcPath, destPath);
+        try {
+          const ts = new Date((nowSec - (repeat - r) * 3 - i) * 1000);
+          fs.utimesSync(destPath, ts, ts);
+        } catch {}
+        expanded.push(destPath);
+      }
+      if (expanded.length >= 20) break;
+    }
+  } catch (err) {
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+    throw err;
+  }
+  return {
+    files: expanded,
+    repeatCount: repeat,
+    tempDir,
+    cleanup: () => { try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {} },
+  };
+}
+
 function createBrowserService({store, vault, dataDir, media, emit = () => {}, logger, ai = null, onTaskDone = null, launchContext, allowLiveNavFallback = !launchContext, sleep = delay, clock = Date.now, delayedCloseRangeMs = [DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS], rng = Math.random}) {
   const tasks = new Map(), contexts = new Map(), contextHeadless = new Map(), generations = new Map(), activePages = new Map(), draftPages = new Map(), accountActivatedAt = new Map();
   let activationSeq = 0;
@@ -2609,21 +2652,28 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       // V8.1.12: 这是账号浏览器内的页面解析，不是匿名采集，保留。
       if (!usedHtmlFallback && ['likes', 'comments', 'shares', 'views'].some(k => metrics[k] == null)) {
         try {
-          const html = await page.content();
-          const extra = extractPartialMetrics(html, selection?.link || original.link);
-          const merged = {};
-          for (const k of ['likes', 'comments', 'shares', 'views']) if (metrics[k] == null && extra[k] != null) merged[k] = extra[k];
-          if (Object.keys(merged).length) {
-            metrics = {...metrics, ...merged};
-            logger?.info('互动采集页面解析补采', JSON.stringify({taskId: task.id, recordId: id, merged, matchedId: extra.matchedId || '', source: extra.source || ''}));
+          const targetLink = selection?.link || original.link;
+          const curUrl = pageUrlOf(page);
+          if (samePost(targetLink, curUrl)) {
+            const html = await page.content();
+            const extra = extractPartialMetrics(html, targetLink);
+            // V8.1.91: 严格校验页面 HTML 解析命中当前目标帖文 ID（或无冲突单候选），绝不把推荐帖/信息流其他帖文的数据合并错写到本帖！
+            const htmlTrusted = extra.matchedId === true || (extra.unambiguous === true && !extra.conflictingId);
+            if (htmlTrusted) {
+              const merged = {};
+              for (const k of ['likes', 'comments', 'shares', 'views']) if (metrics[k] == null && extra[k] != null) merged[k] = extra[k];
+              if (Object.keys(merged).length) {
+                metrics = {...metrics, ...merged};
+                logger?.info('互动采集页面解析补采', JSON.stringify({taskId: task.id, recordId: id, merged, matchedId: extra.matchedId || '', source: extra.source || ''}));
+              }
+            }
           }
         } catch (e) {
           logger?.info('互动采集页面解析补采失败', JSON.stringify({taskId: task.id, recordId: id, error: (logger?.clean || redact)(e?.message || String(e)).slice(0, 200)}));
         }
       }
-      // V8.1.89: 正常 DOM 采集或 HTML 补采完成后，若 Reels/视频帖仍缺少观看量，始终补扫可见 DOM 观看数，
-      // 彻底解决「改帖总览与增长复盘」观看量经常显示 — → — 的问题！
-      if (metrics && metrics.views == null && /\/(?:reel|reels|videos?)\/|\/watch\b|[?&]v=\d/i.test(`${original.link || ''} ${pageUrlOf(page) || ''}`)) {
+      // V8.1.89 / V8.1.91: 仅当当前页 URL 仍与目标帖文一致时，才补扫可见 DOM 观看量，防止误读其他 Reels。
+      if (metrics && metrics.views == null && samePost(original.link, pageUrlOf(page)) && /\/(?:reel|reels|videos?)\/|\/watch\b|[?&]v=\d/i.test(`${original.link || ''} ${pageUrlOf(page) || ''}`)) {
         const domViews = await readReelViewsFromDom(page);
         if (domViews != null) {
           metrics = {...metrics, views: domViews};
@@ -5690,6 +5740,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         const p = s.pages.find(x => x.id === item.pageId);
         const cleanFb = sanitizeFacebookPageName(item.name);
         if (p && cleanFb && !sanitizeFacebookPageName(p.fbName)) p.fbName = cleanFb;
+        if (p && item.avatar && /^https:\/\//i.test(item.avatar) && !p.avatar) {
+          p.avatar = item.avatar;
+        }
       }
       const current=identities.find(x=>x.current);
       if(current){
@@ -5706,6 +5759,17 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         };
       }
     });
+    // V8.1.91: 自动把从 Facebook 身份列表读到的专页头像缓存在本地（避免部分专页长期显示首字母无头像）
+    if (typeof media?.cacheAvatarImage === 'function') {
+      const missingAvatarPages = identities.filter(item => item.pageId && item.avatar && /^https:\/\//i.test(item.avatar) && !item.avatarMedia).slice(0, 12);
+      if (missingAvatarPages.length) {
+        setImmediate(async () => {
+          for (const item of missingAvatarPages) {
+            try { await media.cacheAvatarImage('pages', item.pageId, item.avatar); } catch {}
+          }
+        });
+      }
+    }
     await page.keyboard?.press('Escape');
     const scheduled=scheduleDelayedAutoClose(task.accountId,{reason:'identities-refreshed',taskId:task.id});
     change(task,{status:'succeeded',completed:1,message:'已读取 '+identities.length+' 个 Facebook 身份'+(complete?'':'（列表可能未加载完，可再次刷新）')+(scheduled?`（浏览器将在约 ${scheduled.delaySeconds} 秒后自动关闭）`:'')});
@@ -5955,8 +6019,19 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     await checkAssetPreflight(task, job);
     await step(task, null, '核对排帖内容和本地素材');
-    const files = await resolveJobFiles(job); checkCanceled(task);
+    const rawFiles = await resolveJobFiles(job); checkCanceled(task);
+    const livePostForRepeat = state().posts.find(p => p.id === job.post) || null;
+    const desiredRepeat = Math.min(10, Math.max(1, Math.trunc(Number(livePostForRepeat?.mediaRepeatCount ?? job.assetMediaRepeatCount) || 1)));
+    const isVideoAsset = String(job.assetMime || '').startsWith('video/') || job.publishMode === 'video' || job.publishMode === 'reels';
+    const expandedMedia = (!isVideoAsset && desiredRepeat > 1 && rawFiles.length > 0)
+      ? expandRepeatedImageFiles(rawFiles, desiredRepeat, { jobId: id, dataDir })
+      : { files: rawFiles, repeatCount: 1, cleanup: () => {} };
+    const files = expandedMedia.files;
     const file = files[0] || '';
+    if (expandedMedia.repeatCount > 1) {
+      logger?.info('图片重复上传展开', JSON.stringify({ taskId: task.id, jobId: id, sourceCount: rawFiles.length, repeatCount: expandedMedia.repeatCount, uploadCount: files.length }));
+    }
+    try {
     job = jobResources(id).job;
     const caption = (job.caption || '') + (job.promo ? '\n' + job.promo : '');
     // V8.1.8: 像素核对的门控只看去掉 promo 后的正文。合成图任务即使
@@ -7111,6 +7186,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     stages.exit('fetch-link', true, {hasLink: true, method: evidence.method});
     await completePublishedPost(task, id, {page, link, method: evidence.method, pageEntity, caption, file, files, accountId: a.id});
+    } finally {
+      expandedMedia.cleanup();
+    }
   }
 
   // V8.1.10: 发布完成尾巴 (链接已确认之后共用): 保存记录 → 发布后检查
@@ -7172,8 +7250,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           try {
             const pinRes = await commentAndPinOnPostInBrowser({
               page,
+              context,
               link,
               commentText: pinnedComment,
+              pageEntity,
+              ensurePageIdentity,
               isGroup: Boolean(postedJob.target && postedJob.target !== '@page'),
               initialDelayMs: launchContext ? 0 : 4500,
               ai,
@@ -8650,17 +8731,21 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     return ok;
   }
 
-  // V8.1.79: 兜底从当前 Reels/视频可见页面 DOM 提取播放/观看量（解决 FBReels_json 未带 play_count 时 views 为 null）
+  // V8.1.79 / V8.1.91: 兜底从当前 Reels/视频可见主视图 DOM 提取播放/观看量（严格只读可见且位于当前视口内的主内容元素，绝不误读推荐视频）
   async function readReelViewsFromDom(page) {
     if (!page || typeof page.evaluate !== 'function') return null;
     try {
       const labels = await page.evaluate(() => {
         /*READ_REEL_VIEWS_DOM*/
         const out = [];
+        const vh = window.innerHeight || 900;
+        const vw = window.innerWidth || 1400;
         const nodes = [...document.querySelectorAll('span, div, a, [aria-label]')];
         for (let i = 0; i < nodes.length && out.length < 40; i++) {
           const el = nodes[i];
           if (el.closest?.('[role="banner"], [role="navigation"], [role="complementary"]')) continue;
+          const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          if (r && (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw)) continue;
           const aria = String(el.getAttribute?.('aria-label') || '').trim();
           if (aria && aria.length <= 56 && /(?:views?|plays?|播放|观看|觀看|浏览量|瀏覽量|次播放|次观看|просмотр|pregled|reproduccion|vues|aufrufe|visualiza|lượt xem|回視聴|조회)/i.test(aria)) out.push(aria);
           if (el.childElementCount === 0) {
@@ -8678,24 +8763,29 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
   }
 
-  // V8.1.73 / V8.1.77: 改帖前现场读取当前帖文页的观看量/点赞/评论/分享快照（不影响改帖主流程）。
+  // V8.1.73 / V8.1.77 / V8.1.91: 改帖前现场读取当前帖文页的观看量/点赞/评论/分享快照（严格核对 URL 与帖文 ID 一致，绝不采集错帖）。
   async function readPostMetricsOnCurrentPage(page, link) {
+    const curUrl = pageUrlOf(page);
+    if (!samePost(link, curUrl)) return null;
     let metrics = null;
     try {
       const scan = await page.evaluate(articleScan);
-      const selection = chooseArticle(link, page.url(), scan);
+      const selection = chooseArticle(link, curUrl, scan);
       metrics = extractMetrics(selection.article.labels);
     } catch {}
     if (!metrics || ['likes', 'comments', 'shares', 'views'].some(k => metrics[k] == null)) {
       try {
         const html = await page.content();
         const extra = extractPartialMetrics(html, link);
-        const base = metrics || {likes: null, comments: null, shares: null, views: null};
-        for (const k of ['likes', 'comments', 'shares', 'views']) if (base[k] == null && extra[k] != null) base[k] = extra[k];
-        metrics = base;
+        const htmlTrusted = extra.matchedId === true || (extra.unambiguous === true && !extra.conflictingId);
+        if (htmlTrusted) {
+          const base = metrics || {likes: null, comments: null, shares: null, views: null};
+          for (const k of ['likes', 'comments', 'shares', 'views']) if (base[k] == null && extra[k] != null) base[k] = extra[k];
+          metrics = base;
+        }
       } catch {}
     }
-    if (metrics && metrics.views == null && /\/(?:reels?|videos?)\//i.test(String(link || '') + ' ' + pageUrlOf(page))) {
+    if (metrics && metrics.views == null && /\/(?:reels?|videos?)\//i.test(String(link || '') + ' ' + curUrl)) {
       const domViews = await readReelViewsFromDom(page);
       if (domViews != null) metrics.views = domViews;
     }
@@ -9438,7 +9528,9 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const a = account(task.accountId);
           const { context, page } = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'edit-post', silent: task.editSilent === true });
           let editOk = false;
-          const isAutoRule = editRow.editKind === 'auto_rule';
+          // V8.1.91: 若用户在编辑框明确填写了文案（manual 或已锁定 fixedCaption），严格一字不差按框中内容修改，绝不交由随机规则篡改！
+          const strictUserCaption = String(editRow.fixedCaption || (editRow.editKind !== 'auto_rule' ? editRow.newCaption : '') || '');
+          const isAutoRule = editRow.editKind === 'auto_rule' && !strictUserCaption.trim();
           const resolveCaption = isAutoRule ? ({ liveMetrics, liveEditorText }) => {
             const latestState = state();
             const liveRec = (latestState.records || []).find(r => r.id === editRow.recordId) || rec;
@@ -9457,8 +9549,6 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             const prevMetrics = prevHistory
               ? { likes: prevHistory.likes ?? null, comments: prevHistory.comments ?? null, shares: prevHistory.shares ?? null, views: prevHistory.views ?? null, capturedAt: prevHistory.time || prevHistory.captured || '' }
               : (liveRec.captured ? { likes: liveRec.likes ?? null, comments: liveRec.comments ?? null, shares: liveRec.shares ?? null, views: liveRec.views ?? null, capturedAt: liveRec.captured } : null);
-            // V8.1.81 / V8.1.83: 计算「距上次改帖/上次检查」的对比基线数据与时间：
-            // 优先取本条任务上次推迟检查时保存的 lastCheckMetrics；否则取同帖文最近一次已成功改帖的基线；再否则默认为 0（从发布时间起算）。
             const liveRow = (latestState.postEdits || []).find(e => e.id === editRow.id) || editRow;
             let lastBaselineMetrics = null;
             let lastBaselineAt = '';
@@ -9481,6 +9571,12 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                 lastBaselineAt = liveRec.published || '';
               }
             }
+            // V8.1.91: 收集本帖与近期其他帖文已用过的改帖文案，确保不同帖文与不同轮次不撞文案
+            const recentCaptions = (latestState.postEdits || [])
+              .filter(e => e && e.status === 'succeeded' && e.newCaption && (e.recordId === editRow.recordId || (Date.now() - (Date.parse(e.executedAt || '') || 0) < 24 * 3600000)))
+              .slice(-24)
+              .map(e => String(e.newCaption || '').trim())
+              .filter(Boolean);
             const decision = evaluateAutoEditDecision({
               rule,
               liveMetrics: mergedMetrics,
@@ -9492,6 +9588,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               lastBaselineMetrics,
               lastBaselineAt,
               fixedCaption: liveRow?.fixedCaption || '',
+              recentCaptions,
             });
             return { nextCaption: decision.nextCaption, decision };
           } : null;
@@ -9500,7 +9597,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               page,
               context,
               link: rec.link,
-              newCaption: editRow.newCaption,
+              newCaption: strictUserCaption || editRow.newCaption,
               resolveCaption,
               pageEntity,
               account: a,
@@ -10398,4 +10495,4 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
   return service;
 }
 
-module.exports = {createBrowserService, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, hydrateArticleTimestampLinks, clickArticleTimestampToOpenDetail, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, buildPersistentLaunchOptions, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, videosTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};
+module.exports = {createBrowserService, expandRepeatedImageFiles, isAccountSwitchableError, pickRandomFallbackAccount, pickHumanSessionBurstTarget, decideHumanSessionKeepAlive, HUMAN_SESSION_UPCOMING_WINDOW_MS, DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS, VIDEO_UPLOAD_TIMEOUT_MS, VIDEO_SUBMIT_READY_TIMEOUT_MS, VIDEO_FETCH_LINK_ATTEMPTS, VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, expandSeeMoreInPage, hydrateArticleTimestampLinks, clickArticleTimestampToOpenDetail, pickVerificationAsset, assessPostCheckAuthor, authorEvidenceOf, derivePublishMode, buildPublishDetailLog, UserActionError, TaskCanceled, BrowserClosedError, normalizeTotp, totpCode, loginSequence, loginHomeNeeded, profilePath, findChromeExecutable, discoverBrowser, buildPersistentLaunchOptions, inspectLogin, detectComposerRestriction, detectAccountRestriction, classifyReelUploadState, selectOptionSwitchCandidate, matchReelCoverControl, BOOST_POST_EXCLUDE_RE, extractCreatedReelLinkFromGraphql, reelsTabURLOf, videosTabURLOf, verifyReelDetailEvidence, firstVisible, countVisible, pickIdentityLink, extractComposerIdentityName, detectActiveMenuHeader, activePageMatchesSurface, sanitizeFacebookPageName, inferKnownPageFbName, pickBestPageTitleFromCandidates, pageSlugFromURL, decideAutoCloseBrowser, decideClosePages, classifyPages, meaningfulPagesOf, isPageClosed, isContextClosed, isTargetClosedError, assertPageOpen, assertContextOpen, wrapClosedError, pageUrlOf, collectResourceSnapshot, RESOURCE_WARNING_FREE_FRACTION, RESOURCE_WARNING_FREE_BYTES, AUTO_CLOSE_TYPES, createPublishStageTracker, withStageTimeout, StageTimeoutError, assessComposerUploadState, assessLocalUploadFile, inspectLocalUploadFile, waitForComposerUploadState, composerUploadProbe, shouldCloseBrowserAfterDiagnosis, resolveSubmissionState, deriveCloseResult, PUBLISH_STAGES_WEB, PUBLISH_STAGES_COLOR_BG, PUBLISH_STAGE_LABELS, PUBLISH_STAGE_TIMEOUTS_MS};

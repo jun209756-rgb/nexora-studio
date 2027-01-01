@@ -15,7 +15,7 @@ async function loadMatrixModule() {
 
 test('V8.1.88: package version is 8.1.88 and timeline panel is wired into App & UI', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.90');
+  assert.equal(pkg.version, '8.1.91');
 
   const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'App.jsx'), 'utf8');
   assert.match(appSrc, /import\s*\{\s*ScheduleMatrixView\s*\}\s*from\s*'\.\/ScheduleMatrix\.jsx'/);

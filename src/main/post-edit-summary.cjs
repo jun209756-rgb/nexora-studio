@@ -160,8 +160,8 @@ function formatIntervalCompact(ms) {
   return mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
 }
 
-// V8.1.89: 逐轮改帖时间轴与分段净增长计算（清晰呈现：第1次距发帖间隔 + 第1次→第2次间隔与阶段净增 + 第k次→当前最新净增）。
-function computeEditRoundTimeline(record, edits = []) {
+// V8.1.89 / V8.1.91: 逐轮改帖时间轴与分段净增长计算；最新一轮（尚未发生下一次改帖）的历时支持按本机实时时钟 nowMs 持续推进，直到下一次改帖！
+function computeEditRoundTimeline(record, edits = [], nowMs = null) {
   const list = Array.isArray(edits) ? edits.filter(Boolean) : [];
   const succeeded = list
     .filter(e => e.status === 'succeeded')
@@ -177,6 +177,7 @@ function computeEditRoundTimeline(record, edits = []) {
   };
   const pubMs = Date.parse(record?.published || '');
   const curCapMs = Date.parse(current.capturedAt || '');
+  const liveClockMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : null;
 
   return succeeded.map((edit, idx) => {
     const seq = idx + 1;
@@ -197,7 +198,7 @@ function computeEditRoundTimeline(record, edits = []) {
     const endMetrics = nextEdit ? normalizeMetricsSnapshot(nextEdit.beforeMetrics) : current;
     const endLabel = nextEdit ? `第 ${seq + 1} 次改前` : '当前最新';
     const endAt = nextEdit ? (nextEdit.executedAt || nextEdit.beforeMetrics?.capturedAt || '') : current.capturedAt;
-    const endMs = nextEdit ? Date.parse(endAt) : curCapMs;
+    const endMs = nextEdit ? Date.parse(endAt) : (liveClockMs != null ? Math.max(liveClockMs, Number.isFinite(curCapMs) ? curCapMs : 0) : curCapMs);
     const windowMs = (Number.isFinite(endMs) && Number.isFinite(execMs) && endMs >= execMs) ? (endMs - execMs) : null;
     const windowLabel = windowMs != null ? formatIntervalDuration(windowMs) : '';
 
@@ -324,10 +325,10 @@ function findMatchingCaptionZh(captionTable, text) {
   return '';
 }
 
-// V8.1.90: 生成单条帖文下方「从左到右」全轮次统一卡片数据（已改轮次含阶段净增 + 待改轮次含倒计时与具体预览内容 + 跳过/失败轮次）。
-function computeUnifiedEditCards(record, edits = [], autoConfig = null) {
+// V8.1.90 / V8.1.91: 生成单条帖文下方「从左到右」全轮次统一卡片数据（支持实时时钟 nowMs 走动历时 + 跨轮次防重复文案预览）。
+function computeUnifiedEditCards(record, edits = [], autoConfig = null, nowMs = null) {
   const list = Array.isArray(edits) ? edits.filter(Boolean) : [];
-  const roundTimeline = computeEditRoundTimeline(record, list);
+  const roundTimeline = computeEditRoundTimeline(record, list, nowMs);
   const timelineById = new Map(roundTimeline.map(item => [item.editId, item]));
   const counts = {
     total: list.length,
@@ -377,6 +378,8 @@ function computeUnifiedEditCards(record, edits = [], autoConfig = null) {
       ? record.contentSnapshot.caption.trim()
       : '');
   let simulatedCaption = baseRecordCaption;
+  const recentCaptions = [];
+  if (baseRecordCaption) recentCaptions.push(baseRecordCaption);
   const fallbackCfg = autoConfig ? normalizeAutoEditConfig(autoConfig) : null;
 
   const cards = ordered.map((edit, idx) => {
@@ -401,9 +404,20 @@ function computeUnifiedEditCards(record, edits = [], autoConfig = null) {
       ? `隔 ${formatIntervalDuration(intervalFromPrevMs)}`
       : '';
 
-    const effectiveCfg = edit.ruleSnapshot
-      ? normalizeAutoEditConfig(edit.ruleSnapshot)
-      : (fallbackCfg || normalizeAutoEditConfig({}));
+    const rawSnap = edit.ruleSnapshot && typeof edit.ruleSnapshot === 'object' ? edit.ruleSnapshot : null;
+    const mergedSnap = rawSnap
+      ? {
+          ...(fallbackCfg || {}),
+          ...rawSnap,
+          captionTable: (Array.isArray(rawSnap.captionTable) && rawSnap.captionTable.length)
+            ? rawSnap.captionTable
+            : (fallbackCfg?.captionTable || []),
+          emojiTable: (Array.isArray(rawSnap.emojiTable) && rawSnap.emojiTable.length)
+            ? rawSnap.emojiTable
+            : (fallbackCfg?.emojiTable || DEFAULT_EMOJI_TABLE),
+        }
+      : (fallbackCfg || {});
+    const effectiveCfg = normalizeAutoEditConfig(mergedSnap);
 
     let previewCaption = '';
     let previewZh = '';
@@ -414,15 +428,20 @@ function computeUnifiedEditCards(record, edits = [], autoConfig = null) {
       previewCaption = String(edit.newCaption || '').trim();
       previewZh = findMatchingCaptionZh(effectiveCfg.captionTable, previewCaption);
       previewSource = 'executed';
-      if (previewCaption) simulatedCaption = previewCaption;
+      if (previewCaption) {
+        simulatedCaption = previewCaption;
+        recentCaptions.push(previewCaption);
+      }
     } else if (edit.status === 'scheduled' || edit.status === 'queued' || edit.status === 'running') {
-      const explicitText = String(edit.newCaption || edit.fixedCaption || '').trim();
+      const explicitText = String(edit.fixedCaption || edit.newCaption || '').trim();
       if (explicitText) {
         previewCaption = explicitText;
         previewZh = findMatchingCaptionZh(effectiveCfg.captionTable, explicitText);
         previewSource = 'fixed';
         simulatedCaption = explicitText;
+        recentCaptions.push(explicitText);
       } else if (edit.editKind === 'auto_rule') {
+        const curText = simulatedCaption || baseRecordCaption || edit.baseCaption || '';
         const dec = evaluateAutoEditDecision({
           rule: {
             ...effectiveCfg,
@@ -436,14 +455,18 @@ function computeUnifiedEditCards(record, edits = [], autoConfig = null) {
             shares: metricNum(record?.shares) ?? 0,
             views: metricNum(record?.views) ?? 0,
           },
-          baseCaption: edit.baseCaption || baseRecordCaption,
-          currentCaption: simulatedCaption || edit.baseCaption || baseRecordCaption,
-          rng: makeDeterministicRng(`${edit.id || record?.id || 'rec'}:${seq}`),
+          baseCaption: curText || edit.baseCaption || '',
+          currentCaption: curText,
+          recentCaptions,
+          rng: makeDeterministicRng(`${record?.id || 'rec'}:${edit.id || 'ed'}:${seq}`),
         });
         previewCaption = String(dec?.nextCaption || '').trim();
         previewZh = String(dec?.captionZh || '').trim() || findMatchingCaptionZh(effectiveCfg.captionTable, previewCaption);
         previewSource = dec?.reachedThreshold ? 'threshold_preview' : 'auto_preview';
-        if (previewCaption) simulatedCaption = previewCaption;
+        if (previewCaption) {
+          simulatedCaption = previewCaption;
+          recentCaptions.push(previewCaption);
+        }
         if (effectiveCfg.promoCtaText && effectiveCfg.promoCtaText.trim() && effectiveCfg.thresholdValue > 0 && !dec?.reachedThreshold) {
           const mLabel = THRESHOLD_METRICS[effectiveCfg.thresholdMetric] || effectiveCfg.thresholdMetric;
           previewThresholdHint = `若到期达 ${Number(effectiveCfg.thresholdValue).toLocaleString('zh-CN')} ${mLabel}，将自动附加带链接引导语`;

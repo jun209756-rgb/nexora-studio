@@ -457,11 +457,18 @@ function formatEditCountdown(scheduledAt, nowMs) {
   return `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
 }
 
+const EDIT_PREVIEW_OPEN_KEY = 'nexora-edit-preview-open-v1';
+
 export function RecordEditHistoryList({ record, edits = [], onCollectOne, compact = false, defaultHidden = false }) {
   const { state, run, perform, notify } = useMuse();
   const tz = state.settings?.timezone || 'Europe/Athens';
   const [hidden, setHidden] = useState(Boolean(defaultHidden));
   const [expanded, setExpanded] = useState(false);
+  const [allPreviewsOpen, setAllPreviewsOpen] = useState(() => {
+    try { return localStorage.getItem(EDIT_PREVIEW_OPEN_KEY) === '1'; } catch { return false; }
+  });
+  const [openPreviewIds, setOpenPreviewIds] = useState([]);
+  const [triggeredNowIds, setTriggeredNowIds] = useState([]);
   const [editingId, setEditingId] = useState('');
   const [editCaption, setEditCaption] = useState('');
   const [editTime, setEditTime] = useState('');
@@ -469,21 +476,42 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
   const [savingEdit, setSavingEdit] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
-  const hasScheduledEdits = useMemo(
-    () => !hidden && edits.some(e => e && e.status === 'scheduled' && e.scheduledAt),
+  const toggleAllPreviews = () => {
+    setAllPreviewsOpen(prev => {
+      const next = !prev;
+      try { localStorage.setItem(EDIT_PREVIEW_OPEN_KEY, next ? '1' : '0'); } catch {}
+      setOpenPreviewIds([]);
+      return next;
+    });
+  };
+  const toggleCardPreview = id => {
+    setOpenPreviewIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  useEffect(() => {
+    if (!triggeredNowIds.length) return;
+    const stillScheduled = new Set(edits.filter(e => e && e.status === 'scheduled').map(e => e.id));
+    setTriggeredNowIds(prev => {
+      const next = prev.filter(id => stillScheduled.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [edits, triggeredNowIds.length]);
+
+  const hasLiveClockNeeds = useMemo(
+    () => !hidden && edits.some(e => e && ((e.status === 'scheduled' && e.scheduledAt) || e.status === 'succeeded')),
     [hidden, edits],
   );
 
   useEffect(() => {
-    if (!hasScheduledEdits) return undefined;
+    if (!hasLiveClockNeeds) return undefined;
     setNowTick(Date.now());
     const timer = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [hasScheduledEdits]);
+  }, [hasLiveClockNeeds]);
 
   const unified = useMemo(
-    () => computeUnifiedEditCards(record, edits, state.autoEditConfig),
-    [record, edits, state.autoEditConfig],
+    () => computeUnifiedEditCards(record, edits, state.autoEditConfig, nowTick),
+    [record, edits, state.autoEditConfig, nowTick],
   );
   const { cards, counts } = unified;
 
@@ -497,7 +525,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
   function startInlineEdit(card) {
     const edit = card.edit;
     setEditingId(edit.id);
-    setEditCaption(edit.newCaption || edit.fixedCaption || '');
+    setEditCaption(edit.fixedCaption || edit.newCaption || '');
     setEditTime(edit.scheduledAt || '');
     setEditCountdown(null);
   }
@@ -505,6 +533,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
   async function saveInlineEdit(edit, runImmediately = false) {
     setSavingEdit(true);
     try {
+      if (runImmediately) setTriggeredNowIds(prev => (prev.includes(edit.id) ? prev : [...prev, edit.id]));
       await perform('post-edits:update', {
         id: edit.id,
         newCaption: editCaption,
@@ -514,6 +543,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
       notify(runImmediately ? '已保存修改并立即启动改帖' : '改帖记录已更新');
       setEditingId('');
     } catch (e) {
+      if (runImmediately) setTriggeredNowIds(prev => prev.filter(x => x !== edit.id));
       notify(e.message || '更新改帖记录失败', 'error');
     } finally {
       setSavingEdit(false);
@@ -554,6 +584,11 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
         </button>
         <span className="spacer" />
         {record?.captured && <small className="muted">最新采集同步：{displayDateTime(record.captured, tz)}</small>}
+        {!hidden && (
+          <button type="button" className="sa-link-btn" onClick={toggleAllPreviews}>
+            {allPreviewsOpen ? '收起文案预览' : '展开文案预览'}
+          </button>
+        )}
         {!hidden && compact && cards.length > defaultLimit && (
           <button type="button" className="sa-link-btn" onClick={() => setExpanded(v => !v)}>
             {expanded ? `收起多余轮次` : `展开全部 ${cards.length} 轮`}
@@ -571,11 +606,15 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
             const isEditing = editingId === edit.id;
             const isSucceeded = status === 'succeeded';
             const isPending = status === 'scheduled' || status === 'queued' || status === 'running';
+            const triggeredNow = triggeredNowIds.includes(edit.id);
+            const hasPreviewContent = Boolean(card.previewCaption || (isPending && edit.triggerSummary));
+            const previewShown = allPreviewsOpen || openPreviewIds.includes(edit.id);
             const cardCls = [
               'pe-card',
-              `pe-card-${status}`,
+              `pe-card-${triggeredNow && status === 'scheduled' ? 'running' : status}`,
               rt?.isLatest ? 'is-latest' : '',
               isEditing ? 'is-editing' : '',
+              !previewShown ? 'is-compact' : '',
             ].filter(Boolean).join(' ');
 
             return (
@@ -589,7 +628,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                 <div className={cardCls}>
                   {/* 卡片头部：第 X 次 + 距发帖/间隔 + 时间 */}
                   <div className="pe-card-top">
-                    <span className={`pe-card-seq pe-seq-${status}`}>第 {seq} 次</span>
+                    <span className={`pe-card-seq pe-seq-${triggeredNow && status === 'scheduled' ? 'running' : status}`}>第 {seq} 次</span>
                     {idx === 0 && card.intervalLabel && (
                       <span className="pe-card-interval">{card.intervalLabel}</span>
                     )}
@@ -600,7 +639,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                     </small>
                   </div>
 
-                  {/* ① 已改成功轮次：阶段对比范围 + 净增胶囊 + 原始数值 + 实际改后文案 */}
+                  {/* ① 已改成功轮次：阶段对比范围（最新轮次按电脑时钟实时走动历时）+ 净增胶囊 + 原始数值 + 可折叠文案预览 */}
                   {isSucceeded && (
                     <>
                       <div className="pe-card-range">
@@ -625,7 +664,7 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                         {' · '}评 {number(rt ? rt.startMetrics.comments : diff.before.comments)}→{number(rt ? rt.endMetrics.comments : diff.current.comments)}
                         {' · '}转 {number(rt ? rt.startMetrics.shares : diff.before.shares)}→{number(rt ? rt.endMetrics.shares : diff.current.shares)}
                       </small>
-                      {card.previewCaption && (
+                      {card.previewCaption && previewShown && (
                         <div className="pe-card-preview executed" title={card.previewCaption}>
                           <small className="pe-card-preview-label">已改为</small>
                           <div className="pe-card-preview-text">{card.previewCaption}</div>
@@ -634,41 +673,43 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                     </>
                   )}
 
-                  {/* ② 未改 / 正在改 / 待定时轮次：实时倒计时 + 具体预计修改内容预览 + 中文对照 */}
+                  {/* ② 未改 / 正在改 / 待定时轮次：点了立即改立刻清倒计时 + 可折叠预计修改内容预览 */}
                   {isPending && (
                     <>
                       <div className="pe-card-timing-row">
-                        {status === 'scheduled' && edit.scheduledAt ? (
+                        {status === 'scheduled' && edit.scheduledAt && edit.mode !== 'now' && !triggeredNow ? (
                           <span className="pe-countdown-badge">⏳ 倒计时 {formatEditCountdown(edit.scheduledAt, nowTick)}</span>
                         ) : (
-                          <span className="pe-running-pill">{status === 'running' ? '⚡ 正在执行改帖…' : '🕒 已入队等待执行'}</span>
+                          <span className="pe-running-pill">{status === 'running' ? '⚡ 正在执行改帖…' : triggeredNow ? '⚡ 已提交立即改帖…' : '🕒 已入队等待执行'}</span>
                         )}
                       </div>
-                      <div className="pe-card-preview upcoming" title={card.previewCaption || edit.triggerSummary || ''}>
-                        <small className="pe-card-preview-label">
-                          {card.previewSource === 'fixed'
-                            ? '固定改帖文案'
-                            : card.previewSource === 'threshold_preview'
-                              ? '🚀 已达标 · 预计附引导语'
-                              : '预计改为（随机预览，点编辑可改）'}
-                        </small>
-                        <div className="pe-card-preview-text">
-                          {card.previewCaption || edit.triggerSummary || '到期时按实时数据自动决定改帖文案'}
+                      {previewShown && (
+                        <div className="pe-card-preview upcoming" title={card.previewCaption || edit.triggerSummary || ''}>
+                          <small className="pe-card-preview-label">
+                            {card.previewSource === 'fixed'
+                              ? '固定改帖文案（严格按此修改）'
+                              : card.previewSource === 'threshold_preview'
+                                ? '🚀 已达标 · 预计附引导语'
+                                : '预计改为（随机预览，点编辑可改）'}
+                          </small>
+                          <div className="pe-card-preview-text">
+                            {card.previewCaption || edit.triggerSummary || '到期时按实时数据自动决定改帖文案'}
+                          </div>
+                          {card.previewZh && (
+                            <div className="pe-card-zh"><span>中文</span>{card.previewZh}</div>
+                          )}
+                          {card.previewThresholdHint && (
+                            <small className="pe-card-hint">{card.previewThresholdHint}</small>
+                          )}
                         </div>
-                        {card.previewZh && (
-                          <div className="pe-card-zh"><span>中文</span>{card.previewZh}</div>
-                        )}
-                        {card.previewThresholdHint && (
-                          <small className="pe-card-hint">{card.previewThresholdHint}</small>
-                        )}
-                      </div>
+                      )}
                     </>
                   )}
 
                   {/* ③ 跳过 / 失败 / 已取消轮次 */}
                   {!isSucceeded && !isPending && (
                     <div className="pe-card-status-body">
-                      {card.previewCaption && (
+                      {card.previewCaption && previewShown && (
                         <div className="pe-card-preview muted-box" title={card.previewCaption}>
                           <div className="pe-card-preview-text">{card.previewCaption}</div>
                         </div>
@@ -680,8 +721,17 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
 
                   {/* 卡片底部快捷按钮 */}
                   <div className="pe-card-actions">
-                    {isSucceeded && diff.needsRecollect && onCollectOne && (
-                      <button type="button" className="pe-card-btn primary" onClick={() => onCollectOne(record.id)}>刷新</button>
+                    {isSucceeded && (rt?.isLatest || diff.needsRecollect) && onCollectOne && (
+                      <button type="button" className="pe-card-btn primary refresh-strong" title="立即重新采集本条帖文的最新互动数据" onClick={() => onCollectOne(record.id)}>🔄 刷新数据</button>
+                    )}
+                    {hasPreviewContent && !allPreviewsOpen && (
+                      <button
+                        type="button"
+                        className={`pe-card-btn ${previewShown ? 'active' : ''}`}
+                        onClick={() => toggleCardPreview(edit.id)}
+                      >
+                        {previewShown ? '收起预览' : '预览'}
+                      </button>
                     )}
                     {status !== 'running' && (
                       <button
@@ -692,16 +742,19 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                         {isEditing ? '收起' : '编辑'}
                       </button>
                     )}
-                    {['scheduled', 'failed', 'canceled', 'skipped'].includes(status) && (
+                    {['scheduled', 'failed', 'canceled', 'skipped'].includes(status) && !triggeredNow && (
                       <button
                         type="button"
                         className="pe-card-btn"
-                        onClick={() => run('post-edits:run-now', { id: edit.id }, '已启动立即改帖')}
+                        onClick={() => {
+                          setTriggeredNowIds(prev => (prev.includes(edit.id) ? prev : [...prev, edit.id]));
+                          run('post-edits:run-now', { id: edit.id }, '已启动立即改帖');
+                        }}
                       >
                         {status === 'failed' ? '重试' : '立即改'}
                       </button>
                     )}
-                    {['scheduled', 'queued'].includes(status) && (
+                    {['scheduled', 'queued'].includes(status) && !triggeredNow && (
                       <button
                         type="button"
                         className="pe-card-btn"

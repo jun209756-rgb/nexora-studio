@@ -35,6 +35,7 @@ const {inCollectRange} = require('./background-collect.cjs');
 const {planBatchPosts, planOwnPostsBatch} = require('./batch-post.cjs');
 const {summarizeBatch, buildReceiptRows, BUCKET_LABELS} = require('./batch-summary.cjs');
 const {createUpdater, verifyAllowedGitHubUrl} = require('./updater.cjs');
+const {classifyLocalMediaPath, importLocalMediaFiles} = require('./local-import.cjs');
 
 const PICKER='https://proproller-5-post-background-picker.pages.dev/';
 const OFFICIAL_DOCS_URL='https://jun209756-rgb.github.io/nexora-studio/';
@@ -1116,6 +1117,40 @@ async function dispatch(method,p){
       const saved=domain.importEntities('posts',listing.files.map(f=>({group,foreign:caption,zh:'',drive:f.url,publishMode:'reels',note:('来自文件夹：'+f.name).slice(0,300)})));
       notify();
       return {count:saved.length,ids:saved.map(x=>x.id),group};
+    }
+    case 'posts:pick-local-files':{
+      const res=await dialog.showOpenDialog(mainWindow,{
+        title:'选择要导入到帖文库的本地图片或视频',
+        properties:['openFile','multiSelections'],
+        filters:[
+          {name:'图片与视频',extensions:['jpg','jpeg','png','webp','gif','mp4','mov','m4v','webm']},
+          {name:'图片文件',extensions:['jpg','jpeg','png','webp','gif']},
+          {name:'视频文件',extensions:['mp4','mov','m4v','webm']},
+        ],
+      });
+      if(res.canceled||!Array.isArray(res.filePaths)||!res.filePaths.length)return {canceled:true,files:[]};
+      const files=[];
+      for(const fp of res.filePaths.slice(0,100)){
+        const info=classifyLocalMediaPath(fp);
+        if(info.ok)files.push({path:info.path,name:info.name,size:info.size,kind:info.kind});
+      }
+      return {canceled:false,files};
+    }
+    case 'posts:import-local-files':{
+      const res=await importLocalMediaFiles({
+        filePaths:Array.isArray(p.filePaths)?p.filePaths:[],
+        domain,
+        media,
+        group:p.group,
+        foreign:p.foreign,
+        zh:p.zh,
+        pinnedComment:p.pinnedComment,
+        mediaRepeatCount:p.mediaRepeatCount,
+        mode:p.mode==='combine'?'combine':'separate',
+        videoPublishMode:p.videoPublishMode==='reels'?'reels':'video',
+      });
+      notify();
+      return res;
     }
     case 'sheet-auto:quick-create':return sheetAutomation.quickCreatePages(p||{});
     case 'sheet-auto:fleet-preview':return operation('fleet-preview',()=>sheetAutomation.previewFleet(p||{}));

@@ -21,7 +21,7 @@ const {
 } = require('../src/main/auto-edit-rules.cjs');
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.90');
+  assert.equal(pkg.version, '8.1.91');
 });
 
 test('V8.1.88 改帖路线支持 10/20/30/50/60 次精准生成与整条路线预览', () => {
