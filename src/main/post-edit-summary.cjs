@@ -147,6 +147,27 @@ function formatIntervalDuration(ms) {
   return mins > 0 ? `${hours} 小时 ${mins} 分` : `${hours} 小时`;
 }
 
+// V8.1.93: 实时按秒推进的易读历时（如「42 秒」「53 分 08 秒」「1 小时 12 分 09 秒」「1 天 2 小时 15 分 33 秒」），
+// 供最新一轮已改帖卡片每秒刷新，直到下一次改帖成功锁定为止。
+function formatLiveElapsedDuration(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return '';
+  const totalSec = Math.max(0, Math.floor(n / 1000));
+  if (totalSec < 60) return `${totalSec} 秒`;
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const secStr = String(secs).padStart(2, '0');
+  if (days > 0) {
+    return `${days} 天 ${hours} 小时 ${mins} 分 ${secStr} 秒`;
+  }
+  if (hours > 0) {
+    return `${hours} 小时 ${mins} 分 ${secStr} 秒`;
+  }
+  return `${mins} 分 ${secStr} 秒`;
+}
+
 function formatIntervalCompact(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return '';
@@ -201,6 +222,7 @@ function computeEditRoundTimeline(record, edits = [], nowMs = null) {
     const endMs = nextEdit ? Date.parse(endAt) : (liveClockMs != null ? Math.max(liveClockMs, Number.isFinite(curCapMs) ? curCapMs : 0) : curCapMs);
     const windowMs = (Number.isFinite(endMs) && Number.isFinite(execMs) && endMs >= execMs) ? (endMs - execMs) : null;
     const windowLabel = windowMs != null ? formatIntervalDuration(windowMs) : '';
+    const windowLiveLabel = windowMs != null ? formatLiveElapsedDuration(windowMs) : '';
 
     const stageDelta = { likes: null, comments: null, shares: null, views: null };
     const cumDeltaToNow = { likes: null, comments: null, shares: null, views: null };
@@ -224,6 +246,7 @@ function computeEditRoundTimeline(record, edits = [], nowMs = null) {
       endAt,
       windowMs,
       windowLabel,
+      windowLiveLabel,
       stageDelta,
       cumDeltaToNow,
       hasStageDelta,
@@ -235,7 +258,7 @@ function computeEditRoundTimeline(record, edits = [], nowMs = null) {
 }
 
 // V8.1.82 / V8.1.89: 汇总单条帖文「首次改前基线 → 当前最新数据」的累计改后增长与逐轮分段增长时间轴，供「改帖总览」页面使用。
-function summarizeRecordEditGrowth(record, edits = []) {
+function summarizeRecordEditGrowth(record, edits = [], nowMs = null) {
   const list = Array.isArray(edits) ? edits.filter(Boolean) : [];
   const succeeded = list
     .filter(e => e.status === 'succeeded')
@@ -274,7 +297,7 @@ function summarizeRecordEditGrowth(record, edits = []) {
     latestSucceeded && Number.isFinite(lastExecMs) && (!Number.isFinite(capturedMs) || capturedMs <= lastExecMs + 2000)
   );
   const hasPositiveGrowth = ['views', 'likes', 'comments', 'shares'].some(k => totalDelta[k] != null && totalDelta[k] > 0);
-  const roundTimeline = computeEditRoundTimeline(record, list);
+  const roundTimeline = computeEditRoundTimeline(record, list, nowMs);
 
   return {
     totalEdits: list.length,
@@ -512,5 +535,6 @@ module.exports = {
   editsForRecord,
   formatDeltaSigned,
   formatIntervalDuration,
+  formatLiveElapsedDuration,
   formatIntervalCompact,
 };

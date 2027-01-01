@@ -19,7 +19,7 @@ const {
 } = require('../src/main/auto-edit-rules.cjs');
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.92');
+  assert.equal(pkg.version, '8.1.93');
 });
 
 test('V8.1.88 静默开关严格隔离：静默采集不影响改帖，静默改帖独立开关控制改帖无头且不影响发帖', async t => {

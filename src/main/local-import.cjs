@@ -52,14 +52,52 @@ async function importLocalMediaFiles({
   mediaRepeatCount = 1,
   mode = 'separate', // 'separate' | 'combine'
   videoPublishMode = 'video', // 'video' | 'reels'
+  fbAiLabel = undefined,
+  whatsappButton = undefined,
+  bgId = '',
 } = {}) {
   const list = Array.isArray(filePaths) ? filePaths.slice(0, MAX_FILES_PER_IMPORT) : [];
-  if (!list.length) throw new Error('请先拖放或选择至少一个本地图片或视频文件。');
-
   const cleanGroup = String(group || '').trim().slice(0, 40);
   const cleanForeign = String(foreign || '');
   const cleanZh = String(zh || '');
   const cleanPinned = String(pinnedComment || '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+  const cleanBgId = String(bgId || '').trim();
+  if (cleanBgId && !/^\d{5,30}$/.test(cleanBgId)) {
+    throw new Error('背景图 ID 格式无效：应为 5–30 位数字。');
+  }
+  const hasFlagPatch = {};
+  if (typeof fbAiLabel === 'boolean') hasFlagPatch.fbAiLabel = fbAiLabel;
+  if (typeof whatsappButton === 'boolean') hasFlagPatch.whatsappButton = whatsappButton;
+
+  // 支持无媒体文件但填了「背景图 ID + 引导语」直接创建彩帖（3 彩帖）
+  if (!list.length) {
+    if (cleanBgId && cleanForeign.trim()) {
+      const createdBg = domain.importEntities('posts', [{
+        group: cleanGroup,
+        foreign: cleanForeign,
+        zh: cleanZh,
+        pinnedComment: cleanPinned,
+        bgId: cleanBgId,
+        publishMode: 'bg_text',
+        publishModeSource: 'manual',
+        mediaRepeatCount: 1,
+        ...hasFlagPatch,
+        note: `本地彩帖（背景 ${cleanBgId}）`,
+      }]);
+      return {
+        count: createdBg.length,
+        ids: createdBg.map(x => x.id),
+        posts: createdBg,
+        group: cleanGroup,
+        imageCount: 0,
+        videoCount: 0,
+        bgId: cleanBgId,
+        skipped: [],
+      };
+    }
+    throw new Error('请先拖放或选择至少一个本地图片或视频文件。');
+  }
+
   const repeatNum = Math.min(10, Math.max(1, Math.trunc(Number(mediaRepeatCount) || 1)));
   const vidMode = videoPublishMode === 'reels' ? 'reels' : 'video';
 
@@ -103,6 +141,7 @@ async function importLocalMediaFiles({
   }
 
   const rowsToCreate = [];
+  const imgPublishMode = cleanBgId ? 'local_composite' : (cleanForeign.trim() ? 'text_image' : 'image');
   if (mode === 'combine' && savedImages.length > 0) {
     const first = savedImages[0];
     const names = savedImages.map(x => x.name).join('、');
@@ -111,15 +150,17 @@ async function importLocalMediaFiles({
       foreign: cleanForeign,
       zh: cleanZh,
       pinnedComment: cleanPinned,
-      publishMode: cleanForeign.trim() ? 'text_image' : 'image',
+      ...(cleanBgId ? { bgId: cleanBgId, publishModeSource: 'manual' } : {}),
+      publishMode: imgPublishMode,
       mediaId: first.id,
       mediaIds: savedImages.map(x => x.id),
       mediaMime: first.mime,
       mediaMimes: savedImages.map(x => x.mime),
       thumbMedia: first.thumbId || first.id,
       thumbSource: first.id,
-      mediaRepeatCount: repeatNum,
-      note: (`本地导入（${savedImages.length} 图）：` + names).slice(0, 300),
+      mediaRepeatCount: cleanBgId ? 1 : repeatNum,
+      ...hasFlagPatch,
+      note: (`本地导入（${savedImages.length} 图${cleanBgId ? ` · 背景 ${cleanBgId}` : ''}）：` + names).slice(0, 300),
     });
   } else {
     for (const img of savedImages) {
@@ -128,15 +169,17 @@ async function importLocalMediaFiles({
         foreign: cleanForeign,
         zh: cleanZh,
         pinnedComment: cleanPinned,
-        publishMode: cleanForeign.trim() ? 'text_image' : 'image',
+        ...(cleanBgId ? { bgId: cleanBgId, publishModeSource: 'manual' } : {}),
+        publishMode: imgPublishMode,
         mediaId: img.id,
         mediaIds: [img.id],
         mediaMime: img.mime,
         mediaMimes: [img.mime],
         thumbMedia: img.thumbId || img.id,
         thumbSource: img.id,
-        mediaRepeatCount: repeatNum,
-        note: ('本地导入：' + img.name).slice(0, 300),
+        mediaRepeatCount: cleanBgId ? 1 : repeatNum,
+        ...hasFlagPatch,
+        note: (`本地导入${cleanBgId ? `（背景 ${cleanBgId}）` : ''}：` + img.name).slice(0, 300),
       });
     }
   }
@@ -155,6 +198,7 @@ async function importLocalMediaFiles({
       thumbMedia: vid.thumbId || '',
       thumbSource: vid.thumbId ? vid.id : '',
       mediaRepeatCount: 1,
+      ...hasFlagPatch,
       note: ('本地导入视频：' + vid.name).slice(0, 300),
     });
   }
@@ -168,9 +212,11 @@ async function importLocalMediaFiles({
   return {
     count: created.length,
     ids: created.map(x => x.id),
+    posts: created,
     group: cleanGroup,
     imageCount: savedImages.length,
     videoCount: savedVideos.length,
+    bgId: cleanBgId,
     skipped,
   };
 }

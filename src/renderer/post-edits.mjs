@@ -9,5 +9,6 @@ export const {
   editsForRecord,
   formatDeltaSigned,
   formatIntervalDuration,
+  formatLiveElapsedDuration,
   formatIntervalCompact,
 } = summary;

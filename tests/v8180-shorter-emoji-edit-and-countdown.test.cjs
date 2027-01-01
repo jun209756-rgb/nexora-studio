@@ -13,7 +13,7 @@ const {
 } = require('../src/main/browser-post-actions.cjs');
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.92');
+  assert.equal(pkg.version, '8.1.93');
 });
 
 test('V8.1.88 长文案改短为纯表情（✝️✝️）不依赖 fill() 且通过真实键击激活灰色保存按钮', async () => {

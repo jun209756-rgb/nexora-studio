@@ -38,7 +38,7 @@ const INLINE_COUNTDOWN_PRESETS = [
   { minutes: 240, label: '4小时后' },
 ];
 
-function QuickCountdownPicker({ activeMinutes, onPick, compact = false }) {
+export function QuickCountdownPicker({ activeMinutes, onPick, compact = false }) {
   const [customVal, setCustomVal] = useState('45');
   const [customUnit, setCustomUnit] = useState('m'); // 'm' | 'h' | 'd'
   const presets = compact ? INLINE_COUNTDOWN_PRESETS : QUICK_COUNTDOWN_PRESETS;
@@ -648,7 +648,13 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
                       <div className="pe-card-range">
                         <small className="muted">
                           本轮改前 → {rt ? rt.endLabel : '当前最新'}
-                          {rt?.windowLabel ? `（历时 ${rt.windowLabel}）` : ''}
+                          {rt?.windowLabel ? (
+                            rt.isLatest && rt.windowLiveLabel ? (
+                              <>（历时 <span className="pe-live-elapsed">{rt.windowLiveLabel}</span>）</>
+                            ) : (
+                              `（历时 ${rt.windowLabel}）`
+                            )
+                          ) : ''}
                         </small>
                       </div>
                       <div className="pe-card-deltas">

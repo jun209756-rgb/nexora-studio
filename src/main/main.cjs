@@ -1148,7 +1148,11 @@ async function dispatch(method,p){
         mediaRepeatCount:p.mediaRepeatCount,
         mode:p.mode==='combine'?'combine':'separate',
         videoPublishMode:p.videoPublishMode==='reels'?'reels':'video',
+        fbAiLabel:p.fbAiLabel!==undefined?Boolean(p.fbAiLabel):undefined,
+        whatsappButton:p.whatsappButton!==undefined?Boolean(p.whatsappButton):undefined,
+        bgId:p.bgId||'',
       });
+      if(res?.bgId)schedulePostBackgrounds([res.bgId]);
       notify();
       return res;
     }

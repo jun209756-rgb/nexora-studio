@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useMuse, SectionHead, Button, Card, Empty, Media, PostThumb, Avatar, Badge, Status, Icon, IconButton, Field, Note, Table, Selection, Modal, postTitle, imageFor, TaskProgress, humanStatus, mediaURL, requiresLinkCheck, hasMaterial, hasCachedMedia, hasCachedThumb, identityLabel, DateTimePicker, DatePicker, DateRangePresets, JobCountdown, PostPreview, publishModeLabel, resolvePublishModeForView, isBackgroundMode, isLegacyCompositePost, postDisplayThumb, groupsForKind, groupCountsForKind, SmartGroupSelect, SmartPageSelect, SmartSelect } from './ui.jsx';
+import { useMuse, SectionHead, Button, Card, Empty, Media, PostThumb, Avatar, Badge, Status, Icon, IconButton, Field, Note, Table, Selection, Modal, postTitle, imageFor, TaskProgress, humanStatus, mediaURL, safeRemote, requiresLinkCheck, hasMaterial, hasCachedMedia, hasCachedThumb, identityLabel, DateTimePicker, DatePicker, DateRangePresets, JobCountdown, PostPreview, publishModeLabel, resolvePublishModeForView, isBackgroundMode, isLegacyCompositePost, postDisplayThumb, groupsForKind, groupCountsForKind, SmartGroupSelect, SmartPageSelect, SmartSelect } from './ui.jsx';
 import { zonedInput, zonedISO, displayDate, displayDateTime, zonedDate, expandSchedule, deriveJobCountdown, expectedStartMs } from './time.mjs';
 import { runNowPlan, startPlan, cleanupPlan, cleanupSelectedPlan, archivePlan, rowActions, summarizeStartResult, ROW_DELETABLE_STATUSES } from './counts.mjs';
 import { resolveBoundAccounts, isCurrentPageIdentity, positionStatus, matchGroup, activeIdentityAvatarEntity } from './binding.mjs';
+import { QuickCountdownPicker } from './PostEditModal.jsx';
+import { formatOffsetLabel } from './auto-edit-rules.mjs';
 
 // Avatar load failures are reported once per entity+URL to the persisted
 // diagnostics log (the same channel the error terminal reads), so a broken
@@ -143,6 +145,7 @@ function PostRepeatStepper({post,onChange,compact=false}){
 
 function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
   const {state,call,perform,notify}=useMuse();
+  const tz=state.settings?.timezone||'Europe/Athens';
   const postGroups=groupsForKind(state,'posts');
   const postGroupCounts=groupCountsForKind(state,'posts');
   const [files,setFiles]=useState(()=>initialFiles);
@@ -153,8 +156,87 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
   const [zh,setZh]=useState('');
   const [pinnedComment,setPinnedComment]=useState('');
   const [mediaRepeatCount,setMediaRepeatCount]=useState(1);
+
+  // V8.1.93: AI 标签 / WhatsApp 按钮开关 + 背景图 ID 可视化选择器 + 仅导入分组 / 选择专页直接发布（立即 / 倒计时 / 定时）
+  const [fbAiLabel,setFbAiLabel]=useState(()=>state.settings?.defaultFbAiLabel===true);
+  const [whatsappButton,setWhatsappButton]=useState(()=>state.settings?.defaultWhatsappButton===true);
+  const [bgId,setBgId]=useState('');
+  const [bgPickerOpen,setBgPickerOpen]=useState(false);
+  const [bgTab,setBgTab]=useState(()=>state.backgrounds.length>0?'saved':'catalog'); // 'saved' | 'catalog'
+  const [bgQuery,setBgQuery]=useState('');
+  const [bgOffset,setBgOffset]=useState(0);
+  const [bgCatalog,setBgCatalog]=useState({items:[],total:0});
+  const [bgLoading,setBgLoading]=useState(false);
+  const [bgResolving,setBgResolving]=useState(false);
+  const [pickedBgMeta,setPickedBgMeta]=useState(null);
+
+  const [actionMode,setActionMode]=useState('import'); // 'import' | 'publish'
+  const pageManualRef=useRef(false);
+  const [pageId,setPageId]=useState(()=>resolveDefaultPageForGroup(defaultGroup,state)||state.pages[0]?.id||'');
+  const [targets,setTargets]=useState(['@page']);
+  const [publishTiming,setPublishTiming]=useState('now'); // 'now' | 'scheduled'
+  const [scheduledAt,setScheduledAt]=useState('');
+  const [countdownMinutes,setCountdownMinutes]=useState(null);
+  const [accountId,setAccountId]=useState('');
+  const [publishInterval,setPublishInterval]=useState(()=>Number(state.settings?.defaultPageIntervalMinutes??15));
+
   const imageFiles=files.filter(f=>f.kind==='image');
   const videoFiles=files.filter(f=>f.kind==='video');
+  const cleanBgId=String(bgId||'').trim();
+  const canUseBg=videoFiles.length===0;
+
+  // 切换分组时，若用户未手动改过发布专页，自动联动分组默认专页
+  useEffect(()=>{
+    if(pageManualRef.current)return;
+    const matched=resolveDefaultPageForGroup(group,state);
+    if(matched)setPageId(matched);
+  },[group,state]);
+
+  // 切换专页时重置已选小组目标与指定账号（保留专页主页）
+  useEffect(()=>{
+    setTargets(['@page']);
+    setAccountId('');
+  },[pageId]);
+
+  // 展开背景图选图面板且处于「全部背景目录」时按关键词分页读取目录
+  useEffect(()=>{
+    if(!bgPickerOpen||bgTab!=='catalog')return undefined;
+    let alive=true;
+    setBgLoading(true);
+    const timer=setTimeout(()=>{
+      call('background:catalog',{query:bgQuery,offset:bgOffset,limit:24})
+        .then(r=>{if(alive)setBgCatalog(Array.isArray(r)?{items:r,total:r.length}:r||{items:[],total:0});})
+        .catch(()=>{})
+        .finally(()=>{if(alive)setBgLoading(false);});
+    },160);
+    return()=>{alive=false;clearTimeout(timer);};
+  },[bgPickerOpen,bgTab,bgQuery,bgOffset,call]);
+
+  const savedBgMatch=useMemo(()=>cleanBgId?(state.backgrounds||[]).find(b=>String(b.id)===cleanBgId)||null:null,[state.backgrounds,cleanBgId]);
+  const selectedBg=savedBgMatch||(pickedBgMeta&&String(pickedBgMeta.id)===cleanBgId?pickedBgMeta:null);
+  const filteredSavedBgs=useMemo(()=>{
+    const q=bgQuery.trim().toLowerCase();
+    return (state.backgrounds||[]).filter(b=>!q||`${b.id} ${b.name||''} ${b.category||''}`.toLowerCase().includes(q));
+  },[state.backgrounds,bgQuery]);
+  const visibleBgItems=bgTab==='saved'?filteredSavedBgs:(bgCatalog.items||bgCatalog.backgrounds||[]);
+
+  const pageBoundGroups=useMemo(()=>{
+    if(!pageId)return [];
+    const poolGroupIds=new Set((state.pools||[]).filter(r=>String(r.page)===String(pageId)&&r.enabled!==false).map(r=>String(r.group)));
+    return (state.groups||[]).filter(g=>poolGroupIds.has(String(g.id)));
+  },[state.pools,state.groups,pageId]);
+
+  const boundAccounts=useMemo(()=>{
+    if(!pageId)return [];
+    return resolveBoundAccounts(pageId,state.bindings,state.accounts);
+  },[pageId,state.bindings,state.accounts]);
+
+  const plannedPostCount=useMemo(()=>{
+    if(files.length===0)return (cleanBgId&&foreign.trim())?1:0;
+    const imgPosts=imageFiles.length?(mode==='combine'&&imageFiles.length>1?1:imageFiles.length):0;
+    return imgPosts+videoFiles.length;
+  },[files.length,imageFiles.length,videoFiles.length,mode,cleanBgId,foreign]);
+  const totalJobsToCreate=actionMode==='publish'?plannedPostCount*Math.max(1,targets.length):0;
 
   async function pickMoreFiles(){
     try{
@@ -169,36 +251,127 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
   async function quickCreateGroup(name){
     await perform('groups:manage',{kind:'posts',action:'add',name},`已新建帖文分组“${name}”`);
   }
+  async function selectBackgroundCard(bg){
+    if(!bg?.id)return;
+    const idStr=String(bg.id).trim();
+    setBgId(idStr);
+    setPickedBgMeta(bg);
+    notify(`已填入背景图 ID：${idStr}`);
+    if(!bg.mediaId){
+      call('background:resolve',{id:idStr}).then(resolved=>{
+        if(resolved?.id)setPickedBgMeta(resolved);
+      }).catch(()=>{});
+    }
+  }
+  async function lookupTypedBackground(){
+    if(!cleanBgId)return;
+    setBgResolving(true);
+    try{
+      const resolved=await perform('background:resolve',{id:cleanBgId},'已显示对应背景图预览');
+      if(resolved?.id)setPickedBgMeta(resolved);
+    }catch(e){
+      notify(e.message||'未找到该背景图 ID','error');
+    }finally{
+      setBgResolving(false);
+    }
+  }
   async function submitImport(){
-    if(!files.length)throw Error('请先添加至少一个图片或视频文件。');
+    const isPureBgText=files.length===0&&Boolean(cleanBgId&&foreign.trim());
+    if(!files.length&&!isPureBgText){
+      throw Error('请先添加至少一个图片或视频文件（或填入引导语 + 背景图 ID 创建彩帖）。');
+    }
+    if(actionMode==='publish'){
+      if(!pageId)throw Error('请先选择要直接发布的 Facebook 专页。');
+      if(!targets.length)throw Error('请至少选择一个发布位置（专页主页或绑定小组）。');
+      if(!boundAccounts.length)throw Error('所选专页尚未绑定可用账号，请先在「专页与账号绑定」中为该专页绑定账号。');
+      if(publishTiming==='scheduled'&&!scheduledAt)throw Error('请选择定时发布时间或点击快捷倒计时按钮。');
+    }
     const r=await perform('posts:import-local-files',{
       filePaths:files.map(f=>f.path),
       group,
       foreign,
       zh,
       pinnedComment,
-      mediaRepeatCount:imageFiles.length?mediaRepeatCount:1,
+      mediaRepeatCount:imageFiles.length&&!cleanBgId?mediaRepeatCount:1,
       mode:imageFiles.length>1?mode:'separate',
       videoPublishMode,
+      fbAiLabel,
+      whatsappButton,
+      bgId:canUseBg?cleanBgId:'',
     });
+    const createdIds=Array.isArray(r?.ids)?r.ids:[];
+    const createdPosts=Array.isArray(r?.posts)?r.posts:[];
     const skipText=r?.skipped?.length?`（另有 ${r.skipped.length} 个不支持或异常文件已跳过）`:'';
-    notify(`已从本地导入 ${r?.count||0} 条帖文${group?`至分组「${group}」`:''}${skipText}，素材与缩略图已就绪，可直接排帖！`);
+
+    if(actionMode!=='publish'){
+      notify(`已导入 ${r?.count||createdIds.length} 条帖文${group?`至分组「${group}」`:''}${skipText}，素材与配置已就绪！`);
+      onClose();
+      return;
+    }
+
+    // 导入并直接选择专页发布：若为 5 合成图先自动生成合成图
+    for(const post of createdPosts){
+      if(post?.publishMode==='local_composite'&&!post.compositeMedia){
+        notify('正在按所选背景图自动生成合成图…');
+        await perform('media:generate-composite',{postId:post.id},'');
+      }
+    }
+    const chosenAccounts=accountId?[accountId]:boundAccounts.map(a=>a.id);
+    const entries=[];
+    for(const pid of createdIds){
+      for(const target of targets){
+        entries.push({post:pid,page:pageId,target,accounts:chosenAccounts});
+      }
+    }
+    const safeInterval=Math.max(0,Math.min(1440,Math.round(Number(publishInterval)||0)));
+    const startISO=publishTiming==='now'?new Date().toISOString():scheduledAt;
+    const createdJobs=await perform('jobs:create',{
+      entries,
+      startAt:startISO,
+      intervalMinutes:safeInterval,
+      mode:'automatic',
+      draft:false,
+      randomizeTimes:entries.length>1&&publishTiming!=='now',
+      colorBgPublishMethod:'color-bg-direct',
+    });
+    if(group&&pageId&&state.settings?.groupPageBindings?.[group]!==pageId){
+      call('settings:save',{patch:{groupPageBindings:{...(state.settings?.groupPageBindings||{}),[group]:pageId}}}).catch(()=>{});
+    }
+    const jobIds=Array.isArray(createdJobs)?createdJobs.map(j=>j.id).filter(Boolean):[];
+    if(publishTiming==='now'&&jobIds.length){
+      await perform('jobs:run-now',{ids:jobIds,intervalMinutes:safeInterval});
+      notify(`已导入 ${createdIds.length} 条帖文并立即启动发布（共 ${jobIds.length} 条任务）${skipText}！`);
+    }else{
+      const timeLabel=countdownMinutes?`${formatOffsetLabel(countdownMinutes)}（${displayDateTime(startISO,tz)}）`:displayDateTime(startISO,tz);
+      notify(`已导入 ${createdIds.length} 条帖文并安排定时发布：${timeLabel}（共 ${jobIds.length} 条任务）${skipText}！`);
+    }
     onClose();
   }
+
+  const canSubmit=plannedPostCount>0&&(actionMode==='import'||(Boolean(pageId)&&targets.length>0&&(publishTiming==='now'||Boolean(scheduledAt))));
+  const submitText=plannedPostCount<=0
+    ?'请先添加文件或彩帖内容'
+    :actionMode==='import'
+      ?`导入到分组（${plannedPostCount} 条）`
+      :publishTiming==='now'
+        ?`导入并立即发布（${totalJobsToCreate} 条）`
+        :`导入并定时发布（${totalJobsToCreate} 条）`;
+
   return <Modal
-    title={`本地文件导入帖文库（已选 ${files.length} 个文件）`}
-    description="直接拖放或选择电脑里的图片 / 视频，自动缓存并生成缩略图入库，支持指定分组、单帖重复上传次数（如 1 图传 2 次并排展示）和置顶留言。"
+    title={`本地文件导入与快速发布（已选 ${files.length} 个文件${cleanBgId?' · 含背景图':''}）`}
+    description="支持本地图片 / 视频导入到分组或直接选择专页发布；可一键配置 AI 标签、WhatsApp 按钮、可视化背景图 ID、置顶留言，以及立即 / 倒计时 / 定时发布。"
     wide
     onClose={onClose}
     onSubmit={submitImport}
-    submitLabel={files.length?`立即导入 ${files.length} 个文件`:'请先添加文件'}
+    submitLabel={submitText}
     submitVariant="primary"
-    submitDisabled={!files.length}
+    submitDisabled={!canSubmit}
   >
-    <div className="stack" style={{gap:12}}>
+    <div className="stack" style={{gap:13}}>
       <div className="row wrap" style={{gap:10,alignItems:'center'}}>
         <Badge tone="blue">图片 {imageFiles.length} 个</Badge>
         <Badge tone="purple">视频 {videoFiles.length} 个</Badge>
+        {cleanBgId&&<Badge tone="green">🎨 背景图 ID：{cleanBgId}</Badge>}
         <span className="spacer"/>
         <Button icon="plus" variant="small" onClick={pickMoreFiles}>选择 / 追加本地文件</Button>
         {files.length>0&&<Button variant="small ghost" onClick={()=>setFiles([])}>清空列表</Button>}
@@ -212,19 +385,34 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
             <IconButton icon="trash" label={`移除 ${f.name}`} onClick={()=>setFiles(prev=>prev.filter(x=>x.path!==f.path))}/>
           </div>)}
         </div>
-        :<Note>尚未选择文件：请点上方「选择 / 追加本地文件」，或直接把电脑里的图片 / 视频拖放到帖文库窗口内。</Note>}
+        :<Note>尚未选择媒体文件：请点上方「选择 / 追加本地文件」添加图片/视频，或直接选择下方「背景图 ID」并填写正文以创建彩帖。</Note>}
+
+      {/* AI 标签 & WhatsApp 按钮独立开关 */}
+      <div className="lib-local-toggles">
+        <label className={`lib-toggle-pill ${fbAiLabel?'on':''}`}>
+          <input type="checkbox" checked={fbAiLabel} onChange={e=>setFbAiLabel(e.target.checked)}/>
+          <span className="lib-toggle-dot"/>
+          <span><strong>✨ 开启 AI 标签</strong><small>发布时自动勾选 Facebook「标记你的内容」</small></span>
+        </label>
+        <label className={`lib-toggle-pill wa ${whatsappButton?'on':''}`}>
+          <input type="checkbox" checked={whatsappButton} onChange={e=>setWhatsappButton(e.target.checked)}/>
+          <span className="lib-toggle-dot"/>
+          <span><strong>💬 开启 WhatsApp 按钮</strong><small>专页主页发布自动添加，小组帖自动忽略</small></span>
+        </label>
+      </div>
+
       <div className="form-grid">
         <Field label="导入到帖文分组（可选）" hint="自动沿用当前筛选分组，也可新建或切换到其他分组。">
           <SmartGroupSelect value={group} onChange={setGroup} groups={postGroups} counts={postGroupCounts} includeAll={false} variant="field" ariaLabel="本地导入指定分组" onQuickCreate={quickCreateGroup}/>
         </Field>
-        {imageFiles.length>0&&<Field label="单帖图片上传次数（1–10 次）" hint="设为 2 即一条帖文把同一张图上传 2 次（双图并排效果）。">
+        {imageFiles.length>0&&<Field label="单帖图片上传次数（1–10 次）" hint={cleanBgId?'已选用背景图 ID 时将生成单张合成图；清除背景图 ID 可恢复同图多传。':'设为 2 即一条帖文把同一张图上传 2 次（双图并排效果）。'}>
           <div className="row wrap" style={{gap:8,alignItems:'center'}}>
             <div className="target-qty-stepper">
-              <button type="button" className="target-qty-btn" disabled={mediaRepeatCount<=1} onClick={()=>setMediaRepeatCount(v=>Math.max(1,v-1))}>−</button>
-              <input type="number" className="target-qty-input" min="1" max="10" step="1" aria-label="本地导入图片上传次数" value={mediaRepeatCount} onChange={e=>setMediaRepeatCount(Math.min(10,Math.max(1,Math.trunc(Number(e.target.value)||1))))}/>
-              <button type="button" className="target-qty-btn" disabled={mediaRepeatCount>=10} onClick={()=>setMediaRepeatCount(v=>Math.min(10,v+1))}>+</button>
+              <button type="button" className="target-qty-btn" disabled={Boolean(cleanBgId)||mediaRepeatCount<=1} onClick={()=>setMediaRepeatCount(v=>Math.max(1,v-1))}>−</button>
+              <input type="number" className="target-qty-input" min="1" max="10" step="1" disabled={Boolean(cleanBgId)} aria-label="本地导入图片上传次数" value={cleanBgId?1:mediaRepeatCount} onChange={e=>setMediaRepeatCount(Math.min(10,Math.max(1,Math.trunc(Number(e.target.value)||1))))}/>
+              <button type="button" className="target-qty-btn" disabled={Boolean(cleanBgId)||mediaRepeatCount>=10} onClick={()=>setMediaRepeatCount(v=>Math.min(10,v+1))}>+</button>
             </div>
-            <small className="muted">同图单帖上传 {mediaRepeatCount} 次</small>
+            <small className="muted">{cleanBgId?'合成图模式（1 张）':`同图单帖上传 ${mediaRepeatCount} 次`}</small>
           </div>
         </Field>}
         {imageFiles.length>1&&<Field className="span2" label="多张图片导入方式">
@@ -239,10 +427,253 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
             <button type="button" className={videoPublishMode==='reels'?'active':''} onClick={()=>setVideoPublishMode('reels')}>6 Reels 短视频</button>
           </div>
         </Field>}
+
+        {/* 背景图 ID + 点按钮直观选图自动填入 ID */}
+        {canUseBg&&<Field className="span2" label="背景图 ID（可选 · 点按钮直接看图选背景并自动填入 ID）" hint={imageFiles.length>0?'选填背景图 ID 后，软件会自动按「5 合成图」把背景图＋文案＋本地图片合成为一张发布；留空则按普通图文帖发布。':'选填背景图 ID 并填写正文，可不选媒体文件直接创建/发布「3 彩帖」。'}>
+          <div className="row wrap" style={{gap:8,alignItems:'center'}}>
+            <input
+              style={{flex:'1 1 190px'}}
+              value={bgId}
+              onChange={e=>setBgId(e.target.value.replace(/[^\d]/g,''))}
+              placeholder="点击右侧「选择背景图」看图填入，或手动粘贴数字 ID"
+              aria-label="背景图 ID"
+            />
+            <Button variant={bgPickerOpen?'primary':'small'} icon="image" onClick={()=>setBgPickerOpen(v=>!v)}>
+              {bgPickerOpen?'收起背景图库':'🎨 选择背景图 / 填入 ID'}
+            </Button>
+            <Button variant="small" icon="eye" disabled={!cleanBgId||bgResolving} onClick={lookupTypedBackground}>
+              {bgResolving?'读取中…':'显示背景图'}
+            </Button>
+            {cleanBgId&&<Button variant="small ghost" onClick={()=>{setBgId('');setPickedBgMeta(null);}}>清除</Button>}
+          </div>
+
+          {cleanBgId&&(
+            <div className="lib-bg-preview-bar">
+              <Media
+                id={selectedBg?.mediaId||''}
+                src={!selectedBg?.mediaId?safeRemote(selectedBg?.previewUrl||selectedBg?.url||selectedBg?.image||selectedBg?.thumbnail):''}
+                className="lib-bg-preview-thumb"
+              />
+              <div className="lib-bg-preview-meta">
+                <div className="row wrap" style={{gap:6,alignItems:'center'}}>
+                  <strong>{selectedBg?.name||'已选背景图样式'}</strong>
+                  <Badge tone="green">ID: {cleanBgId}</Badge>
+                  <Badge tone="blue">{imageFiles.length>0?'5 合成图（背景+文案+图片）':'3 彩帖（背景+文案）'}</Badge>
+                </div>
+                <small className="muted">
+                  {selectedBg
+                    ?'上方即为当前所选背景图效果；可点「选择背景图」随时更换，或点「清除」恢复普通图文发布。'
+                    :'已填写背景图 ID；点击「显示背景图」即可读取并展示该 ID 对应的背景图案。'}
+                </small>
+              </div>
+            </div>
+          )}
+
+          {bgPickerOpen&&(
+            <div className="lib-bg-picker-panel">
+              <div className="row wrap" style={{gap:8,alignItems:'center'}}>
+                <div className="segmented">
+                  <button type="button" className={bgTab==='saved'?'active':''} onClick={()=>{setBgTab('saved');setBgOffset(0);}}>
+                    ⭐ 我的背景（{state.backgrounds.length}）
+                  </button>
+                  <button type="button" className={bgTab==='catalog'?'active':''} onClick={()=>{setBgTab('catalog');setBgOffset(0);}}>
+                    🌐 全部背景目录（{bgCatalog.total||'1,100+'}）
+                  </button>
+                </div>
+                <input
+                  style={{flex:'1 1 180px',minWidth:140}}
+                  value={bgQuery}
+                  onChange={e=>{setBgQuery(e.target.value);setBgOffset(0);}}
+                  placeholder="搜索背景名称或 ID…"
+                  aria-label="搜索背景图"
+                />
+              </div>
+              {visibleBgItems.length>0?(
+                <div className="lib-bg-grid">
+                  {visibleBgItems.map(bg=>{
+                    const isPicked=cleanBgId===String(bg.id);
+                    return <div key={bg.id} className={`lib-bg-card ${isPicked?'selected':''}`} onClick={()=>selectBackgroundCard(bg)}>
+                      <Media
+                        id={bg.mediaId||''}
+                        src={!bg.mediaId?safeRemote(bg.previewUrl||bg.url||bg.image||bg.thumbnail):''}
+                        className="lib-bg-card-img"
+                      />
+                      <div className="lib-bg-card-foot">
+                        <strong className="clamp1" title={bg.name||bg.id}>{bg.name||'背景图案'}</strong>
+                        <code>{bg.id}</code>
+                        <button
+                          type="button"
+                          className={`lib-bg-pick-btn ${isPicked?'picked':''}`}
+                          onClick={e=>{e.stopPropagation();selectBackgroundCard(bg);}}
+                        >
+                          {isPicked?'✓ 已填入 ID':'填入背景图 ID'}
+                        </button>
+                      </div>
+                    </div>;
+                  })}
+                </div>
+              ):(
+                <div className="lib-bg-empty">
+                  <small className="muted">
+                    {bgLoading
+                      ?'正在加载背景图目录…'
+                      :(bgTab==='saved'?'「我的背景」里还没有匹配图案，点左侧「全部背景目录」即可浏览全部 1,100+ 背景图并一键填入 ID。':'未找到匹配的背景图，请更换关键词。')}
+                  </small>
+                </div>
+              )}
+              {bgTab==='catalog'&&(bgCatalog.total||0)>24&&(
+                <div className="row" style={{gap:8,alignItems:'center'}}>
+                  <small className="muted">共 {bgCatalog.total} 个图案 · 第 {Math.floor(bgOffset/24)+1} 页</small>
+                  <span className="spacer"/>
+                  <Button variant="small" disabled={bgOffset===0||bgLoading} onClick={()=>setBgOffset(Math.max(0,bgOffset-24))}>上一页</Button>
+                  <Button variant="small" disabled={bgLoading||bgOffset+24>=(bgCatalog.total||0)} onClick={()=>setBgOffset(bgOffset+24)}>下一页</Button>
+                </div>
+              )}
+            </div>
+          )}
+        </Field>}
+
         <Field className="span2" label="统一引导语 / 发布正文（可选）"><textarea rows={3} value={foreign} onChange={e=>setForeign(e.target.value)} placeholder="留空表示纯素材帖；填写则所有导入帖文带上该正文…"/></Field>
         <Field label="中文备注参考（可选，不发布）"><input value={zh} onChange={e=>setZh(e.target.value)} placeholder="方便自己在软件内识别"/></Field>
-        <Field label="自动置顶留言（可选）"><input value={pinnedComment} onChange={e=>setPinnedComment(e.target.value)} placeholder="填写后发完帖自动留评并置顶"/></Field>
+        <Field label="自动置顶留言（可选）" hint="填写后发完帖自动通过手机端模拟留评并置顶"><textarea rows={2} value={pinnedComment} onChange={e=>setPinnedComment(e.target.value)} placeholder="填写后发完帖自动留评并置顶（支持多行与导流链接）"/></Field>
       </div>
+
+      {/* 处理方式：仅导入到帖文分组 vs 导入并选择专页直接发布（立即 / 倒计时 / 定时，复刻截图 2 设计） */}
+      <div className="lib-action-mode-bar">
+        <strong style={{fontSize:13}}>处理方式</strong>
+        <div className="segmented">
+          <button type="button" className={actionMode==='import'?'active':''} onClick={()=>setActionMode('import')}>
+            📥 仅导入到帖文分组
+          </button>
+          <button type="button" className={actionMode==='publish'?'active':''} onClick={()=>setActionMode('publish')}>
+            🚀 导入并选择专页直接发布（立即 / 倒计时 / 定时）
+          </button>
+        </div>
+      </div>
+
+      {actionMode==='publish'&&(
+        <div className="lib-direct-publish-box">
+          <div className="form-grid">
+            <Field label="选择发布专页" hint="自动匹配当前分组默认专页，支持头像搜索切换。">
+              <SmartPageSelect
+                pages={state.pages||[]}
+                value={pageId}
+                onChange={v=>{pageManualRef.current=true;setPageId(v);}}
+                includeAll={false}
+                variant="field"
+                ariaLabel="选择直接发布的专页"
+              />
+            </Field>
+            <Field label="发布位置（可多选）" hint="默认发到专页主页；也可同时勾选该专页绑定的小组。">
+              <div className="lib-target-chips">
+                <label className={`lib-target-chip ${targets.includes('@page')?'on':''}`}>
+                  <input
+                    type="checkbox"
+                    checked={targets.includes('@page')}
+                    onChange={()=>setTargets(prev=>toggleList(prev,'@page'))}
+                  />
+                  <span>专页主页</span>
+                </label>
+                {pageBoundGroups.map(g=>(
+                  <label key={g.id} className={`lib-target-chip ${targets.includes(g.id)?'on':''}`}>
+                    <input
+                      type="checkbox"
+                      checked={targets.includes(g.id)}
+                      onChange={()=>setTargets(prev=>toggleList(prev,g.id))}
+                    />
+                    <span>{g.name||g.id}</span>
+                  </label>
+                ))}
+                {pageBoundGroups.length>0&&(
+                  <button
+                    type="button"
+                    className="sa-link-btn"
+                    onClick={()=>{
+                      const allIds=['@page',...pageBoundGroups.map(g=>g.id)];
+                      setTargets(targets.length===allIds.length?['@page']:allIds);
+                    }}
+                  >
+                    {targets.length===pageBoundGroups.length+1?'仅选专页主页':`全选（含 ${pageBoundGroups.length} 个小组）`}
+                  </button>
+                )}
+              </div>
+            </Field>
+          </div>
+
+          {/* 发布时机：完全参考改帖弹窗的两栏卡片（立即发布 vs 定时发布：快速倒计时 / 自定义倒计时 / 精确时间） */}
+          <div className="pe-timing-box">
+            <strong>发布时机</strong>
+            <div className="bp-timemodes pe-timemodes">
+              <label className={`bp-timemode ${publishTiming==='now'?'on':''}`}>
+                <input type="radio" name="lib-pub-mode" checked={publishTiming==='now'} onChange={()=>setPublishTiming('now')}/>
+                <span>
+                  <strong>立即发布</strong>
+                  <small className="muted">点击确定后立刻导入并打开账号浏览器发布，发完自动关闭窗口。</small>
+                </span>
+              </label>
+              <div className={`bp-timemode pe-sched-card ${publishTiming==='scheduled'?'on':''}`}>
+                <label className="pe-sched-head">
+                  <input type="radio" name="lib-pub-mode" checked={publishTiming==='scheduled'} onChange={()=>setPublishTiming('scheduled')}/>
+                  <strong>定时发布（快速倒计时 / 指定日期时间）</strong>
+                </label>
+                <div className="pe-sched-body">
+                  <QuickCountdownPicker
+                    activeMinutes={publishTiming==='scheduled'?countdownMinutes:null}
+                    onPick={(iso,mins)=>{
+                      setScheduledAt(iso);
+                      setCountdownMinutes(mins);
+                      setPublishTiming('scheduled');
+                    }}
+                  />
+                  <div className="row wrap" style={{gap:8,alignItems:'center'}}>
+                    <small className="muted">精确时间：</small>
+                    <span className="bp-timepick">
+                      <DateTimePicker
+                        value={scheduledAt}
+                        onChange={iso=>{setScheduledAt(iso);setCountdownMinutes(null);setPublishTiming('scheduled');}}
+                        timezone={tz}
+                        showShortcuts
+                        allowClear
+                      />
+                    </span>
+                    {publishTiming==='scheduled'&&scheduledAt&&(
+                      <Badge tone="blue">
+                        ⏱️ {countdownMinutes?`${formatOffsetLabel(countdownMinutes)} · `:''}{displayDateTime(scheduledAt,tz)}
+                      </Badge>
+                    )}
+                  </div>
+                  {publishTiming==='scheduled'&&!scheduledAt&&<small className="bp-short">请点击上方快捷倒计时，或选择一个精确发布时间</small>}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="form-grid">
+            <Field label="执行发布账号（可选）" hint={boundAccounts.length?'默认自动选用该专页的健康绑定账号；也可指定其中一个账号执行。':'当前专页尚未绑定账号，请先在「专页与账号绑定」中绑定账号。'}>
+              <select value={accountId} onChange={e=>setAccountId(e.target.value)} disabled={!boundAccounts.length}>
+                <option value="">自动选择专页健康绑定账号（推荐）</option>
+                {boundAccounts.map(a=>(
+                  <option key={a.id} value={a.id}>
+                    {a.name||a.email||a.id}{(a.cooldown===true||a.status==='account_restricted')?'（受限冷却中）':''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {totalJobsToCreate>1&&(
+              <Field label="多帖发布间隔（分钟）" hint="同时发多条或发多个位置时，同专页相邻任务间隔时间。">
+                <input
+                  type="number"
+                  min={0}
+                  max={1440}
+                  value={publishInterval}
+                  onChange={e=>setPublishInterval(Math.max(0,Math.min(1440,Math.round(Number(e.target.value)||0))))}
+                />
+              </Field>
+            )}
+          </div>
+          {!boundAccounts.length&&pageId&&<Note tone="warning">所选专页尚未绑定 Facebook 账号，暂无法直接发布；请先绑定账号或切换为「仅导入到帖文分组」。</Note>}
+        </div>
+      )}
     </div>
   </Modal>;
 }

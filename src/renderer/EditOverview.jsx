@@ -134,7 +134,7 @@ function RoundTimelineStrip({ timeline = [], tz, capturedAt }) {
               </div>
               <div className="eo-round-node-range">
                 <small className="muted">
-                  本轮改前 → {step.endLabel}{step.windowLabel ? `（历时 ${step.windowLabel}）` : ''}
+                  本轮改前 → {step.endLabel}{step.windowLabel ? (step.isLatest && step.windowLiveLabel ? <>（历时 <span className="pe-live-elapsed">{step.windowLiveLabel}</span>）</> : `（历时 ${step.windowLabel}）`) : ''}
                 </small>
               </div>
               <div className="eo-round-node-metrics">
@@ -226,21 +226,21 @@ export function EditOverviewView({ query = '', openModal, navigate }) {
       const rec = recordMap.get(rid);
       if (!rec) continue;
       const edits = editsForRecord(state.postEdits, rid);
-      const summary = summarizeRecordEditGrowth(rec, edits);
+      const summary = summarizeRecordEditGrowth(rec, edits, nowTick);
       const pageObj = (state.pages || []).find(p => p.id === rec.page);
       const groupObj = rec.target && rec.target !== '@page' ? (state.groups || []).find(g => g.id === rec.target) : null;
       list.push({ record: rec, edits, summary, pageObj, groupObj });
     }
     return list;
-  }, [state.records, state.postEdits, state.pages, state.groups]);
+  }, [state.records, state.postEdits, state.pages, state.groups, nowTick]);
 
-  const hasCountdown = useMemo(() => items.some(it => Boolean(it.summary.nextScheduledAt)), [items]);
+  const hasLiveTimer = useMemo(() => items.some(it => Boolean(it.summary.nextScheduledAt) || it.summary.succeededCount > 0), [items]);
   useEffect(() => {
-    if (!hasCountdown) return undefined;
+    if (!hasLiveTimer) return undefined;
     setNowTick(Date.now());
     const t = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [hasCountdown]);
+  }, [hasLiveTimer]);
 
   const filtered = useMemo(() => {
     const q = String(query || '').trim().toLowerCase();
