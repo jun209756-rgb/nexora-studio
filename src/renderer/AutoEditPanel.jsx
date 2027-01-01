@@ -613,6 +613,30 @@ export function AutoEditRuleEditor({
           </small>
         </div>
 
+        <div className="ae-promo-box" style={{ background: '#f8fafc', borderColor: '#cbd5e1' }}>
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <strong>⏰ 按本机时间执行（离线/关机过期跳过）：</strong>
+            <small className="muted">本机离线错过计划时间超过</small>
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              style={{ width: 76 }}
+              aria-label="离线错过自动跳过分钟数"
+              value={cfg.overdueSkipMinutes ?? 15}
+              onChange={e => {
+                const raw = Number(e.target.value);
+                const val = !Number.isFinite(raw) ? 15 : (raw <= 0 ? 0 : Math.min(1440, Math.round(raw)));
+                patch({ overdueSkipMinutes: val });
+              }}
+            />
+            <small className="muted">分钟自动跳过该轮，不扎堆补改（填 0 表示开机后仍补改）</small>
+          </div>
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            每轮排程都会直接记录本机绝对时间：开机在时间点内照常执行，关机错过的过期轮次自动标记「离线错过已跳过」，绝不连发扎堆改帖。
+          </small>
+        </div>
+
         <div className="ae-promo-box">
           <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
             <strong>🚀 达标自动加引导语：</strong>
@@ -904,8 +928,6 @@ export function AutoEditConsoleCard({ selectedRecords = [], onOpenOverview = nul
   const metricLabel = THRESHOLD_METRICS[draft.thresholdMetric] || '观看量';
   const enabledEmojis = draft.emojiTable.filter(x => x.enabled !== false).length;
   const enabledCaptions = (draft.captionTable || []).filter(x => x.enabled !== false).length;
-  const museReadyCount = Number(state.musePoolStatus?.summary?.readyCount) || 0;
-  const museActive = Boolean(state.musePoolStatus?.enabled && museReadyCount > 0 && state.musePoolStatus?.assistEdit !== false);
 
   return (
     <section className="collection-console ae-console">
@@ -915,9 +937,7 @@ export function AutoEditConsoleCard({ selectedRecords = [], onOpenOverview = nul
           <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
             <strong style={{ fontSize: 15 }}>随机改帖 & 自动改帖中心（多模式路线 + 随机浮动 + 达标挂链接）</strong>
             <Badge tone={savedConfig.enabled ? 'green' : ''}>{savedConfig.enabled ? '新帖自动生效中' : '按需点击启动'}</Badge>
-            <Badge tone={museActive ? 'purple' : 'orange'}>
-              {museActive ? `🤖 Muse AI 接管就绪（${museReadyCount} 个账号）` : '🤖 Muse 未就绪（内置多语言引擎运行）'}
-            </Badge>
+            <Badge tone="green">⚡ 纯本地内置全界面引擎（14+语言 · 多路由兜底）</Badge>
           </div>
           <small className="muted">
             路线：{draft.offsetsMinutes.length} 次（{draft.offsetsMinutes.slice(0, 5).map(formatOffsetLabel).join(' → ')}{draft.offsetsMinutes.length > 5 ? ' …' : ''}） · 文案表 {enabledCaptions} 条 + 表情表 {enabledEmojis} 个 · 达 {Number(draft.thresholdValue || 0).toLocaleString('zh-CN')} {metricLabel} {draft.promoCtaText.trim() ? '挂带链接引导语' : '（未填引导语）'}

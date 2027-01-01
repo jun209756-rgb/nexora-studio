@@ -27,7 +27,7 @@ const {
 } = require('../src/main/auto-edit-rules.cjs');
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.88');
+  assert.equal(pkg.version, '8.1.89');
 });
 
 test('V8.1.88 Reels「查看成效分析 -> 帖子成效分析 -> ... -> 编辑帖子 -> /post/edit/ -> 更改/保存」全链路与多语言正则', async () => {
@@ -117,23 +117,18 @@ test('V8.1.88 Reels「查看成效分析 -> 帖子成效分析 -> ... -> 编辑�
   assert.equal(res.beforeMetrics?.views, 12800, '从帖子成效分析页应顺手补齐 Reels 真实浏览量');
 });
 
-test('V8.1.88 启用 Muse 免费账号池后，改帖优先真正调用 Muse 自主看页面并计入额度统计', async t => {
+test('V8.1.89 保留 Muse 账号池模块独立调用与额度统计，同时改帖默认走纯本地全界面内置引擎', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8183-muse-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
   t.after(() => store.close());
 
-  let museStep = 0;
   let museCalls = 0;
   const musePool = createMusePoolService({
     store,
     askImpl: async () => {
       museCalls++;
-      museStep++;
-      if (museStep === 1) return JSON.stringify({ action: 'click', markId: 1, reason: '点击查看成效分析' });
-      if (museStep === 2) return JSON.stringify({ action: 'type', markId: 2, text: '__TARGET_TEXT__', replace: true, reason: '填入目标文案' });
-      if (museStep === 3) return JSON.stringify({ action: 'click', markId: 3, reason: '点击保存按钮' });
-      return JSON.stringify({ action: 'done', reason: '已完成保存' });
+      return JSON.stringify({ action: 'click', markId: 1, reason: '独立调用测试' });
     },
   });
   t.after(() => musePool.close());
@@ -141,68 +136,17 @@ test('V8.1.88 启用 Muse 免费账号池后，改帖优先真正调用 Muse 自
   await musePool.saveAccount({ name: 'Muse-01', enabled: true });
   store.update('ready muse account', s => {
     s.musePool.enabled = true;
-    s.musePool.assistEdit = true;
-    s.musePool.museAgentFirst = true;
     s.musePool.accounts[0].status = 'ready';
   });
 
   const ai = new AIService({ store, vault: { getKeys: () => ({}) }, musePool });
   assert.equal(ai.hasAssistKey(), true);
-
-  let uiState = 'reel';
-  let typedVal = '';
-  const page = {
-    url: () => (uiState === 'post_edit' ? 'https://www.facebook.com/post/edit/?story_id=1' : 'https://www.facebook.com/reel/999/'),
-    goto: async () => {},
-    locator: () => ({ count: async () => 0 }),
-    mouse: {
-      move: async () => {},
-      click: async (_x, _y) => {
-        if (uiState === 'reel') uiState = 'post_edit';
-        else if (uiState === 'post_edit' && typedVal) uiState = 'done';
-      },
-    },
-    keyboard: {
-      press: async () => {},
-      insertText: async txt => { typedVal += txt; },
-      type: async () => {},
-    },
-    evaluate: async fn => {
-      const src = String(fn);
-      if (src.includes('__nexora_som_overlay')) {
-        return {
-          url: page.url(),
-          vw: 1280,
-          vh: 800,
-          headings: [uiState === 'post_edit' ? '编辑 Reels' : 'Reels'],
-          candidates: [
-            { id: 1, tag: 'a', role: 'a', text: '查看成效分析', aria: '查看成效分析', isEditor: false, enabled: true, cx: 900, cy: 120, x: 840, y: 100, w: 120, h: 36 },
-            { id: 2, tag: 'div', role: 'textbox', text: '', aria: '描述一下你的 Reels...', isEditor: true, enabled: true, cx: 220, cy: 260, x: 40, y: 200, w: 360, h: 100 },
-            { id: 3, tag: 'button', role: 'button', text: '保存', aria: '保存', isEditor: false, enabled: true, cx: 220, cy: 700, x: 40, y: 680, w: 360, h: 40 },
-          ],
-        };
-      }
-      if (src.includes('elementFromPoint')) return { safe: true, text: '安全按钮', aria: '' };
-      return { sensitive: false };
-    },
-  };
-
-  const res = await editFacebookPostInBrowser({
-    page,
-    context: {},
-    link: 'https://www.facebook.com/reel/999/',
-    newCaption: 'Muse 自主改帖成功 ✨',
-    ai,
-    store,
-    sleep: async () => {},
-  });
-
-  assert.equal(res.ok, true);
-  assert.equal(res.viaMuseAgent, true, '启用 Muse 后应由 Muse 真正接管浏览器完成改帖');
-  assert.equal(typedVal, 'Muse 自主改帖成功 ✨');
-  assert.ok(museCalls >= 3, `Muse 应实际被调用执行多步操作，实际 ${museCalls} 次`);
+  const directRes = await ai.locateUIElement({ prompt: 'test', purpose: '单元测试' });
+  assert.equal(directRes.provider, 'muse-pool');
+  assert.equal(museCalls, 1);
   const snap = musePool.getSnapshot();
-  assert.ok(snap.summary.todayCalls >= 3 && snap.summary.todaySuccess >= 3, 'Muse 免费账号池统计应实时记录调用次数与成功次数');
+  assert.equal(snap.summary.todayCalls, 1);
+  assert.equal(snap.summary.todaySuccess, 1);
 });
 
 test('V8.1.88 5 种路线模式 + 每条帖文随机浮动次数与时间 + 手动编辑路线按编辑结果执行 + 距离上次时间窗口推迟', async t => {

@@ -18,7 +18,7 @@ const {
 const { runMuseAgentLoop } = require('../src/main/browser-muse-agent.cjs');
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.88');
+  assert.equal(pkg.version, '8.1.89');
 });
 
 test('V8.1.88 括号配平 JSON 提取器支持嵌套对象、Markdown 代码块与历史 JSON 去重', () => {

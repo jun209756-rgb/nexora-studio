@@ -1320,13 +1320,10 @@ else{
     media=new MediaService({store,dataDir,google,vault,imageTools,emit:notify,catalog});
     registerProtocol({protocol,appPath:app.getAppPath(),media});
     musePool=createMusePoolService({store,vault,BrowserWindow,session,emit:notify,logger});
-    // V8.1.83: 启动后自动后台预热已启用的 Muse 独立沙盒会话，确保第一次改帖/发帖即可直接调用 Muse
-    setTimeout(()=>{if(!closing&&musePool?.isEnabled?.())musePool.startAllEnabled().catch(()=>{});},4000).unref?.();
-    ai=new AIService({store,vault,musePool});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(task?.type==='publish'&&task?.status==='succeeded'&&task?.publishedRecordId&&postEditScheduler&&typeof postEditScheduler.autoEnrollPublishedRecord==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.autoEnrollPublishedRecord(task.publishedRecordId)).catch(()=>{});});if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>scheduler.tick()).catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>nurtureScheduler.tick()).catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>sheetAutomation.onBrowserTaskDone(task)).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch(()=>{});});}});
-    // V8.1.87: 初始化零本地数据隔离 Muse MCP 自主操控服务端，若用户已开启则随软件自动拉起
+    // V8.1.89: 默认全部走纯本地内置多路由 Facebook 引擎，不再自动预热 Muse 网页账号池、不再把 Muse 账号池挂入日常发帖/改帖调用链。
+    ai=new AIService({store,vault,musePool:null});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(task?.type==='publish'&&task?.status==='succeeded'&&task?.publishedRecordId&&postEditScheduler&&typeof postEditScheduler.autoEnrollPublishedRecord==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.autoEnrollPublishedRecord(task.publishedRecordId)).catch(()=>{});});if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>scheduler.tick()).catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>nurtureScheduler.tick()).catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>sheetAutomation.onBrowserTaskDone(task)).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch(()=>{});});}});
     museMcp=createMuseMcpServer({store,vault,browser,musePool,dataDir,resourcesPath:process.resourcesPath||'',version:app.getVersion(),logger,emit:notify});
-    ai.setMuseMcp(museMcp);
-    if(!smoke){setTimeout(()=>{try{const mp=store?.read?.()?.musePool||{};if(!closing&&mp.mcpEnabled===true)museMcp.start({port:mp.mcpPort||19480,tunnelMode:mp.mcpTunnelMode||'quick',fixedPublicUrl:mp.mcpFixedPublicUrl||'',startTunnel:true}).catch(e=>logger.warn('muse-mcp:auto-start',String(e?.message||e)));}catch{}},3000).unref?.();}scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});postEditScheduler=createPostEditScheduler({store,browser,emit:notify,logger,rankHealthy:domainModule.rankHealthyAccountsForPage,intervalMs:5000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
+    scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});postEditScheduler=createPostEditScheduler({store,browser,emit:notify,logger,rankHealthy:domainModule.rankHealthyAccountsForPage,intervalMs:5000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
     const defaultUpdateRepo=(()=>{try{const pkg=JSON.parse(fs.readFileSync(path.join(app.getAppPath(),'package.json'),'utf8'));return String(pkg?.nexoraUpdate?.repo||'').trim();}catch{return '';}})();
     updater=createUpdater({
       currentVersion:app.getVersion(),
@@ -1368,7 +1365,7 @@ else{
     // 倒计时每 30 秒刷新一次（菜单本身在每次工作区变化时重建）。
     createTray();applyLoginItem(store.read().settings);evaluateSleepBlocker();
     trayTimer=setInterval(()=>updateTray(),30000);trayTimer.unref?.();
-    // V8.1.79: 自动定时采集最近 N 天专页帖文（支持多选账号轮询 + 静默无弹窗采集）
+    // V8.1.79 / V8.1.89: 自动定时采集最近 N 天专页帖文 + 参与改帖/改后待刷新帖文（结果实时同步到「发布记录与采集」和「改帖总览与增长复盘」）
     const tickAutoCollect=()=>{
       try{
         if(closing||!store||!browser)return;
@@ -1377,7 +1374,7 @@ else{
         if(st.autoCollectEnabled!==true)return;
         const activeCollect=allTasks().some(t=>['collect','metrics'].includes(t.type)&&['queued','running'].includes(t.status));
         if(activeCollect)return;
-        const intervalMin=Math.max(10,Math.min(1440,Number(st.autoCollectIntervalMinutes)||60));
+        const intervalMin=Math.max(5,Math.min(1440,Number(st.autoCollectIntervalMinutes)||60));
         const lastMs=Date.parse(String(st.autoCollectLastRunAt||''));
         if(Number.isFinite(lastMs)&&Date.now()-lastMs<intervalMin*60000)return;
         const validIds=new Set((sNow.accounts||[]).map(a=>String(a.id)));
@@ -1385,11 +1382,30 @@ else{
         if(!chosenAccounts.length)return;
         const days=Math.max(1,Math.min(90,Number(st.autoCollectDays)||7));
         const tz=st.timezone||'Europe/Athens';
-        const dueRecs=(sNow.records||[]).filter(r=>r&&r.link&&domainModule.isPagePublishRecord(r,sNow)&&inCollectRange(r.published,days===1?'today':String(days),tz));
+        const rangeKey=days===1?'today':String(days);
+        const editsByRec=new Map();
+        for(const pe of sNow.postEdits||[]){
+          if(!pe||!pe.recordId)continue;
+          if(!editsByRec.has(pe.recordId))editsByRec.set(pe.recordId,[]);
+          editsByRec.get(pe.recordId).push(pe);
+        }
+        const dueRecs=(sNow.records||[]).filter(r=>{
+          if(!r||!r.link||!domainModule.isPagePublishRecord(r,sNow))return false;
+          if(inCollectRange(r.published,rangeKey,tz))return true;
+          const rEdits=editsByRec.get(r.id);
+          if(!rEdits||!rEdits.length)return false;
+          // 参与改帖的帖文：若有待执行轮次、在最近 N 天内执行过改帖、或改后尚未刷新采集，均自动纳入采集并实时更新「改帖总览」
+          if(rEdits.some(e=>e.status==='scheduled'||e.status==='queued'))return true;
+          if(rEdits.some(e=>e.status==='succeeded'&&e.executedAt&&inCollectRange(e.executedAt,rangeKey,tz)))return true;
+          const lastExecMs=rEdits.filter(e=>e.status==='succeeded').reduce((mx,e)=>Math.max(mx,Date.parse(e.executedAt||'')||0),0);
+          const capMs=Date.parse(r.captured||'');
+          if(lastExecMs>0&&(!Number.isFinite(capMs)||capMs<=lastExecMs+2000))return true;
+          return false;
+        });
         if(!dueRecs.length)return;
         const nowIso=new Date().toISOString();
         store.update('记录自动定时采集时间',s=>{s.settings.autoCollectLastRunAt=nowIso;});
-        browser.collect(chosenAccounts,dueRecs.map(r=>r.id),{range:days===1?'today':String(days),silent:st.collectSilent===true,auto:true});
+        browser.collect(chosenAccounts,dueRecs.map(r=>r.id),{range:rangeKey,silent:st.collectSilent===true,auto:true});
         logger.info('自动定时采集已触发',JSON.stringify({accounts:chosenAccounts.length,records:dueRecs.length,days,intervalMin,silent:st.collectSilent===true}));
       }catch(e){logger.warn('auto-collect:tick',String(e?.message||e));}
     };

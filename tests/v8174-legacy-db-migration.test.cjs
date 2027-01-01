@@ -16,7 +16,7 @@ const ROOT = path.join(__dirname, '..');
 
 test('V8.1.88: 版本号与 validateState 中可选列表默认值必须在 LISTS 校验循环之前', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.88');
+  assert.equal(pkg.version, '8.1.89');
 
   const domainSrc = fs.readFileSync(path.join(ROOT, 'src/main/domain.cjs'), 'utf8');
   const loopIdx = domainSrc.indexOf('for (const kind of LISTS)');

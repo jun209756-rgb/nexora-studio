@@ -5,28 +5,123 @@
 //   2. editFacebookPostInBrowser：打开已发布帖文链接 -> 读取改前互动 -> 打开编辑弹窗 -> 替换文案并保存。
 
 const { pageKnownIds } = require('./browser-identity.cjs');
-const { runMuseAgentLoop } = require('./browser-muse-agent.cjs');
 
-const EDITOR_PLACEHOLDER_RE = /^(?:描述一下你的\s*reels?\.{0,3}|描述你的\s*reels?\.{0,3}|分享新鲜事\.{0,3}|你在想什么\.{0,3}|describe your reels?\.{0,3}|what'?s on your mind\.{0,3}|write something\.{0,3})$/i;
+const EDITOR_PLACEHOLDER_RE = /^(?:描述一下你的\s*reels?\.{0,3}|描述你的\s*reels?\.{0,3}|分享新鲜事\.{0,3}|你在想什么\.{0,3}|describe your reels?\.{0,3}|what'?s on your mind\.{0,3}|write something\.{0,3}|опишите свой ролик\.{0,3}|opiši svoj reel\.{0,3}|describe tu reel\.{0,3}|décrivez votre reel\.{0,3}|beschreibe dein reel\.{0,3}|descreva seu reel\.{0,3})$/i;
 
-const COMMENT_BOX_RE = /写评论|发表评论|评论|留言|撰寫留言|留個言|以.*身份.*(?:评论|留言)|write a comment|comment as|write a public comment|public comment|write an answer/i;
-const COMMENT_TOGGLE_RE = /^(?:评论|留言|发表评论|撰写评论|comment|comments|leave a comment)$/i;
-const COMMENT_SUBMIT_RE = /^(?:评论|留言|发送|提交|回复|comment|send|submit)$/i;
-const COMMENT_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|comment actions|更多|more|操作/i;
-const PIN_MENU_RE = /置顶评论|置顶留言|置顶这条评论|置顶该评论|置頂留言|釘選留言|固定评论|pin comment|pin this comment|^置顶$|^置頂$|^釘選$|^pin$/i;
-const UNPIN_RE = /取消置顶|取消置頂|取消釘選|unpin/i;
-const PIN_CONFIRM_RE = /^(?:置顶|置頂|釘選|确认|確認|确定|確定|pin|confirm)$/i;
-const PINNED_BADGE_RE = /已置顶|已置頂|已釘選|置顶评论|置頂留言|釘選留言|pinned comment|pinned/i;
+const COMMENT_BOX_RE = /写评论|发表评论|评论|留言|撰寫留言|留個言|以.*身份.*(?:评论|留言)|write a comment|comment as|write a public comment|public comment|write an answer|napiši komentar|напиши коментар|напишите комментарий|escribe un comentario|écrivez un commentaire|kommentieren|escreva um comentário|scrivi un commento|tulis komentar|viết bình luận|เขียนความคิดเห็น|コメントする|댓글을 입력하세요/i;
+const COMMENT_TOGGLE_RE = /^(?:评论|留言|发表评论|撰写评论|comment|comments|leave a comment|komentar|коментар|комментировать|comentar|commenter|kommentieren|commenta|bình luận|แสดงความคิดเห็น|コメント|댓글)$/i;
+const COMMENT_SUBMIT_RE = /^(?:评论|留言|发送|提交|回复|comment|send|submit|pošalji|пошаљи|отправить|enviar|envoyer|senden|invia|kirim|gửi|ส่ง|送信|전송)$/i;
+const COMMENT_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|評論操作|comment actions|更多|more|操作|opcije komentara|действия с комментарием|acciones del comentario/i;
+const PIN_MENU_RE = /置顶评论|置顶留言|置顶这条评论|置顶该评论|置頂留言|釘選留言|固定评论|pin comment|pin this comment|zakači komentar|закачи коментар|закрепить комментарий|fijar comentario|épingler le commentaire|kommentar fixieren|fixar comentário|fissa il commento|sematkan komentar|ghim bình luận|ปักหมุดความคิดเห็น|コメントを固定|댓글 고정|^置顶$|^置頂$|^釘選$|^pin$/i;
+const UNPIN_RE = /取消置顶|取消置頂|取消釘選|unpin|otkači|откачи|открепить|desfijar|désépingler|lösen|desafixar|rimuovi.*fissato|lepas sematan|bỏ ghim|เลิกปักหมุด|固定を解除|고정 해제/i;
+const PIN_CONFIRM_RE = /^(?:置顶|置頂|釘選|确认|確認|确定|確定|pin|confirm|potvrdi|потврди|подтвердить|confirmar|confirmer|bestätigen|conferma|konfirmasi|xác nhận|ยืนยัน|確認|확인)$/i;
+const PINNED_BADGE_RE = /已置顶|已置頂|已釘選|置顶评论|置頂留言|釘選留言|pinned comment|pinned|zakačeno|закачено|закреплено|fijado|épinglé|fixiert|fixado|fissato|disematkan|đã ghim|ปักหมุดแล้ว|固定済み|고정됨/i;
 
-const POST_MENU_RE = /此帖子的操作|此貼文的操作|此贴文的操作|可对.*(?:帖子|貼文|贴文).*操作|可對.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?\s*的操作|此视频的(?:操作|更多选项)|此影片的(?:操作|更多選項)|更多选项|更多選項|actions for this (?:post|reel|video)|more options|reel options|video options|действия для этой публикации|дополнительные параметры|radnje za ovu objavu|više opcija|acciones para esta publicación|más opciones|actions pour cette publication|aktionen für diesen beitrag|この投稿のアクション|이 게시물에 대한 작업|^更多$|^more$|^options$|^操作$|^ещё$|^još$/i;
-const COMMENT_ONLY_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|評論操作|comment actions|此评论|此留言|此評論|this comment/i;
-const NAV_MENU_EXCLUDE_RE = /你的个人主页|你的帳號|your profile|account|菜单|選單|menu|messenger|通知|notifications|搜索|搜尋|search|快捷方式|shortcuts|切换|切換|switch|关闭|關閉|close|静音|靜音|mute|音量|volume|全屏|全螢幕|full ?screen|播放|play|暂停|暫停|pause|字幕|caption|点赞|讚|赞|like|评论|留言|評論|comment|分享|share|转发|轉發|send|收藏|save/i;
-const INSIGHTS_BTN_RE = /查看成效分析|成效分析|查看洞察報告|檢視洞察報告|洞察報告|查看数据|查看數據|see insights|view insights|post insights|reel insights|insights and ads|посмотреть статистику|статистика|prikaži uvide|vidi uvide|statistika|ver estadísticas|ver insights|voir les statistiques|insights ansehen|インサイトを見る|인사이트 보기|ดูข้อมูลเชิงลึก|xem thông tin chi tiết/i;
-const EDIT_POST_MENU_RE = /^(?:编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑视频|編輯影片|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑说明|編輯說明|编辑描述|編輯描述|编辑内容|編輯內容|编辑标题|編輯標題|edit post|edit video|edit reels?|edit description|edit caption|редактировать публикацию|редактировать видео|редактировать ролик|izmeni objavu|uredi objavu|измени објаву|editar publicación|editar reel|editar video|modifier la publication|modifier le reel|beitrag bearbeiten|reel bearbeiten|editar publicação|投稿を編集|リールを編集|게시물 수정|릴스 수정|แก้ไขโพสต์|chỉnh sửa bài viết)$/i;
-const EDIT_POST_LOOSE_RE = /编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑视频|編輯影片|编辑说明|編輯說明|编辑描述|編輯描述|edit post|edit reels?|edit video|edit description|edit caption|редактировать публикацию|izmeni objavu|uredi objavu|editar publicación|modifier la publication|beitrag bearbeiten|editar publicação|投稿を編集|게시물 수정|แก้ไขโพสต์|chỉnh sửa bài viết/i;
-const SAVE_EDIT_RE = /^(?:保存|儲存|保存更改|儲存變更|更改|變更|更新|完成|save|save changes|update|done|сохранить|обновить|sačuvaj|spremi|сачувај|guardar|enregistrer|speichern|salvar|保存する|저장|บันทึก|lưu)$/i;
-const MBS_SAVE_EDIT_RE = /^(?:发布|發佈|保存|儲存|保存更改|儲存變更|更改|變更|更新|完成|publish|save|save changes|update|done|опубликовать|сохранить|sačuvaj|spremi|publicar|guardar|publier|enregistrer|veröffentlichen|speichern|公開|保存|게시|저장|เผยแพร่|บันทึก|đăng|lưu)$/i;
-const MBS_MANAGE_MENU_RE = /^(?:管理帖子|管理貼文|manage post|управление публикацией|upravljaj objavom|administrar publicación|gérer la publication|beitrag verwalten)$/i;
+const POST_MENU_RE = /此帖子的操作|此貼文的操作|此贴文的操作|可对.*(?:帖子|貼文|贴文).*操作|可對.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?\s*的操作|此视频的(?:操作|更多选项)|此影片的(?:操作|更多選項)|此照片的操作|更多选项|更多選項|actions for this (?:post|reel|video|photo)|more options|reel options|video options|post options|действия для этой публикации|дополнительные параметры|дії для цієї публікації|radnje za ovu objavu|radnje za ovu fotografiju|opcije za ovu objavu|više opcija|радње за ову објаву|више опција|acciones para esta publicación|más opciones|actions pour cette publication|plus d'options|aktionen für diesen beitrag|weitere optionen|ações para esta publicação|mais opções|azioni per questo post|altre opzioni|tindakan untuk postingan ini|opsi lainnya|hành động cho bài viết này|tùy chọn khác|การดำเนินการสำหรับโพสต์นี้|ตัวเลือกเพิ่มเติม|この投稿のアクション|その他のオプション|이 게시물에 대한 작업|옵션 더보기|bu gönderi için işlemler|opcje tego posta|^更多$|^more$|^options$|^操作$|^ещё$|^još$|^más$|^plus$/i;
+const COMMENT_ONLY_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|評論操作|comment actions|此评论|此留言|此評論|this comment|opcije komentara|действия с комментарием|acciones del comentario|actions pour ce commentaire/i;
+const NAV_MENU_EXCLUDE_RE = /你的个人主页|你的個人檔案|你的帳號|your profile|account|菜单|選單|menu|messenger|通知|notifications|搜索|搜尋|search|快捷方式|shortcuts|切换|切換|switch|关闭|關閉|close|静音|靜音|mute|音量|volume|全屏|全螢幕|full ?screen|播放|play|暂停|暫停|pause|字幕|caption|点赞|讚|赞|like|评论|留言|評論|comment|分享|share|转发|轉發|send|收藏|save|速推|boost|广告|advertise|登录|login|注册|sign up|返回|back/i;
+const INSIGHTS_BTN_RE = /查看成效分析|成效分析|查看洞察報告|檢視洞察報告|洞察報告|查看数据|查看數據|查看贴文数据|查看帖子数据|see insights|view insights|see insights and ads|post insights|reel insights|insights and ads|посмотреть статистику|статистика|переглянути статистику|prikaži uvide|vidi uvide|statistika|прикажи увиде|види увиде|ver estadísticas|ver insights|voir les statistiques|insights ansehen|statistiken ansehen|ver insights|visualizza insight|lihat insight|xem thông tin chi tiết|ดูข้อมูลเชิงลึก|インサイトを見る|인사이트 보기|istatistikleri gör|zobacz statystyki/i;
+const EDIT_POST_MENU_RE = /^(?:编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑视频|編輯影片|编辑照片|編輯相片|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑说明|編輯說明|编辑描述|編輯描述|编辑内容|編輯內容|编辑标题|編輯標題|edit post|edit video|edit photo|edit reels?|edit description|edit caption|edit text|редактировать публикацию|редактировать видео|редактировать ролик|редактировать подпись|редагувати публікацію|izmeni objavu|uredi objavu|izmeni video|izmeni reel|измени објаву|уреди објаву|editar publicación|editar reel|editar video|editar foto|modifier la publication|modifier le reel|modifier la vidéo|beitrag bearbeiten|reel bearbeiten|video bearbeiten|editar publicação|modifica post|modifica reel|edit postingan|edit reel|chỉnh sửa bài viết|chỉnh sửa thước phim|แก้ไขโพสต์|แก้ไขคลิป|投稿を編集|リールを編集|게시물 수정|릴스 수정|gönderiyi düzenle|edytuj post)$/i;
+const EDIT_POST_LOOSE_RE = /编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑\s*reels?|編輯\s*reels?|编辑连续短片|編輯連續短片|编辑短视频|編輯短影片|编辑视频|編輯影片|编辑照片|編輯相片|编辑说明|編輯說明|编辑描述|編輯描述|edit post|edit reels?|edit video|edit photo|edit description|edit caption|редактировать публикацию|редактировать видео|редактировать ролик|izmeni objavu|uredi objavu|измени објаву|уреди објаву|editar publicación|editar reel|modifier la publication|modifier le reel|beitrag bearbeiten|reel bearbeiten|editar publicação|modifica post|edit postingan|chỉnh sửa bài viết|แก้ไขโพสต์|投稿を編集|リールを編集|게시물 수정|릴스 수정|gönderiyi düzenle|edytuj post/i;
+const SAVE_EDIT_RE = /^(?:保存|儲存|保存更改|儲存變更|完成编辑|完成編輯|更改|變更|更新|完成|save|save changes|done editing|update|done|сохранить|обновить|готово|зберегти|sačuvaj|sačuvaj izmene|spremi|сачувај|guardar|guardar cambios|actualizar|enregistrer|terminé|speichern|änderungen speichern|salvar|salva|simpan|lưu|บันทึก|保存する|完了|저장|완료|kaydet|zapisz)$/i;
+const MBS_SAVE_EDIT_RE = /^(?:发布|發佈|保存|儲存|保存更改|儲存變更|完成编辑|完成編輯|更改|變更|更新|完成|publish|save|save changes|done editing|update|done|опубликовать|сохранить|обновить|готово|зберегти|sačuvaj|sačuvaj izmene|spremi|сачувај|publicar|guardar|guardar cambios|actualizar|publier|enregistrer|terminé|veröffentlichen|speichern|änderungen speichern|salvar|pubblica|salva|publikasikan|simpan|đăng|lưu|เผยแพร่|บันทึก|公開|保存|保存する|完了|게시|저장|완료|yayınla|kaydet|opublikuj|zapisz)$/i;
+const MBS_MANAGE_MENU_RE = /^(?:管理帖子|管理貼文|管理\s*reels?|管理视频|管理影片|manage post|manage reel|manage video|управление публикацией|upravljaj objavom|управљај објавом|administrar publicación|gérer la publication|beitrag verwalten|gerenciar publicação|gestisci post|kelola postingan|quản lý bài viết|จัดการโพสต์|投稿を管理|게시물 관리)$/i;
+
+// V8.1.89: 纯本地内置全界面安全干扰弹窗清理器
+// 严格只关闭无害引导/Cookie 允许/功能介绍/通知提示弹窗，绝不触碰编辑帖弹窗、发帖弹窗、登录/验证、删除/放弃/离开页面确认框！
+const SAFE_PROTECTED_DIALOG_RE = /编辑帖子|編輯貼文|编辑帖文|编辑\s*reels?|編輯\s*reels?|编辑视频|编辑说明|edit post|edit reel|edit video|创建帖子|建立貼文|create post|登录|登入|log ?in|验证码|驗證碼|双重验证|雙重驗證|two-factor|checkpoint|安全检查|安全檢查|确认身份|confirm your identity|trust this device|删除|刪除|垃圾箱|回收站|delete|trash|move to bin|放弃|放棄|discard|离开此页|離開此頁|leave page|unsaved changes|退出登录|登出|log ?out|的帖子|的貼文|'s post/i;
+const SAFE_HARMLESS_PROMO_RE = /新功能|全新体验|试试看|欢迎使用|开启通知|允许通知|了解详情|引入|更新内容|探索新|切换至|meta ai|what'?s new|introducing|turn on notifications|get notifications|welcome to|try it now|new look|see what'?s new|cookie|允许所有|allow all cookies|accept all/i;
+const SAFE_COOKIE_ACCEPT_RE = /^(?:允许所有\s*cookie|允许全部\s*cookie|接受所有\s*cookie|接受全部|全部接受|允许必要和可选\s*cookie|allow all cookies|accept all|allow essential and optional cookies|accept cookies|прихвати све|prihvati sve|разрешить все|alle cookies zulassen|tout accepter|aceptar todas|aceitar todos|accetta tutti|izinkan semua cookie|cho phép tất cả cookie|อนุญาตคุกกี้ทั้งหมด|すべてのcookieを許可|모든 쿠키 허용)$/i;
+const SAFE_DISMISS_BTN_RE = /^(?:暂不|暫不|以后再说|以後再說|稍后再说|稍後再說|下次再说|下次再說|不，谢谢|不用了|知道了|我知道了|跳过|跳過|忽略|关闭|關閉|好的|明白|not now|maybe later|dismiss|got it|skip|no thanks|no, thanks|close|ok|okay|later|не сад|kasnije|zatvori|у реду|ahora no|más tarde|cerrar|pas maintenant|plus tard|fermer|jetzt nicht|später|schließen|agora não|fechar|non ora|chiudi|lain kali|tutup|lúc khác|đóng|ไว้ทีหลัง|ปิด|後で|閉じる|나중에|닫기|×|✕)$/i;
+const LEAVE_PAGE_PROMPT_RE = /确定要离开此页|確定要離開此頁|离开此页面|離開此頁面|更改可能不会保存|變更可能不會儲存|放弃更改|放棄變更|leave page|leave this page|unsaved changes|changes (?:you made )?may not be saved|discard changes|napustite stranicu|покинуть страницу|salir de la página|quitter la page|seite verlassen/i;
+const STAY_ON_PAGE_BTN_RE = /^(?:留在(?:此)?页(?:面)?|继续编辑|繼續編輯|取消|留在此頁|返回编辑|stay on page|keep editing|continue editing|cancel|stay|ostani|остани|остаться|permanecer|rester|bleiben|ficar|rimani|tetap di halaman|ở lại trang|อยู่ต่อ|このページにとどまる|페이지에 머무르기)$/i;
+
+async function dismissFacebookObstructions(page, { logger = null, sleep = defaultSleep } = {}) {
+  if (!page || typeof page.evaluate !== 'function') return { dismissed: 0, actions: [] };
+  const actions = [];
+  for (let pass = 0; pass < 2; pass++) {
+    const res = await page.evaluate(({ protectedSrc, promoSrc, cookieAcceptSrc, dismissSrc, leaveSrc, staySrc }) => {
+      /*DISMISS_FB_OBSTRUCTIONS*/
+      const protectedRe = new RegExp(protectedSrc, 'i');
+      const promoRe = new RegExp(promoSrc, 'i');
+      const cookieAcceptRe = new RegExp(cookieAcceptSrc, 'i');
+      const dismissRe = new RegExp(dismissSrc, 'i');
+      const leaveRe = new RegExp(leaveSrc, 'i');
+      const stayRe = new RegExp(staySrc, 'i');
+      const isVis = el => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width < 12 || r.height < 12) return false;
+        const st = getComputedStyle(el);
+        return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+      };
+      // 1. 若弹出「离开页面/未保存更改」提示，安全点击「留在页面/继续编辑」绝不丢弃修改
+      const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="tooltip"]')].filter(isVis).reverse();
+      for (const dlg of dialogs) {
+        const text = String(dlg.innerText || '').replace(/\s+/g, ' ').trim();
+        const aria = String(dlg.getAttribute('aria-label') || '').trim();
+        const combined = `${aria} ${text}`.slice(0, 600);
+        if (leaveRe.test(combined)) {
+          const btns = [...dlg.querySelectorAll('button, [role="button"]')].filter(isVis);
+          const stay = btns.find(b => stayRe.test(String(b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()));
+          if (stay) {
+            stay.click();
+            return { clicked: true, kind: 'stay-on-page', label: String(stay.innerText || stay.getAttribute('aria-label') || '').trim().slice(0, 40) };
+          }
+          continue;
+        }
+        // 2. Cookie 同意横幅：只点正向接受按钮，绝不点拒绝
+        if (/cookie/i.test(combined) && !/编辑|edit|登录|login/i.test(combined)) {
+          const btns = [...dlg.querySelectorAll('button, [role="button"]')].filter(isVis);
+          const accept = btns.find(b => cookieAcceptRe.test(String(b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()));
+          if (accept) {
+            accept.click();
+            return { clicked: true, kind: 'cookie-accept', label: String(accept.innerText || accept.getAttribute('aria-label') || '').trim().slice(0, 40) };
+          }
+        }
+        // 3. 严格避开受保护弹窗（编辑框、发帖框、帖文详情、登录/2FA、删除确认）
+        if (protectedRe.test(combined)) continue;
+        // 仅清理明确无害的功能引导 / 通知提醒 / tooltip
+        const isTooltip = dlg.getAttribute('role') === 'tooltip';
+        if (!isTooltip && !promoRe.test(combined)) continue;
+        // 若弹窗内含正文输入框或帖子点赞栏，视为业务弹窗绝不关闭
+        if (dlg.querySelector('[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea, input[type="password"]')) continue;
+        const btns = [...dlg.querySelectorAll('button, [role="button"]')].filter(isVis);
+        const dismiss = btns.find(b => dismissRe.test(String(b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()));
+        if (dismiss) {
+          dismiss.click();
+          return { clicked: true, kind: isTooltip ? 'tooltip-dismiss' : 'promo-dismiss', label: String(dismiss.innerText || dismiss.getAttribute('aria-label') || '').trim().slice(0, 40) };
+        }
+      }
+      return { clicked: false };
+    }, {
+      protectedSrc: SAFE_PROTECTED_DIALOG_RE.source,
+      promoSrc: SAFE_HARMLESS_PROMO_RE.source,
+      cookieAcceptSrc: SAFE_COOKIE_ACCEPT_RE.source,
+      dismissSrc: SAFE_DISMISS_BTN_RE.source,
+      leaveSrc: LEAVE_PAGE_PROMPT_RE.source,
+      staySrc: STAY_ON_PAGE_BTN_RE.source,
+    }).catch(() => ({ clicked: false }));
+    if (!res?.clicked) break;
+    actions.push(`${res.kind}:${res.label}`);
+    await sleep(450);
+  }
+  if (actions.length) {
+    logger?.info?.('已自动清理 Facebook 干扰弹窗', JSON.stringify({ actions }));
+  }
+  return { dismissed: actions.length, actions };
+}
+
+function classifyFacebookPostLayout(curUrl = '', origLink = '') {
+  const combined = `${curUrl || ''} ${origLink || ''}`;
+  const isMbs = /business\.facebook\.com\/latest\/(?:composer|posts|reels)/i.test(combined);
+  const isReel = /\/reels?\//i.test(combined);
+  const isGroupPost = /\/groups\//i.test(combined);
+  const isPhotoTheater = /\/photo(?:\.php|s\/)|\bfbid=\d+/i.test(combined);
+  const isVideoWatch = !isReel && (/\/videos?\/|\/watch\b|[?&]v=\d{6,}/i.test(combined));
+  const isPostEditPage = /\/(?:post|videos?)\/edit\b/i.test(curUrl || '');
+  return { isMbs, isReel, isGroupPost, isPhotoTheater, isVideoWatch, isPostEditPage };
+}
 
 function actionError(message) {
   const err = new Error(message);
@@ -271,6 +366,7 @@ async function commentAndPinOnPostInBrowser({
     await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await sleep(2200);
   }
+  await dismissFacebookObstructions(page, { logger, sleep });
 
   // 1. 寻找评论输入框（Reels 等页面可能需要先点开“评论”图标）
   let box = await findVisibleCommentBox(page);
@@ -285,28 +381,6 @@ async function commentAndPinOnPostInBrowser({
     box = await findVisibleCommentBox(page);
   }
   if (!box.found) {
-    if (ai && typeof ai.hasAssistKey === 'function' && ai.hasAssistKey()) {
-      await step(task, page, '🤖 常规路径未找到评论框，交由 Muse 智能自主发表并置顶留言…');
-      const agentPin = await runMuseAgentLoop({
-        page,
-        ai,
-        goal: '打开当前 Facebook 帖文或 Reels 的评论区，在评论输入框中填入 [[TARGET_TEXT]] 并发送，然后找到刚发的这条评论，点击其「…」菜单并选择「置顶评论 / Pin comment」（如果菜单里有置顶选项）。',
-        purpose: 'Muse 自主发表并置顶留言',
-        targetText: cleanComment,
-        maxSteps: 6,
-        forbidNote: '严禁删除帖文或评论、速推帖子、举报或退出登录',
-        forbidRe: /删除|delete|trash|速推|boost|举报|report|退出|log\s*out/i,
-        store,
-        settings,
-        logger,
-        step,
-        task,
-        sleep,
-      });
-      if (agentPin?.ok) {
-        return { ok: true, commented: true, pinned: true, viaMuseAgent: true, message: 'Muse 智能自主发表并置顶留言完成' };
-      }
-    }
     return { ok: false, commented: false, pinned: false, error: '未在帖文页面找到评论输入框（可能该帖未开放评论或布局暂未加载）。' };
   }
 
@@ -407,23 +481,56 @@ async function commentAndPinOnPostInBrowser({
 // 改帖：打开已发布帖文 -> 采集改前互动 -> 打开「编辑帖子」-> 替换文案并保存
 // ---------------------------------------------------------------------------
 
-async function openPostActionMenu(page, { isReel = false, skipIndex = 0 } = {}) {
-  return page.evaluate(({ postMenuReSrc, commentOnlyReSrc, navExcludeReSrc, isReel, skipIndex }) => {
+async function openPostActionMenu(page, { isReel = false, isPhotoTheater = false, isVideoWatch = false, isInsights = false, skipIndex = 0 } = {}) {
+  return page.evaluate(({ postMenuReSrc, commentOnlyReSrc, navExcludeReSrc, isReel, isPhotoTheater, isVideoWatch, isInsights, skipIndex }) => {
     /*OPEN_POST_MENU*/
     const postRe = new RegExp(postMenuReSrc, 'i');
     const commentOnlyRe = new RegExp(commentOnlyReSrc, 'i');
     const navExcludeRe = new RegExp(navExcludeReSrc, 'i');
-    const exactPostRe = /此帖子|此貼文|此贴文|可对.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?|此视频|此影片|actions for this (?:post|reel|video)|reel options|video options/i;
+    const exactPostRe = /此帖子|此貼文|此贴文|可对.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?|此视频|此影片|此照片|actions for this (?:post|reel|video|photo)|reel options|video options|post options|действия для этой публикации|radnje za ovu objavu|acciones para esta publicación|actions pour cette publication|aktionen für diesen beitrag|この投稿のアクション|이 게시물에 대한 작업/i;
     const isVis = el => {
       if (!el) return false;
       const r = el.getBoundingClientRect();
-      if (r.width < 12 || r.height < 12 || r.top < 56) return false;
+      if (r.width < 12 || r.height < 12 || r.top < 52) return false;
       if (r.bottom < 0 || r.right < 0 || r.top > window.innerHeight + 120 || r.left > window.innerWidth + 120) return false;
       const st = getComputedStyle(el);
       return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
     };
-    const allBtns = [...document.querySelectorAll('button, [role="button"]')].filter(isVis);
+
+    // V8.1.89: 面对小组帖详情弹窗（如「XXX 的帖子」）或灯箱视图，若滚动条被评论区拉下导致右上角「…」滚出视野，
+    // 先将最顶层帖文弹窗内部可滚容器复位到 scrollTop = 0，确保右上角三点按钮立即可见！
+    const visibleDialogs = [...document.querySelectorAll('[role="dialog"]')].filter(d => {
+      const r = d.getBoundingClientRect();
+      if (r.width < 260 || r.height < 220) return false;
+      const st = getComputedStyle(d);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    });
+    const activePostDialog = visibleDialogs.length ? visibleDialogs[visibleDialogs.length - 1] : null;
+    if (skipIndex === 0) {
+      if (activePostDialog) {
+        try {
+          if (activePostDialog.scrollTop > 0) activePostDialog.scrollTop = 0;
+          const scrollers = activePostDialog.querySelectorAll('div');
+          for (let i = 0; i < Math.min(scrollers.length, 60); i++) {
+            const sc = scrollers[i];
+            if (sc.scrollTop > 0 && sc.scrollHeight > sc.clientHeight + 20) {
+              sc.scrollTop = 0;
+            }
+          }
+        } catch {}
+      } else if (!isReel && window.scrollY > 0) {
+        try { window.scrollTo(0, 0); } catch {}
+      }
+    }
+
+    const searchRoot = activePostDialog || document;
+    let allBtns = [...searchRoot.querySelectorAll('button, [role="button"]')].filter(isVis);
+    if (!allBtns.length && activePostDialog) {
+      allBtns = [...document.querySelectorAll('button, [role="button"]')].filter(isVis);
+    }
+
     const scored = [];
+    const structuralDots = [];
     const sampleButtons = [];
     for (const b of allBtns) {
       if (b.disabled === true || b.getAttribute('aria-disabled') === 'true') continue;
@@ -438,54 +545,87 @@ async function openPostActionMenu(page, { isReel = false, skipIndex = 0 } = {}) 
       const r = b.getBoundingClientRect();
       const matchedPost = postRe.test(aria) || (txt.length <= 24 && postRe.test(txt));
       const compactMenuIcon = hasMenuPopup && r.width <= 68 && r.height <= 68 && !navExcludeRe.test(label);
-      if (!matchedPost && !compactMenuIcon) continue;
+
+      // 结构化无标签三点图标兜底：应对 Facebook 某些新界面（成效分析左侧预览卡 / 照片灯箱 / 小组弹窗）去掉 aria-label 的 SVG 三点按钮
+      if (!matchedPost && !compactMenuIcon) {
+        const isSmallIcon = r.width >= 20 && r.width <= 54 && r.height >= 20 && r.height <= 54;
+        const hasSvgOrIcon = Boolean(b.querySelector('svg, i'));
+        const emptyOrDotsTxt = !txt || /^[•·.…]{2,4}$/.test(txt);
+        const notCommentOrReaction = !navExcludeRe.test(label) && !b.closest('form');
+        if (isSmallIcon && hasSvgOrIcon && emptyOrDotsTxt && notCommentOrReaction) {
+          const inCardOrArticle = Boolean(b.closest('[role="dialog"], [role="article"], [role="complementary"], [role="main"]'));
+          if (inCardOrArticle && r.top >= 64 && r.top <= (isInsights ? 420 : 340)) {
+            let sScore = 35;
+            if (b.closest('[role="dialog"]')) sScore += 45;
+            if (isPhotoTheater && r.left > window.innerWidth * 0.55) sScore += 35;
+            if (isInsights && r.left < window.innerWidth * 0.52) sScore += 35;
+            if (b.querySelector('svg circle, svg path')) sScore += 10;
+            structuralDots.push({ el: b, score: sScore, aria: label || 'svg-dots-icon', bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) });
+          }
+        }
+        continue;
+      }
+
       let score = 0;
       if (exactPostRe.test(aria)) score += 150;
       else if (matchedPost) score += 100;
       else score += 50;
       if (hasMenuPopup) score += 20;
-      // V8.1.86: 小组帖详情弹窗（如「XXX 的帖子」）打开时，优先点弹窗内部的「…」菜单，绝不点到背景动态流里的其它帖文！
+      // V8.1.86 / V8.1.89: 小组帖详情弹窗（如「XXX 的帖子」）打开时，优先点弹窗内部的「…」菜单，绝不点到背景动态流里的其它帖文！
       const inPostDialog = Boolean(b.closest('[role="dialog"]'));
-      if (inPostDialog) score += 90;
+      if (inPostDialog) score += 110;
+      if (isPhotoTheater && (b.closest('[role="complementary"]') || r.left > window.innerWidth * 0.55) && r.top < 320) score += 45;
+      if (isInsights && r.left < window.innerWidth * 0.55 && r.top < 420) score += 40;
+      if (isVideoWatch && r.top < 480) score += 20;
       if (isReel && r.left > window.innerWidth * 0.45 && r.width <= 72 && r.height <= 72) score += 25;
       if (!isReel) score -= Math.min(35, Math.round(r.top / 45));
       scored.push({ el: b, score, aria: label || 'menu-icon', bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) });
     }
-    scored.sort((a, b) => b.score - a.score);
-    const chosen = scored[skipIndex] || null;
+
+    const combined = scored.length ? scored : structuralDots;
+    combined.sort((a, b) => b.score - a.score);
+    const chosen = combined[skipIndex] || null;
     if (!chosen) {
       return {
         clicked: false,
-        totalCandidates: scored.length,
-        candidateLabels: scored.slice(0, 6).map(x => x.aria),
+        totalCandidates: combined.length,
+        candidateLabels: combined.slice(0, 6).map(x => x.aria),
         sampleButtons,
       };
     }
     chosen.el.scrollIntoView({ block: 'center', behavior: 'instant' });
     const rr = chosen.el.getBoundingClientRect();
+    try {
+      chosen.el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      chosen.el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+    } catch {}
     chosen.el.click();
     return {
       clicked: true,
       label: chosen.aria,
       bx: Math.round(rr.left + rr.width / 2) || chosen.bx,
       by: Math.round(rr.top + rr.height / 2) || chosen.by,
-      totalCandidates: scored.length,
-      candidateLabels: scored.slice(0, 6).map(x => x.aria),
+      totalCandidates: combined.length,
+      candidateLabels: combined.slice(0, 6).map(x => x.aria),
     };
   }, {
     postMenuReSrc: POST_MENU_RE.source,
     commentOnlyReSrc: COMMENT_ONLY_MENU_RE.source,
     navExcludeReSrc: NAV_MENU_EXCLUDE_RE.source,
     isReel: Boolean(isReel),
+    isPhotoTheater: Boolean(isPhotoTheater),
+    isVideoWatch: Boolean(isVideoWatch),
+    isInsights: Boolean(isInsights),
     skipIndex: Math.max(0, Number(skipIndex) || 0),
   }).catch(() => ({ clicked: false, totalCandidates: 0, candidateLabels: [], sampleButtons: [] }));
 }
 
 async function clickEditInPostMenu(page) {
-  return page.evaluate(({ exactSrc, looseSrc }) => {
+  return page.evaluate(({ exactSrc, looseSrc, manageSrc }) => {
     /*CLICK_EDIT_POST_MENU*/
     const exact = new RegExp(exactSrc, 'i');
     const loose = new RegExp(looseSrc, 'i');
+    const manage = new RegExp(manageSrc, 'i');
     const isVis = el => {
       if (!el) return false;
       const r = el.getBoundingClientRect();
@@ -493,15 +633,23 @@ async function clickEditInPostMenu(page) {
       const st = getComputedStyle(el);
       return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
     };
-    const menus = [...document.querySelectorAll('[role="menu"]')].filter(isVis);
+    // 兼容 Facebook 标准 [role="menu"]、[role="listbox"] 及部分弹出层 [role="dialog"] 菜单卡片
+    let menus = [...document.querySelectorAll('[role="menu"], [role="listbox"]')].filter(isVis);
+    if (!menus.length) {
+      menus = [...document.querySelectorAll('[role="dialog"]')].filter(d => {
+        if (!isVis(d)) return false;
+        const r = d.getBoundingClientRect();
+        return r.width <= 440 && r.height <= 640 && d.querySelectorAll('[role="menuitem"], [role="button"], a[href]').length >= 2 && !d.querySelector('[contenteditable="true"], textarea');
+      });
+    }
     if (!menus.length) return { menuOpen: false, clicked: false, items: [] };
     const items = [];
     for (const re of [exact, loose]) {
       for (const menu of menus) {
-        const candidates = [...menu.querySelectorAll('[role="menuitem"], [role="button"], a[role="menuitem"]')].filter(isVis);
+        const candidates = [...menu.querySelectorAll('[role="menuitem"], [role="option"], [role="button"], a[role="menuitem"], a[href]')].filter(isVis);
         for (const item of candidates) {
           const txt = String(item.innerText || item.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-          if (txt && !items.includes(txt)) items.push(txt);
+          if (txt && txt.length <= 90 && !items.includes(txt)) items.push(txt);
           if (txt && re.test(txt)) {
             item.scrollIntoView({ block: 'center', behavior: 'instant' });
             const r = item.getBoundingClientRect();
@@ -511,25 +659,39 @@ async function clickEditInPostMenu(page) {
         }
       }
     }
+    // 检查是否存在「管理帖子 / Manage post」二级子菜单入口
+    for (const menu of menus) {
+      const candidates = [...menu.querySelectorAll('[role="menuitem"], [role="button"]')].filter(isVis);
+      for (const item of candidates) {
+        const txt = String(item.innerText || item.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        if (txt && manage.test(txt)) {
+          const r = item.getBoundingClientRect();
+          item.click();
+          return { menuOpen: true, clicked: false, openedSubmenu: true, text: txt, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2), items };
+        }
+      }
+    }
     return { menuOpen: true, clicked: false, items };
-  }, { exactSrc: EDIT_POST_MENU_RE.source, looseSrc: EDIT_POST_LOOSE_RE.source }).catch(() => ({ menuOpen: false, clicked: false, items: [] }));
+  }, { exactSrc: EDIT_POST_MENU_RE.source, looseSrc: EDIT_POST_LOOSE_RE.source, manageSrc: MBS_MANAGE_MENU_RE.source }).catch(() => ({ menuOpen: false, clicked: false, items: [] }));
 }
 
-const NON_POST_EDITOR_RE = /搜索|搜尋|search|评论|評論|留言|回复|回覆|回应|回應|comment|reply|answer|komentar|комментар|respuesta|répondre|kommentieren|コメント|댓글|以.{1,48}的身份/i;
-const EDIT_DIALOG_HEADING_RE = /编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑\s*reels?|編輯\s*reels?|编辑视频|編輯影片|编辑说明|编辑描述|edit post|edit reels?|edit video|редактировать|izmeni|uredi|editar|modifier|bearbeiten/i;
-const POST_VIEW_DIALOG_HEADING_RE = /(?:的帖子|的貼文|的贴文|'s post|’s post|的动态|的動態)\s*$/i;
+const NON_POST_EDITOR_RE = /搜索|搜尋|search|评论|評論|留言|回复|回覆|回应|回應|comment|reply|answer|komentar|комментар|respuesta|répondre|kommentieren|コメント|댓글|以.{1,48}的身份|添加标题|新增標題|video title|标题\(选填\)|title \(optional\)/i;
+const EDIT_DIALOG_HEADING_RE = /编辑帖子|編輯貼文|编辑帖文|編輯帖子|编辑\s*reels?|編輯\s*reels?|编辑视频|編輯影片|编辑照片|編輯相片|编辑说明|编辑描述|edit post|edit reels?|edit video|edit photo|редактировать|izmeni|uredi|измени|уреди|editar|modifier|bearbeiten|modifica|chỉnh sửa|แก้ไข|投稿を編集|게시물 수정|düzenle|edytuj/i;
+const POST_VIEW_DIALOG_HEADING_RE = /(?:的帖子|的貼文|的贴文|'s post|’s post|的动态|的動態|的影片|的视频|објава|публикация|publicación|publication|beitrag)\s*$/i;
 
 async function locateEditDialogEditor(page) {
   const curUrl = String(page.url?.() || '');
-  const isPostEditPage = /\/post\/edit\b/i.test(curUrl);
+  const isPostEditPage = /\/(?:post|videos?)\/edit\b/i.test(curUrl);
   const isMbsComposerPage = /business\.facebook\.com\/latest\/composer\b/i.test(curUrl);
+  const isMobileEditPage = /^https?:\/\/(?:m|mbasic)\.facebook\.com\//i.test(curUrl);
+  const isPhotoTheater = /\/photo(?:\.php|s\/)|\bfbid=\d+/i.test(curUrl);
   const dialogs = page.locator('[role="dialog"]');
   const dCount = await dialogs.count().catch(() => 0);
   for (let i = dCount - 1; i >= 0; i--) {
     const dialog = dialogs.nth(i);
     if (!(await dialog.isVisible().catch(() => false))) continue;
 
-    // V8.1.86: 严防把小组帖详情弹窗（如「XXX 的帖子」）误当成「编辑帖子」弹窗！
+    // V8.1.86 / V8.1.89: 严防把小组帖详情弹窗（如「XXX 的帖子」）误当成「编辑帖子」弹窗！
     // 只有含「编辑帖子」标题或含「保存」提交按钮（且不是帖子详情+点赞评论栏弹窗）的对话框才允许进入编辑！
     const dlgCheck = await dialog.evaluate?.((el, cfg) => {
       if (!el || typeof el.querySelector !== 'function') return { allowed: true, tagged: false };
@@ -552,7 +714,7 @@ async function locateEditDialogEditor(page) {
         const lbl = String(b.getAttribute?.('aria-label') || b.innerText || '').replace(/\s+/g, ' ').trim();
         return lbl && !excludeSaveRe.test(lbl) && saveRe.test(lbl);
       });
-      const hasPostActionBar = visBtns.some(b => /^(?:赞|讚|like|分享|share|转发|轉發)$/i.test(String(b.innerText || b.getAttribute?.('aria-label') || '').trim()));
+      const hasPostActionBar = visBtns.some(b => /^(?:赞|讚|like|分享|share|转发|轉發|свиђа ми се|подели|me gusta|j'aime|gefällt mir)$/i.test(String(b.innerText || b.getAttribute?.('aria-label') || '').trim()));
       if ((looksLikePostViewer || (hasPostActionBar && !hasEditHeading)) && !hasSaveBtn) {
         return { allowed: false, reason: 'post-detail-modal-not-edit', titles: allTitles.slice(0, 3) };
       }
@@ -590,14 +752,13 @@ async function locateEditDialogEditor(page) {
           el.closest('[role="presentation"]')?.getAttribute?.('aria-label') || '',
         ].join(' ');
         if (nonPostRe.test(attrs)) return { isComment: true, reason: 'attr-comment' };
-        // 若同个 form 内部有“评论提交/发表评论/发送评论”按钮或贴图/GIF 评论工具条且没有保存按钮，则是评论框
         const form = el.closest('form');
         if (form) {
           const formBtns = [...form.querySelectorAll('button, [role="button"]')].map(b =>
             String(b.getAttribute?.('aria-label') || b.innerText || '').trim()
           );
           const hasCommentSubmit = formBtns.some(l => /^(?:评论|評論|留言|发送评论|发表评论|comment|reply)$/i.test(l));
-          const hasSave = formBtns.some(l => /^(?:保存|儲存|更改|更新|发布|發佈|save|update|publish)$/i.test(l));
+          const hasSave = formBtns.some(l => /^(?:保存|儲存|更改|更新|发布|發佈|save|update|publish|done editing|完成编辑)$/i.test(l));
           if (hasCommentSubmit && !hasSave) return { isComment: true, reason: 'comment-form-submit' };
         }
         return { isComment: false };
@@ -618,11 +779,11 @@ async function locateEditDialogEditor(page) {
       return { dialog, editor: ed, inline: false, fullPageEdit: false, mbsEdit: isMbsComposerPage, taggedDialog: Boolean(taggedDialog) };
     }
   }
-  // 兜底：Facebook 新版「编辑 Reels」（/post/edit/）与 Meta Business Suite「编辑已发布的帖子」（/latest/composer/）
-  // 均为整页布局，正文框不在 [role="dialog"] 内。
-  const selectors = (isPostEditPage || isMbsComposerPage)
-    ? '[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea'
-    : '[role="main"] [role="textbox"][contenteditable="true"], [role="main"] [data-lexical-editor="true"], [role="main"] textarea, form [role="textbox"][contenteditable="true"], form textarea, [role="textbox"][contenteditable="true"], [data-lexical-editor="true"]';
+  // 兜底：Facebook 新版「编辑 Reels」（/post/edit/）、视频编辑（/videos/edit）、照片灯箱内嵌编辑、
+  // 移动版（m.facebook.com）以及 Meta Business Suite「编辑已发布的帖子」（/latest/composer/）均为非 dialog 布局。
+  const selectors = (isPostEditPage || isMbsComposerPage || isMobileEditPage)
+    ? '[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea[name="xc_message"], textarea'
+    : '[role="complementary"] [role="textbox"][contenteditable="true"], [role="complementary"] textarea, [role="main"] [role="textbox"][contenteditable="true"], [role="main"] [data-lexical-editor="true"], [role="main"] textarea, form [role="textbox"][contenteditable="true"], form textarea, [role="textbox"][contenteditable="true"], [data-lexical-editor="true"]';
   const inlineEditors = page.locator(selectors);
   const iCount = await inlineEditors.count().catch(() => 0);
   for (let j = 0; j < iCount; j++) {
@@ -632,8 +793,29 @@ async function locateEditDialogEditor(page) {
       + ' ' + String((await ed.getAttribute('placeholder').catch(() => '')) || '')
       + ' ' + String((await ed.getAttribute('aria-placeholder').catch(() => '')) || '');
     if (NON_POST_EDITOR_RE.test(aria)) continue;
-    if (isPostEditPage || isMbsComposerPage || /描述|说明|正文|文字|编辑|新鲜事|describe|caption|reels?|post|mind|text/i.test(aria)) {
-      return { dialog: null, editor: ed, inline: true, fullPageEdit: isPostEditPage || isMbsComposerPage, mbsEdit: isMbsComposerPage };
+    // 照片灯箱内嵌编辑：若同面板存在「完成编辑 / 保存」按钮，即使 aria 为空也可精准识别为正文编辑框
+    let hasNearbySave = false;
+    if (isPhotoTheater && typeof ed.evaluate === 'function') {
+      hasNearbySave = await ed.evaluate((el, saveSrc) => {
+        const re = new RegExp(saveSrc, 'i');
+        const box = el.closest('[role="complementary"], form, [role="main"]');
+        if (!box) return false;
+        return [...box.querySelectorAll('button, [role="button"]')].some(b => {
+          const r = b.getBoundingClientRect();
+          if (r.width < 12 || r.height < 12) return false;
+          const lbl = String(b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          return lbl && re.test(lbl);
+        });
+      }, SAVE_EDIT_RE.source).catch(() => false);
+    }
+    if (
+      isPostEditPage
+      || isMbsComposerPage
+      || isMobileEditPage
+      || hasNearbySave
+      || /描述|说明|正文|文字|编辑|新鲜事|describe|caption|reels?|post|mind|text|опис|описание|descripción|description|beschreibung/i.test(aria)
+    ) {
+      return { dialog: null, editor: ed, inline: true, fullPageEdit: isPostEditPage || isMbsComposerPage || isMobileEditPage, mbsEdit: isMbsComposerPage };
     }
   }
   return null;
@@ -678,87 +860,104 @@ async function editPostViaMetaBusinessSuite({
   let autoDecision = null;
 
   if (!/business\.facebook\.com\/latest\/composer/i.test(String(page.url?.() || ''))) {
-    const mbsUrl = `https://business.facebook.com/latest/posts/published_posts/?asset_id=${encodeURIComponent(assetId)}`;
-    await step(task, page, '正在打开 Meta Business Suite「已发布帖文」尝试编辑…');
-    await page.goto(mbsUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await sleep(3200);
+    const isReelLink = /\/reels?\//i.test(String(link || ''));
+    const mbsUrls = isReelLink
+      ? [
+        `https://business.facebook.com/latest/posts/published_posts/?asset_id=${encodeURIComponent(assetId)}`,
+        `https://business.facebook.com/latest/posts/reels/?asset_id=${encodeURIComponent(assetId)}`,
+      ]
+      : [
+        `https://business.facebook.com/latest/posts/published_posts/?asset_id=${encodeURIComponent(assetId)}`,
+      ];
 
-    // 若有帖文/Reels 编号，在「按编号或配文搜索」输入编号精准定位
-    if (postId) {
-      const searched = await page.evaluate(pid => {
-        /*MBS_SEARCH_POST*/
-        const inputs = [...document.querySelectorAll('input[type="search"], input[type="text"], input[placeholder*="编号"], input[placeholder*="搜索"], input[aria-label*="搜索"], input[placeholder*="Search"]')];
-        const box = inputs.find(el => {
-          const r = el.getBoundingClientRect();
-          return r.width > 80 && r.height > 16;
-        });
-        if (!box) return { found: false };
-        box.focus();
-        const r = box.getBoundingClientRect();
-        return { found: true, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
-      }, postId).catch(() => ({ found: false }));
-      if (searched.found) {
-        if (page.mouse?.click) await page.mouse.click(searched.bx, searched.by).catch(() => {});
-        await sleep(200);
-        if (page.keyboard?.press) await page.keyboard.press('Control+a').catch(() => {});
-        if (page.keyboard?.insertText) await page.keyboard.insertText(postId).catch(() => {});
-        if (page.keyboard?.press) await page.keyboard.press('Enter').catch(() => {});
-        await sleep(2800);
-      }
-    }
+    let enteredComposer = false;
+    for (const mbsUrl of mbsUrls) {
+      await step(task, page, isReelLink && mbsUrl.includes('/reels/') ? '正在打开 Meta Business Suite「Reels」列表尝试编辑…' : '正在打开 Meta Business Suite「已发布帖文」尝试编辑…');
+      await page.goto(mbsUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await sleep(3000);
+      await dismissFacebookObstructions(page, { logger, sleep });
 
-    // 在列表中找到目标行（或搜索后首行）的「…」按钮
-    const dotBtn = await page.evaluate(pid => {
-      /*MBS_OPEN_ROW_MENU*/
-      const isVis = el => {
-        if (!el) return false;
-        const r = el.getBoundingClientRect();
-        if (r.width < 12 || r.height < 12 || r.top < 120) return false;
-        const st = getComputedStyle(el);
-        return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
-      };
-      const rows = [...document.querySelectorAll('[role="row"], tr')].filter(isVis);
-      const findDotsInRow = row => {
-        const btns = [...row.querySelectorAll('button, [role="button"]')].filter(isVis);
-        return btns.find(b => {
-          const txt = String(b.innerText || '').trim();
-          const aria = String(b.getAttribute('aria-label') || '').trim();
-          return /^(\.\.\.|…|更多|more|操作|actions)/i.test(aria || txt)
-            || (b.getAttribute('aria-haspopup') === 'menu' && !/速推|boost|筛选|filter/i.test(aria + txt));
-        }) || null;
-      };
-      const matchingRow = pid ? rows.find(r => (r.innerText || '').includes(pid) || (r.innerHTML || '').includes(pid)) : null;
-      const ordered = matchingRow ? [matchingRow, ...rows.filter(r => r !== matchingRow)] : rows;
-      for (const row of ordered) {
-        if (/发布日期|标题|状态/.test(String(row.innerText || '').slice(0, 40))) continue;
-        const btn = findDotsInRow(row);
-        if (btn) {
-          btn.scrollIntoView({ block: 'center', behavior: 'instant' });
-          const r = btn.getBoundingClientRect();
-          btn.click();
-          return { clicked: true, matchedPid: row === matchingRow, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+      // 若有帖文/Reels 编号，在「按编号或配文搜索」输入编号精准定位
+      if (postId) {
+        const searched = await page.evaluate(pid => {
+          /*MBS_SEARCH_POST*/
+          const inputs = [...document.querySelectorAll('input[type="search"], input[type="text"], input[placeholder*="编号"], input[placeholder*="編號"], input[placeholder*="搜索"], input[aria-label*="搜索"], input[placeholder*="Search" i], input[aria-label*="Search" i]')];
+          const box = inputs.find(el => {
+            const r = el.getBoundingClientRect();
+            return r.width > 80 && r.height > 16;
+          });
+          if (!box) return { found: false };
+          box.focus();
+          const r = box.getBoundingClientRect();
+          return { found: true, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+        }, postId).catch(() => ({ found: false }));
+        if (searched.found) {
+          if (page.mouse?.click) await page.mouse.click(searched.bx, searched.by).catch(() => {});
+          await sleep(200);
+          if (page.keyboard?.press) await page.keyboard.press('Control+a').catch(() => {});
+          if (page.keyboard?.insertText) await page.keyboard.insertText(postId).catch(() => {});
+          if (page.keyboard?.press) await page.keyboard.press('Enter').catch(() => {});
+          await sleep(2800);
         }
       }
-      return { clicked: false };
-    }, postId).catch(() => ({ clicked: false }));
 
-    if (!dotBtn.clicked) return null;
-    await sleep(900);
+      // 在列表中找到目标行（或搜索后首行）的「…」按钮
+      const dotBtn = await page.evaluate(pid => {
+        /*MBS_OPEN_ROW_MENU*/
+        const isVis = el => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 12 || r.height < 12 || r.top < 120) return false;
+          const st = getComputedStyle(el);
+          return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+        };
+        const rows = [...document.querySelectorAll('[role="row"], tr')].filter(isVis);
+        const findDotsInRow = row => {
+          const btns = [...row.querySelectorAll('button, [role="button"]')].filter(isVis);
+          return btns.find(b => {
+            const txt = String(b.innerText || '').trim();
+            const aria = String(b.getAttribute('aria-label') || '').trim();
+            return /^(\.\.\.|…|更多|more|操作|actions)/i.test(aria || txt)
+              || (b.getAttribute('aria-haspopup') === 'menu' && !/速推|boost|筛选|filter/i.test(aria + txt));
+          }) || null;
+        };
+        const matchingRow = pid ? rows.find(r => (r.innerText || '').includes(pid) || (r.innerHTML || '').includes(pid)) : null;
+        const ordered = matchingRow ? [matchingRow, ...rows.filter(r => r !== matchingRow)] : rows;
+        for (const row of ordered) {
+          if (/发布日期|發佈日期|标题|標題|状态|狀態|date published/i.test(String(row.innerText || '').slice(0, 48))) continue;
+          const btn = findDotsInRow(row);
+          if (btn) {
+            btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const r = btn.getBoundingClientRect();
+            btn.click();
+            return { clicked: true, matchedPid: row === matchingRow, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+          }
+        }
+        return { clicked: false };
+      }, postId).catch(() => ({ clicked: false }));
 
-    // 悬停/点击「管理帖子」展开子菜单
-    const manageHit = await clickVisibleButtonMatching(page, [MBS_MANAGE_MENU_RE.source]);
-    if (manageHit.clicked && page.mouse?.move && manageHit.bx > 0) {
-      await page.mouse.move(manageHit.bx, manageHit.by).catch(() => {});
-      await sleep(750);
+      if (!dotBtn.clicked) continue;
+      await sleep(900);
+
+      // 悬停/点击「管理帖子」展开子菜单
+      const manageHit = await clickVisibleButtonMatching(page, [MBS_MANAGE_MENU_RE.source]);
+      if (manageHit.clicked && page.mouse?.move && manageHit.bx > 0) {
+        await page.mouse.move(manageHit.bx, manageHit.by).catch(() => {});
+        await sleep(750);
+      }
+
+      // 点击子菜单中的「编辑帖子 / 编辑 Reel」
+      let editHit = await clickEditInPostMenu(page);
+      if (!editHit.clicked) {
+        const btnHit = await clickVisibleButtonMatching(page, [EDIT_POST_MENU_RE.source, EDIT_POST_LOOSE_RE.source]);
+        if (btnHit.clicked) editHit = { menuOpen: true, clicked: true, text: btnHit.text };
+      }
+      if (editHit.clicked) {
+        enteredComposer = true;
+        break;
+      }
     }
-
-    // 点击子菜单中的「编辑帖子」
-    let editHit = await clickEditInPostMenu(page);
-    if (!editHit.clicked) {
-      const btnHit = await clickVisibleButtonMatching(page, [EDIT_POST_MENU_RE.source, EDIT_POST_LOOSE_RE.source]);
-      if (btnHit.clicked) editHit = { menuOpen: true, clicked: true, text: btnHit.text };
-    }
-    if (!editHit.clicked) return null;
+    if (!enteredComposer) return null;
   }
 
   // 等待进入 Meta Business Suite「编辑已发布的帖子」（/latest/composer/）
@@ -819,6 +1018,131 @@ async function editPostViaMetaBusinessSuite({
     beforeMetrics: liveMetrics,
     executedAt: new Date().toISOString(),
     message: autoDecision?.summary ? `Meta Business Suite 改帖成功（${autoDecision.summary}）` : 'Meta Business Suite 改帖已保存成功',
+  };
+}
+
+// V8.1.89: 当 /post/edit/（编辑 Reels）或长小组编辑弹窗把底部「保存 / 更改 / Save」按钮压出视口下方时，
+// 自动将编辑容器滚至底部，使保存按钮完全进入视野可被点击。
+async function scrollEditContainerToRevealSave(page, scopeSelector = '') {
+  if (!page || typeof page.evaluate !== 'function') return false;
+  return page.evaluate(({ scopeSelector }) => {
+    /*SCROLL_REVEAL_SAVE*/
+    try {
+      const root = scopeSelector ? (document.querySelector(scopeSelector) || document.body) : document.body;
+      if (!root) return false;
+      let moved = false;
+      const nodes = [root, ...root.querySelectorAll('div, form, aside, section')];
+      for (let i = 0; i < Math.min(nodes.length, 160); i++) {
+        const el = nodes[i];
+        if (!el) continue;
+        const st = getComputedStyle(el);
+        const scrollable = /(?:auto|scroll|overlay)/.test(`${st.overflowY} ${st.overflow}`);
+        if (scrollable && el.scrollHeight > el.clientHeight + 40 && el.clientHeight >= 160) {
+          const prev = el.scrollTop;
+          el.scrollTop = el.scrollHeight;
+          if (el.scrollTop !== prev) moved = true;
+        }
+      }
+      if (window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 20) {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        moved = true;
+      }
+      return moved;
+    } catch {
+      return false;
+    }
+  }, { scopeSelector }).catch(() => false);
+}
+
+// V8.1.89: 移动版 m.facebook.com 轻量改帖兜底（适用于非 Reels 专页帖/小组帖在桌面 React 界面偶发改版时无缝接力）
+async function editPostViaMobileFallback({
+  page,
+  link,
+  targetCaption,
+  resolveCaption = null,
+  captionsMatch = defaultCaptionsMatch,
+  liveMetrics = null,
+  task = null,
+  step = async () => {},
+  logger = null,
+  sleep = defaultSleep,
+} = {}) {
+  let mobileUrl = '';
+  try {
+    const u = new URL(String(link || ''));
+    if (!/(?:^|\.)facebook\.com$/i.test(u.hostname)) return null;
+    if (/\/reels?\//i.test(u.pathname)) return null;
+    u.hostname = 'm.facebook.com';
+    mobileUrl = u.href;
+  } catch {
+    return null;
+  }
+  await step(task, page, '桌面界面未匹配编辑入口，正在切换轻量移动版页面尝试改帖…');
+  await page.goto(mobileUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+  await sleep(2200);
+  await dismissFacebookObstructions(page, { logger, sleep });
+
+  // 1. 尝试直接点「更多 / …」或直接寻找页面上的「编辑帖子」链接/按钮
+  let editHit = await clickVisibleButtonMatching(page, [EDIT_POST_MENU_RE.source, EDIT_POST_LOOSE_RE.source]);
+  if (!editHit.clicked) {
+    const menuHit = await openPostActionMenu(page, { isReel: false, skipIndex: 0 });
+    if (menuHit.clicked) {
+      await sleep(900);
+      editHit = await clickEditInPostMenu(page);
+      if (!editHit.clicked) {
+        const directBtn = await clickVisibleButtonMatching(page, [EDIT_POST_MENU_RE.source, EDIT_POST_LOOSE_RE.source]);
+        if (directBtn.clicked) editHit = { menuOpen: true, clicked: true, text: directBtn.text };
+      }
+    }
+  }
+  if (!editHit.clicked) return null;
+
+  let found = null;
+  for (let i = 0; i < 14; i++) {
+    await sleep(450);
+    found = await locateEditDialogEditor(page);
+    if (found) break;
+  }
+  if (!found) return null;
+
+  const { editor } = found;
+  const edPlaceholder = String((await editor.getAttribute?.('aria-placeholder').catch(() => '')) || (await editor.getAttribute?.('placeholder').catch(() => '')) || '');
+  const beforeText = await readEditorText(editor, edPlaceholder);
+  let nextTarget = String(targetCaption || '');
+  let autoDecision = null;
+  if (typeof resolveCaption === 'function') {
+    const resolved = await resolveCaption({ liveMetrics, curUrl: page.url?.() || mobileUrl, isReel: false, liveEditorText: beforeText });
+    if (resolved && typeof resolved === 'object') {
+      autoDecision = resolved.decision || resolved;
+      if (autoDecision?.skipEdit) {
+        return { ok: true, skipped: true, viaMobile: true, autoDecision, beforeMetrics: liveMetrics, executedAt: new Date().toISOString(), message: autoDecision.summary };
+      }
+      const resolvedText = String(resolved.nextCaption ?? resolved.caption ?? '').replace(/\r\n/g, '\n');
+      if (resolvedText.trim()) nextTarget = resolvedText;
+    }
+  }
+
+  const matched = await replaceEditorCaption(page, editor, nextTarget, edPlaceholder, { captionsMatch, sleep });
+  if (!matched) return null;
+
+  await scrollEditContainerToRevealSave(page, '');
+  let saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source, MBS_SAVE_EDIT_RE.source], { excludeLabelReSrc: SAVE_EDIT_EXCLUDE_RE.source });
+  if (!saveClick.clicked) {
+    await nudgeEditorDirtyState(page, editor, nextTarget, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
+    saveClick = await clickVisibleButtonMatching(page, [SAVE_EDIT_RE.source, MBS_SAVE_EDIT_RE.source], { excludeLabelReSrc: SAVE_EDIT_EXCLUDE_RE.source });
+  }
+  if (!saveClick.clicked) return null;
+
+  await sleep(2400);
+  logger?.info?.('移动版轻量兜底改帖成功', JSON.stringify({ link, mobileUrl, captionLen: nextTarget.length }));
+  return {
+    ok: true,
+    viaMobile: true,
+    resolvedCaption: nextTarget,
+    autoDecision,
+    beforeMetrics: liveMetrics,
+    executedAt: new Date().toISOString(),
+    message: autoDecision?.summary ? `移动版兜底改帖成功（${autoDecision.summary}）` : '移动版兜底改帖已保存成功',
   };
 }
 
@@ -966,7 +1290,25 @@ async function replaceEditorCaption(page, editor, targetCaption, placeholder = '
     if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) return true;
   }
 
-  // 路径 2：兜底使用 editor.fill，并立即补一次无损真实键击激活 Facebook Group Lexical 脏状态！
+  // 路径 2：Lexical 原生 ClipboardEvent('paste') 注入兜底（应对输入法/焦点异常吞字符，且会触发 Lexical 内部脏状态）
+  if (!isNativeTextarea && typeof editor.evaluate === 'function') {
+    await clearEditorThoroughly(page, editor, placeholder, sleep);
+    await editor.evaluate((el, text) => {
+      try {
+        el.focus();
+        const dt = new DataTransfer();
+        dt.setData('text/plain', String(text || ''));
+        el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+      } catch {}
+    }, targetCaption).catch(() => {});
+    await sleep(360);
+    if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) {
+      await nudgeEditorDirtyState(page, editor, targetCaption, placeholder, { captionsMatch, sleep, fullRetype: false });
+      return true;
+    }
+  }
+
+  // 路径 3：兜底使用 editor.fill，并立即补一次无损真实键击激活 Facebook Group Lexical 脏状态！
   if (typeof editor.fill === 'function') {
     await focusEditorForEdit(page, editor, sleep);
     await editor.fill(targetCaption, { timeout: 15000 }).catch(() => {});
@@ -979,7 +1321,7 @@ async function replaceEditorCaption(page, editor, targetCaption, placeholder = '
     }
   }
 
-  // 路径 3：再次全选键盘输入兜底
+  // 路径 4：再次全选键盘输入兜底
   await clearEditorThoroughly(page, editor, placeholder, sleep);
   await typeMultilineText(page, targetCaption, editor);
   await sleep(420);
@@ -1096,13 +1438,15 @@ async function editFacebookPostInBrowser({
     await sleep(900);
   }
 
-  // 2. 打开目标帖文链接
+  // 2. 打开目标帖文链接并自动清理无害弹窗/引导层
   await step(task, page, '正在打开目标帖文链接…');
   await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await sleep(2400);
+  await dismissFacebookObstructions(page, { logger, sleep });
 
   const curUrl = String(page.url?.() || link || '');
-  const isReel = /\/reels?\//i.test(link) || /\/reels?\//i.test(curUrl);
+  const layout = classifyFacebookPostLayout(curUrl, link);
+  const { isReel, isGroupPost, isPhotoTheater, isVideoWatch } = layout;
 
   // 3. 改前现场读取互动数据（观看量、点赞、评论、分享），作为改帖前基线快照与自动改帖阈值判断依据
   let liveMetrics = null;
@@ -1146,18 +1490,17 @@ async function editFacebookPostInBrowser({
   }
 
   // 如果链接本身就是 Meta Business Suite 编辑链接，直接走 MBS 编辑路径
-  if (/business\.facebook\.com\/latest\/(?:composer|posts)/i.test(curUrl)) {
+  if (/business\.facebook\.com\/latest\/(?:composer|posts|reels)/i.test(curUrl)) {
     const mbsDirect = await editPostViaMetaBusinessSuite({
       page, pageEntity, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, task, step, logger, sleep,
     });
     if (mbsDirect?.ok) return mbsDirect;
   }
 
-  const isGroupPost = /\/groups\//i.test(link) || /\/groups\//i.test(curUrl);
   const tryMbsFallback = async (reason) => {
     if (isGroupPost || !pageEntity?.id) return null;
     try {
-      logger?.info?.('尝试转入 Meta Business Suite 兜底改帖', JSON.stringify({ link, pageId: pageEntity.id, reason }));
+      logger?.info?.('尝试转入 Meta Business Suite 本地兜底改帖', JSON.stringify({ link, pageId: pageEntity.id, reason }));
       return await editPostViaMetaBusinessSuite({
         page, pageEntity, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, task, step, logger, sleep,
       });
@@ -1166,19 +1509,49 @@ async function editFacebookPostInBrowser({
     }
   };
 
-  // V8.1.83: Reels / 专页帖专用「查看成效分析 -> 帖子成效分析 -> 点 ... -> 编辑帖子 -> /post/edit/」多语言路线，
+  const tryMobileFallback = async (reason) => {
+    if (isReel) return null;
+    try {
+      logger?.info?.('尝试转入移动版 m.facebook.com 本地兜底改帖', JSON.stringify({ link, isGroupPost, reason }));
+      return await editPostViaMobileFallback({
+        page, link, targetCaption, resolveCaption, captionsMatch, liveMetrics, task, step, logger, sleep,
+      });
+    } catch {
+      return null;
+    }
+  };
+
+  // 通用菜单展开并点击编辑（兼容二级子菜单「管理帖子 -> 编辑帖子」）
+  const clickEditWithSubmenuSupport = async (menuBtn) => {
+    let ec = await clickEditInPostMenu(page);
+    if (!ec.menuOpen && page.mouse?.click && menuBtn?.bx > 0) {
+      await page.mouse.click(menuBtn.bx, menuBtn.by).catch(() => {});
+      await sleep(900);
+      ec = await clickEditInPostMenu(page);
+    }
+    if (!ec.clicked && ec.openedSubmenu) {
+      if (page.mouse?.move && ec.bx > 0) await page.mouse.move(ec.bx, ec.by).catch(() => {});
+      await sleep(700);
+      const subEc = await clickEditInPostMenu(page);
+      if (subEc.clicked) return subEc;
+    }
+    return ec;
+  };
+
+  // V8.1.83 / V8.1.89: Reels / 专页帖专用「查看成效分析 -> 帖子成效分析 -> 点 ... -> 编辑帖子 -> /post/edit/」多语言纯本地路线，
   // 同时顺手从「帖子成效分析」页面补抓真实浏览量/观看量！
   const tryOpenEditViaInsights = async () => {
     const insBtn = await clickVisibleButtonMatching(page, [INSIGHTS_BTN_RE.source]);
     if (!insBtn.clicked) return { entered: false, editClick: { menuOpen: false, clicked: false, items: [] } };
     await step(task, page, `已点击「${insBtn.text || '查看成效分析'}」，正在进入帖子成效分析页…`);
     await sleep(2600);
+    await dismissFacebookObstructions(page, { logger, sleep });
     // 顺手尝试从成效分析页读取浏览量/观看量
     if (!liveMetrics || liveMetrics.views == null) {
       const insViews = await page.evaluate(() => {
         /*READ_INSIGHTS_VIEWS*/
         const text = String(document.body?.innerText || '');
-        const m = text.match(/(?:浏览量|瀏覽量|觀看次數|观看次数|views|plays|просмотры|pregledi)\s*[\r\n:：\s]*([0-9][0-9.,\s]*[万萬千kKmMbB]?)/i);
+        const m = text.match(/(?:浏览量|瀏覽量|觀看次數|观看次数|播放量|播放次数|views|plays|просмотры|pregledi|reproducciones|vues|aufrufe|visualizações|lượt xem|回視聴|조회)\s*[\r\n:：\s]*([0-9][0-9.,\s]*[万萬千kKmMbB]?)/i);
         if (!m) return null;
         let raw = String(m[1] || '').replace(/[\s,]/g, '');
         let mult = 1;
@@ -1192,20 +1565,15 @@ async function editFacebookPostInBrowser({
         liveMetrics = { ...(liveMetrics || {}), views: insViews };
       }
     }
-    // 在「帖子成效分析」左侧帖文预览卡片点「…」→「编辑帖子」
+    // 在「帖子成效分析」左侧帖文预览卡片点「…」→「编辑帖子」（支持无 aria-label 的 SVG 三点按钮）
     for (let attempt = 0; attempt < 3; attempt++) {
-      const mc = await openPostActionMenu(page, { isReel: false, skipIndex: attempt });
+      const mc = await openPostActionMenu(page, { isReel: false, isInsights: true, skipIndex: attempt });
       if (!mc.clicked) {
         if (attempt === 0) { await sleep(1200); continue; }
         break;
       }
       await sleep(900);
-      let ec = await clickEditInPostMenu(page);
-      if (!ec.menuOpen && page.mouse?.click && mc.bx > 0) {
-        await page.mouse.click(mc.bx, mc.by).catch(() => {});
-        await sleep(900);
-        ec = await clickEditInPostMenu(page);
-      }
+      const ec = await clickEditWithSubmenuSupport(mc);
       if (ec.clicked) {
         logger?.info?.('通过「查看成效分析」成功进入编辑帖子', JSON.stringify({ link, insBtn: insBtn.text || '', editText: ec.text || '' }));
         return { entered: true, editClick: ec };
@@ -1218,103 +1586,52 @@ async function editFacebookPostInBrowser({
     return { entered: true, editClick: { menuOpen: false, clicked: false, items: [] } };
   };
 
-  // Muse 多步自主接管：真正像真人一样看懂任意语言（简/繁/英/俄/塞等）与新布局，自主完成改帖并保存！
-  const tryMuseAutonomousEdit = async (failReason, { proactive = false } = {}) => {
-    if (!ai || typeof ai.hasAssistKey !== 'function' || !ai.hasAssistKey()) return null;
-    const assistDisabled = (() => { try { return store?.read?.()?.musePool?.enabled === true && store?.read?.()?.musePool?.assistEdit === false; } catch { return false; } })();
-    if (assistDisabled) return null;
-    await step(task, page, proactive
-      ? '🤖 Muse AI 正在接管浏览器：自动识别当前语言与页面布局并执行改帖…'
-      : '🤖 常规路径未匹配，正在交给 Muse 智能自主理解页面并完成改帖保存…');
-    const agentRes = await runMuseAgentLoop({
-      page,
-      ai,
-      goal: '不管当前页面是简体中文、繁体中文、英文还是其他任何语言，完成当前 Facebook 帖文或 Reels 的正文修改并保存：1) 如果菜单里直接有「编辑帖子 / 編輯貼文 / Edit post / Edit reel」，点击进入编辑框；2) 如果是 Reels 页面且「…」菜单里没有编辑项，先点击页面上的「查看成效分析 / 查看洞察報告 / See insights / View insights」按钮进入帖子成效分析页，再点击左侧帖文卡片右上角「…」→「编辑帖子 / 編輯貼文 / Edit post」进入 /post/edit/ 编辑 Reels 页面；3) 在正文/描述框填入 [[TARGET_TEXT]]；4) 点击底部「保存 / 儲存 / 更改 / Save / Publish」并确认保存完成。',
-      purpose: proactive ? 'Muse AI 自主接管浏览器改帖' : 'Muse 自主兜底完成改帖并保存',
-      targetText: targetCaption,
-      maxSteps: 10,
-      forbidNote: '严禁点击移至垃圾箱、移至私密文件夹、删除、速推、广告、退出登录或关闭放弃',
-      forbidRe: /删除|刪除|垃圾箱|回收站|私密文件夹|私密資料夾|delete|trash|archive|速推|加強推廣|boost|退出|登出|log\s*out|放弃|放棄|discard/i,
-      verifyDone: async (p, hist) => {
-        const typed = hist.some(h => h.action === 'type');
-        const clickedAfterType = hist.some((h, idx) => h.action === 'click' && idx > hist.findIndex(x => x.action === 'type'));
-        if (!typed || !clickedAfterType) return false;
-        const u = String(p.url?.() || '');
-        if (/\/post\/edit\b/i.test(u)) return false;
-        const ed = await locateEditDialogEditor(p).catch(() => null);
-        return !ed;
-      },
-      store,
-      settings,
-      logger,
-      step,
-      task,
-      accountId: account?.id || '',
-      accountName: account?.name || '',
-      sleep,
-    });
-    if (agentRes?.ok) {
-      logger?.info?.('Muse 多步智能代理完成改帖', JSON.stringify({ link, proactive, steps: agentRes.steps?.length || 0, provider: agentRes.provider || '', failReason }));
-      return {
-        ok: true,
-        viaMuseAgent: true,
-        resolvedCaption: targetCaption,
-        autoDecision,
-        beforeMetrics: liveMetrics,
-        executedAt: new Date().toISOString(),
-        message: autoDecision?.summary ? `Muse 智能改帖成功（${autoDecision.summary}）` : 'Muse 智能自主改帖并保存成功',
-      };
-    }
-    return null;
-  };
-
-  // V8.1.83: 当用户启用了「Muse 免费账号池」且开启 AI 优先接管浏览器（默认开启）且有就绪 Muse 账号时，
-  // 直接先由 Muse 像真人一样理解页面并完成操作；若 Muse 未完成再自动无缝回退到「查看成效分析 / DOM / MBS」多路兜底！
-  const musePoolState = (() => { try { return store?.read?.()?.musePool || null; } catch { return null; } })();
-  const shouldRunMuseFirst = Boolean(
-    musePoolState?.enabled === true
-    && musePoolState?.assistEdit !== false
-    && musePoolState?.museAgentFirst !== false
-    && ai?.musePool?.hasAvailableAccount?.()
-  );
-  if (shouldRunMuseFirst) {
-    const museFirstRes = await tryMuseAutonomousEdit('muse-first', { proactive: true });
-    if (museFirstRes) return museFirstRes;
-    // 若 Muse 未能完成，先回到原帖链接再由确定性多语言路线继续接力，确保改帖成功率
-    const afterMuseUrl = String(page.url?.() || '');
-    if (!sameFacebookPostUrl(afterMuseUrl, link) && !/\/post\/edit\b/i.test(afterMuseUrl)) {
-      await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-      await sleep(1800);
-    }
-  }
-
-  // 4. 打开帖文/Reels「…」操作菜单并点击「编辑帖子 / 编辑 Reel」；若菜单无编辑项（如 Reels），自动走「查看成效分析 -> ... -> 编辑帖子」
+  // V8.1.89: 100% 纯本地内置多路由确定性引擎优先执行！覆盖全部 Facebook 布局：
+  // 路线1: Reels/视频「查看成效分析 → 左侧预览卡 … → 编辑帖子 → /post/edit/」
+  // 路线2: 小组帖弹窗（自动回滚顶部 + 仅限当前弹窗作用域 + 身份回退自动重切专页）
+  // 路线3: 普通专页帖 / 照片灯箱（右侧面板 … 与内嵌编辑）/ 视频 Watch 页（编辑视频 / …）
+  // 路线4: /post/edit/ 与 /videos/edit 整页编辑（自动滚底露出保存按钮）
+  // 路线5: 移动版 m.facebook.com 轻量改帖兜底（非 Reels 专页帖与小组帖）
+  // 路线6: Meta Business Suite（published_posts + reels 双列表检索兜底）
   let editClick = { menuOpen: false, clicked: false, items: [] };
   let lastMenuClick = { clicked: false, totalCandidates: 0, candidateLabels: [], sampleButtons: [] };
   const allSeenItems = [];
 
-  // 如果当前已经在 /post/edit/ 页面（例如 Muse 已帮点进编辑页），直接跳过菜单进入填文案+保存！
-  const alreadyOnEditPage = /\/post\/edit\b/i.test(String(page.url?.() || ''));
+  const alreadyOnEditPage = /\/(?:post|videos?)\/edit\b/i.test(String(page.url?.() || ''));
   if (!alreadyOnEditPage) {
-    // 4a. Reels 场景优先尝试直接点「查看成效分析」或先检查「…」菜单
-    await step(task, page, isReel ? '正在寻找 Reels「编辑帖子」入口（支持「查看成效分析」与「…」菜单）…' : '正在打开帖文操作菜单，寻找「编辑帖子」…');
+    await step(task, page, isReel
+      ? '正在通过内置全界面引擎寻找 Reels「编辑帖子」入口（查看成效分析 / … 菜单）…'
+      : isPhotoTheater
+        ? '正在通过内置引擎定位照片帖右侧「…」菜单并进入编辑…'
+        : isVideoWatch
+          ? '正在通过内置引擎定位视频帖「编辑视频 / …」入口…'
+          : '正在通过内置引擎打开帖文操作菜单，寻找「编辑帖子」…');
 
     if (isReel) {
-      // Reels 往往「…」里没有编辑帖子，但右侧直接有「查看成效分析」（截图1->2->3）
+      // 路线 1：Reels 优先尝试「查看成效分析 -> 左侧预览卡 ... -> 编辑帖子」
       const insTry = await tryOpenEditViaInsights();
       if (insTry.editClick?.clicked) {
         editClick = insTry.editClick;
       } else if (insTry.entered) {
-        // 如果进了成效分析但没点开编辑，先退回原链接继续走后续路径
         await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
         await sleep(1800);
+        await dismissFacebookObstructions(page, { logger, sleep });
+      }
+    }
+
+    // 路线 3a：视频 / 照片页面有时直接展示显式「编辑视频 / 编辑帖子」按钮，先尝试直达
+    if (!editClick.clicked && (isVideoWatch || isPhotoTheater)) {
+      const directEdit = await clickVisibleButtonMatching(page, [EDIT_POST_MENU_RE.source]);
+      if (directEdit.clicked) {
+        editClick = { menuOpen: true, clicked: true, text: directEdit.text, bx: directEdit.bx, by: directEdit.by, items: [directEdit.text] };
       }
     }
 
     if (!editClick.clicked) {
       for (let waitRound = 0; waitRound < 3; waitRound++) {
-        lastMenuClick = await openPostActionMenu(page, { isReel, skipIndex: 0 });
+        lastMenuClick = await openPostActionMenu(page, { isReel, isPhotoTheater, isVideoWatch, skipIndex: 0 });
         if (lastMenuClick.clicked) break;
+        await dismissFacebookObstructions(page, { logger, sleep });
         await sleep(1000);
       }
 
@@ -1333,17 +1650,12 @@ async function editFacebookPostInBrowser({
       }
 
       if (lastMenuClick.clicked) {
-        const maxCandidates = Math.min(3, Math.max(1, Number(lastMenuClick.totalCandidates) || 1));
+        const maxCandidates = Math.min(4, Math.max(1, Number(lastMenuClick.totalCandidates) || 1));
         for (let idx = 0; idx < maxCandidates; idx++) {
-          const mc = idx === 0 ? lastMenuClick : await openPostActionMenu(page, { isReel, skipIndex: idx });
+          const mc = idx === 0 ? lastMenuClick : await openPostActionMenu(page, { isReel, isPhotoTheater, isVideoWatch, skipIndex: idx });
           if (!mc.clicked) break;
           await sleep(900);
-          let ec = await clickEditInPostMenu(page);
-          if (!ec.menuOpen && page.mouse?.click && mc.bx > 0) {
-            await page.mouse.click(mc.bx, mc.by).catch(() => {});
-            await sleep(900);
-            ec = await clickEditInPostMenu(page);
-          }
+          const ec = await clickEditWithSubmenuSupport(mc);
           if (Array.isArray(ec.items) && ec.items.length) {
             for (const it of ec.items) if (!allSeenItems.includes(it)) allSeenItems.push(it);
           }
@@ -1368,24 +1680,25 @@ async function editFacebookPostInBrowser({
         }
       }
 
-      // V8.1.85: 小组帖若菜单仅出现「收藏帖子 / 举报帖子 / 向小组管理员举报帖子」而没有「编辑帖子」，
-      // 往往是浏览器进入小组页时身份回退成了个人号（非发帖专页）。自动重新切换目标专页身份并重载一次重试！
+      // 路线 2 身份自愈：小组帖若菜单仅出现「收藏帖子 / 举报帖子 / 向小组管理员举报帖子」而没有「编辑帖子」，
+      // 往往是进入小组页时身份回退成了个人号。自动重新切换目标专页身份并重载重试！
       if (
         !editClick.clicked
         && isGroupPost
         && pageEntity
         && typeof ensurePageIdentity === 'function'
-        && allSeenItems.some(it => /举报|檢舉|report|向小组管理员|向社團管理員/i.test(String(it || '')))
+        && allSeenItems.some(it => /举报|檢舉|report|向小组管理员|向社團管理員|prijavi|пожаловаться|denunciar|signaler|melden/i.test(String(it || '')))
       ) {
         await step(task, page, `小组帖菜单未见编辑选项，正在重新核对专页「${pageEntity.name || pageEntity.id}」身份并重试…`);
         const reSw = await ensurePageIdentity(page, context, pageEntity, task).catch(() => null);
         if (reSw?.verified) {
           await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
           await sleep(2200);
-          const retryMenu = await openPostActionMenu(page, { isReel: false, skipIndex: 0 });
+          await dismissFacebookObstructions(page, { logger, sleep });
+          const retryMenu = await openPostActionMenu(page, { isReel: false, isPhotoTheater, isVideoWatch, skipIndex: 0 });
           if (retryMenu.clicked) {
             await sleep(900);
-            const retryEdit = await clickEditInPostMenu(page);
+            const retryEdit = await clickEditWithSubmenuSupport(retryMenu);
             if (retryEdit.clicked) {
               editClick = retryEdit;
               lastMenuClick = retryMenu;
@@ -1394,22 +1707,23 @@ async function editFacebookPostInBrowser({
         }
       }
 
-      // 普通专页帖若菜单没看到「编辑帖子」，也再尝试一次「查看成效分析 -> ... -> 编辑帖子」
+      // 普通专页帖 / 视频帖若菜单没看到「编辑帖子」，再尝试「查看成效分析 -> ... -> 编辑帖子」
       if (!editClick.clicked && !isReel) {
         const insFallback = await tryOpenEditViaInsights();
         if (insFallback.editClick?.clicked) editClick = insFallback.editClick;
       }
 
       if (!editClick.clicked) {
-        if (!shouldRunMuseFirst) {
-          const museDone = await tryMuseAutonomousEdit(!lastMenuClick.clicked ? 'menu-not-found' : (!editClick.menuOpen ? 'menu-not-open' : 'edit-item-missing'));
-          if (museDone) return museDone;
-        }
+        // 路线 6：Meta Business Suite（支持 published_posts 与 reels 双通道）
         const mbsDone = await tryMbsFallback(!lastMenuClick.clicked ? 'menu-not-found' : 'edit-item-missing');
         if (mbsDone) return mbsDone;
+        // 路线 5：移动版 m.facebook.com 轻量改帖兜底（专页帖 / 小组帖）
+        const mobileDone = await tryMobileFallback(!lastMenuClick.clicked ? 'menu-not-found' : 'edit-item-missing');
+        if (mobileDone) return mobileDone;
+
         if (!lastMenuClick.clicked) {
-          logger?.warn?.('改帖未找到操作菜单按钮', JSON.stringify({ link, curUrl, isReel, sampleButtons: lastMenuClick.sampleButtons || [] }));
-          throw actionError('未在帖文页面找到「查看成效分析」或「…」操作菜单按钮（可能帖文已删除、无权限查看或该页面布局暂未识别）。');
+          logger?.warn?.('改帖未找到操作菜单按钮', JSON.stringify({ link, curUrl, isReel, isGroupPost, isPhotoTheater, isVideoWatch, sampleButtons: lastMenuClick.sampleButtons || [] }));
+          throw actionError('未在帖文页面找到「查看成效分析」或「…」操作菜单按钮（已尝试本地多路由与 Meta Business Suite 兜底，可能帖文已删除或当前账号无权限查看）。');
         }
         if (!editClick.menuOpen) {
           logger?.warn?.('改帖点击菜单后未展开', JSON.stringify({ link, curUrl, isReel, candidateLabels: lastMenuClick.candidateLabels || [] }));
@@ -1422,11 +1736,12 @@ async function editFacebookPostInBrowser({
     }
   }
 
-  // 5. 等待编辑弹窗或 /post/edit/ 整页编辑输入框打开
+  // 5. 等待编辑弹窗或 /post/edit/、/videos/edit、照片内嵌编辑输入框打开
   await step(task, page, '已打开编辑窗口，正在定位正文输入框…');
   let found = null;
   for (let i = 0; i < 20; i++) {
     await sleep(500);
+    if (i === 2) await dismissFacebookObstructions(page, { logger, sleep });
     found = await locateEditDialogEditor(page);
     if (found) break;
     if (i === 4 && page.mouse?.click && editClick.bx > 0) {
@@ -1434,8 +1749,10 @@ async function editFacebookPostInBrowser({
     }
   }
   if (!found) {
-    const museDone = await tryMuseAutonomousEdit('editor-not-found');
-    if (museDone) return museDone;
+    const mbsDone = await tryMbsFallback('editor-not-found');
+    if (mbsDone) return mbsDone;
+    const mobileDone = await tryMobileFallback('editor-not-found');
+    if (mobileDone) return mobileDone;
     logger?.warn?.('改帖未定位到编辑输入框', JSON.stringify({ link, curUrl: page.url?.() || curUrl, isReel, clickedEditText: editClick.text || '' }));
     throw actionError('点击编辑选项后未能定位到正文输入框，请检查该帖是否支持在网页端编辑。');
   }
@@ -1460,9 +1777,7 @@ async function editFacebookPostInBrowser({
     throw actionError('填入编辑框的文案与目标内容不一致，已停止保存，请检查账号窗口。');
   }
 
-  // 7. 点击「保存 / Save」并等待弹窗关闭或 /post/edit/ 页面跳转离开
-  // V8.1.85: 严格限定在已标记的编辑弹窗 [data-nexora-edit-dialog="1"] 内寻找保存按钮（排除「保存帖子/收藏」），
-  // 并辅以真实鼠标点击 + 弹窗真实关闭/审批确认检测 + 失败自动激活脏状态重试与 Muse 接管兜底！
+  // 7. 点击「保存 / Save / 更改 / 发布」并等待弹窗关闭或 /post/edit/ 页面跳转离开
   await step(task, page, '文案核对一致，正在点击保存…');
   let saveClick = { clicked: false };
   const primarySaveScope = taggedDialog ? '[data-nexora-edit-dialog="1"]' : (dialog ? '[role="dialog"]' : '');
@@ -1487,6 +1802,10 @@ async function editFacebookPostInBrowser({
   for (let waitSave = 0; waitSave < 7; waitSave++) {
     saveClick = await clickSaveButtonOnce();
     if (saveClick.clicked) break;
+    if (waitSave === 0 || waitSave === 2) {
+      // 自动滚动编辑弹窗/整页侧栏到底部，确保底部「保存 / 更改 / Save」完全露出
+      await scrollEditContainerToRevealSave(page, primarySaveScope);
+    }
     if (!alreadyUnchanged) {
       if ((waitSave === 0 && saveClick.disabledMatch) || waitSave === 1) {
         await nudgeEditorDirtyState(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
@@ -1514,12 +1833,12 @@ async function editFacebookPostInBrowser({
     }
     const mbsDone = await tryMbsFallback('save-btn-not-found');
     if (mbsDone) return mbsDone;
-    const museDone = await tryMuseAutonomousEdit('save-btn-not-found');
-    if (museDone) return museDone;
+    const mobileDone = await tryMobileFallback('save-btn-not-found');
+    if (mobileDone) return mobileDone;
     logger?.warn?.('改帖保存按钮未激活或未找到', JSON.stringify({ link, curUrl: page.url?.() || curUrl, disabledMatch: Boolean(saveClick.disabledMatch), beforeLen: beforeText.length, targetLen: targetCaption.length }));
     throw actionError(saveClick.disabledMatch
-      ? '编辑框已填入新内容，但 Facebook「保存」按钮始终呈灰色不可点击（已尝试键盘激活与兜底，请确认该帖当前是否允许修改文案）。'
-      : '未找到可点击的「保存」按钮（已尝试键盘激活与 Meta Business Suite 兜底，请检查该帖编辑权限或页面结构）。');
+      ? '编辑框已填入新内容，但 Facebook「保存」按钮始终呈灰色不可点击（已尝试键盘激活、剪贴板注入与多路由兜底，请确认该帖当前是否允许修改文案）。'
+      : '未找到可点击的「保存」按钮（已尝试滚底展开、键盘激活与 Meta Business Suite / 移动版兜底，请检查该帖编辑权限或页面结构）。');
   }
 
   if (dialog) {
@@ -1546,7 +1865,7 @@ async function editFacebookPostInBrowser({
         if (!scope) return { closed: true, reason: 'no-visible-dialog' };
         const dlgText = String(scope.innerText || '').replace(/\s+/g, ' ').trim();
         // 小组帖编辑提交后常见“等待管理员批准 / 已保存更改”确认弹窗
-        const pendingApprovalNotice = /等待管理员批准|等待管理員核准|待审核|pending approval|submitted for approval|changes saved|已保存更改|已儲存變更/i.test(dlgText);
+        const pendingApprovalNotice = /等待管理员批准|等待管理員核准|待审核|待審核|pending approval|submitted for approval|changes saved|已保存更改|已儲存變更|измене су сачуване|cambios guardados|modifications enregistrées/i.test(dlgText);
         const editors = [...scope.querySelectorAll('[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea')]
           .filter(el => {
             if (!isVis(el)) return false;
@@ -1567,11 +1886,10 @@ async function editFacebookPostInBrowser({
         const saveBtn = saveBtns[saveBtns.length - 1] || null;
         const saveBtnDisabled = saveBtn ? (saveBtn.disabled === true || saveBtn.getAttribute('aria-disabled') === 'true') : null;
         const saveRect = saveBtn ? saveBtn.getBoundingClientRect() : null;
-        // 借鉴 Muse多容器浏览器：若编辑框和保存按钮都不在了，且页面正文已出现修改后的目标文案前缀，即可确认落库保存成功！
         if (!editors.length && !saveBtn && captionSnippet && String(document.body?.innerText || '').includes(captionSnippet)) {
           return { closed: true, reason: 'verified-caption-on-page' };
         }
-        const errorText = /(?:出错了|发生错误|无法保存|请稍后再试|未能保存|something went wrong|couldn't save|unable to edit|try again later|temporarily blocked)/i.test(dlgText)
+        const errorText = /(?:出错了|發生錯誤|发生错误|无法保存|無法儲存|请稍后再试|請稍後再試|未能保存|something went wrong|couldn't save|unable to edit|try again later|temporarily blocked)/i.test(dlgText)
           ? dlgText.slice(0, 180)
           : '';
         return {
@@ -1605,6 +1923,7 @@ async function editFacebookPostInBrowser({
 
     // 阶段 2：若编辑框仍开着，先用实时坐标真实鼠标点一次「保存」（解决 Facebook Group 弹窗忽略纯 DOM el.click() 的问题！）
     if (!closed && page.mouse?.click) {
+      await scrollEditContainerToRevealSave(page, primarySaveScope);
       const rx = lastState?.saveBx > 0 ? lastState.saveBx : (saveClick.bx || 0);
       const ry = lastState?.saveBy > 0 ? lastState.saveBy : (saveClick.by || 0);
       if (rx > 0 && ry > 0) {
@@ -1619,10 +1938,12 @@ async function editFacebookPostInBrowser({
       }
     }
 
-    // 阶段 3：若仍未关闭且无 Facebook 明确报错，主动刷新一次 Lexical 脏状态 + 重新定位点击保存（解决 fill() 兜底导致小组保存无响应！）
+    // 阶段 3：若仍未关闭且无 Facebook 明确报错，主动刷新一次 Lexical 脏状态 + 重新定位点击保存
     if (!closed && !lastState?.errorText) {
       await step(task, page, '保存后编辑框仍在，正在激活输入框状态并重试点击保存…');
+      await dismissFacebookObstructions(page, { logger, sleep });
       await nudgeEditorDirtyState(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
+      await scrollEditContainerToRevealSave(page, primarySaveScope);
       const retrySave = await clickSaveButtonOnce();
       const rx = retrySave?.bx > 0 ? retrySave.bx : (lastState?.saveBx || 0);
       const ry = retrySave?.by > 0 ? retrySave.by : (lastState?.saveBy || 0);
@@ -1636,18 +1957,14 @@ async function editFacebookPostInBrowser({
       }
     }
 
-    // 阶段 4：若仍未关闭且启用了 Muse AI，直接交给 Muse 看当前编辑弹窗完成点击保存或确认提示框！
-    if (!closed) {
-      const museSaveRes = await tryMuseAutonomousEdit('save-dialog-not-closed');
-      if (museSaveRes) return museSaveRes;
-    }
-
     // 若确认框（如「待审核」）出现，顺手关闭确认提示
     if (closed && lastState?.reason === 'approval-or-saved-notice') {
       await clickVisibleButtonMatching(page, [/^(?:确定|確定|好的|完成|关闭|關閉|ok|done|close|got it)$/i.source], { scopeSelector: '[role="dialog"]' }).catch(() => {});
     }
 
     if (!closed) {
+      const mbsDone = await tryMbsFallback('save-dialog-not-closed');
+      if (mbsDone) return mbsDone;
       const extraHint = lastState?.errorText ? `（页面提示：${lastState.errorText.slice(0, 90)}）` : '';
       logger?.warn?.('改帖保存后编辑弹窗未关闭诊断', JSON.stringify({
         link,
@@ -1660,23 +1977,24 @@ async function editFacebookPostInBrowser({
       throw actionError(`点击「保存」后编辑弹窗未关闭，未能确认改帖是否保存成功，请检查原帖。${extraHint}`);
     }
   } else if (fullPageEdit) {
-    // 整页 /post/edit/：等待跳转离开编辑页或保存按钮消失
+    // 整页 /post/edit/ 或 /videos/edit：等待跳转离开编辑页或保存按钮消失
     let leftEdit = false;
     for (let i = 0; i < 24; i++) {
       await sleep(600);
-      if (!/\/post\/edit\b/i.test(String(page.url?.() || ''))) { leftEdit = true; break; }
+      if (!/\/(?:post|videos?)\/edit\b/i.test(String(page.url?.() || ''))) { leftEdit = true; break; }
     }
     if (!leftEdit && page.mouse?.click && saveClick.bx > 0) {
+      await scrollEditContainerToRevealSave(page, '');
       await page.mouse.click(saveClick.bx, saveClick.by).catch(() => {});
       await sleep(2200);
     }
   } else {
-    // 内嵌编辑面板：等待保存提交
+    // 内嵌编辑面板（如照片灯箱内嵌编辑）：等待保存提交
     await sleep(2500);
   }
 
   await sleep(1000);
-  logger?.info?.('自动改帖成功', JSON.stringify({ link, accountId: account?.id || '', captionLen: targetCaption.length, isReel, autoAction: autoDecision?.action || '' }));
+  logger?.info?.('自动改帖成功', JSON.stringify({ link, accountId: account?.id || '', captionLen: targetCaption.length, isReel, isGroupPost, isPhotoTheater, isVideoWatch, autoAction: autoDecision?.action || '' }));
   return {
     ok: true,
     resolvedCaption: targetCaption,
@@ -1697,11 +2015,19 @@ module.exports = {
   EDIT_POST_LOOSE_RE,
   SAVE_EDIT_RE,
   MBS_SAVE_EDIT_RE,
+  SAFE_PROTECTED_DIALOG_RE,
+  SAFE_HARMLESS_PROMO_RE,
+  SAFE_COOKIE_ACCEPT_RE,
+  SAFE_DISMISS_BTN_RE,
   actionError,
   sameFacebookPostUrl,
+  classifyFacebookPostLayout,
+  dismissFacebookObstructions,
+  scrollEditContainerToRevealSave,
   captionsMatchForEdit,
   readEditorText,
   commentAndPinOnPostInBrowser,
   editPostViaMetaBusinessSuite,
+  editPostViaMobileFallback,
   editFacebookPostInBrowser,
 };

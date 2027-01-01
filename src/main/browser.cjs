@@ -12,7 +12,7 @@ const {parseFacebookCookies} = require('./cookie-import.cjs');
 const path = require('node:path');
 const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFromURL, groupKnownOwners, onPublishTarget, onPublishTargetOrComposer, scanComposer} = require('./browser-identity.cjs');
 const {createFacebookPageInBrowser} = require('./browser-page-create.cjs');
-const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser} = require('./browser-post-actions.cjs');
+const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser, dismissFacebookObstructions} = require('./browser-post-actions.cjs');
 const {normalizeMetricsSnapshot} = require('./post-edit-summary.cjs');
 const {evaluateAutoEditDecision} = require('./auto-edit-rules.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
@@ -2375,6 +2375,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       row.history = [...(row.history || []), snapshot];
       Object.assign(row, {likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, ...(viewsVal != null ? {views: viewsVal} : {}), captured, source: snapshot.source, metricApproximate: metrics.approximate, collectionMessage: result.message, collectStatus: result.status});
       if (extra.thumbMedia) row.thumbMedia = extra.thumbMedia;
+      if (extra.auto && s.settings) s.settings.autoCollectLastCompletedAt = captured;
       written = true;
     });
     if (!written) throw new UserActionError('记录已被修改或删除，未将旧链接数据写入新的记录。', 'failed');
@@ -2483,6 +2484,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         throw new AbortCollect();
       }
       phase = 'article-match';
+      await dismissFacebookObstructions(page, { logger, sleep }).catch(() => {});
       let thumbnail = '', lastError = null, usedHtmlFallback = false;
       // V8.1.76: Facebook Reels（/reel/<id>）与部分视频详情页不渲染 [role="article"] DOM，
       // 导致 articleScan 拿到 articleCount=0 并直接失败。这里复用已登录账号浏览器页面内的
@@ -2590,6 +2592,15 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           logger?.info('互动采集页面解析补采失败', JSON.stringify({taskId: task.id, recordId: id, error: (logger?.clean || redact)(e?.message || String(e)).slice(0, 200)}));
         }
       }
+      // V8.1.89: 正常 DOM 采集或 HTML 补采完成后，若 Reels/视频帖仍缺少观看量，始终补扫可见 DOM 观看数，
+      // 彻底解决「改帖总览与增长复盘」观看量经常显示 — → — 的问题！
+      if (metrics && metrics.views == null && /\/(?:reel|reels|videos?)\/|\/watch\b|[?&]v=\d/i.test(`${original.link || ''} ${pageUrlOf(page) || ''}`)) {
+        const domViews = await readReelViewsFromDom(page);
+        if (domViews != null) {
+          metrics = {...metrics, views: domViews};
+          logger?.info('互动采集 DOM 补采观看量', JSON.stringify({taskId: task.id, recordId: id, views: domViews}));
+        }
+      }
       logger?.info('互动采集匹配结果', JSON.stringify({taskId: task.id, recordId: id, scanAttempts, matchMethod: selection.matchMethod, likes: metrics.likes, comments: metrics.comments, shares: metrics.shares, views: metrics.views ?? null, conflicts: metrics.conflicts, thumbnailFound: !!thumbnail}));
       const complete = ['likes', 'comments', 'shares'].every(k => metrics[k] != null);
       if (dryRun) {
@@ -2601,7 +2612,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       if (thumbnail) { try { const saved = await media.saveRemoteThumbnail(thumbnail); thumbMedia = typeof saved === 'string' ? saved : saved?.mediaId || saved?.id || ''; } catch (e) { logger?.error('互动采集缩略图保存失败', JSON.stringify({taskId: task.id, recordId: id, phase, error: (logger?.clean || redact)(e?.stack || e?.message || String(e)).slice(0, 2500)})); } }
       phase = 'save-record';
       checkCanceled(task);
-      return saveCollected(id, original, metrics, {source: 'Facebook 可见页面', matchMethod: selection.matchMethod, approximate: metrics.approximate, evidence: metrics.evidence, thumbMedia}).result;
+      return saveCollected(id, original, metrics, {source: 'Facebook 可见页面', matchMethod: selection.matchMethod, approximate: metrics.approximate, evidence: metrics.evidence, thumbMedia, auto: Boolean(task?.collectOptions?.auto)}).result;
     } catch (err) {
       if (err instanceof TaskCanceled || err instanceof AbortCollect) throw err;
       const closed = err instanceof BrowserClosedError || isTargetClosedError(err);
@@ -8622,10 +8633,10 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const el = nodes[i];
           if (el.closest?.('[role="banner"], [role="navigation"], [role="complementary"]')) continue;
           const aria = String(el.getAttribute?.('aria-label') || '').trim();
-          if (aria && aria.length <= 48 && /(?:views?|plays?|播放|观看|觀看|次播放|次观看|просмотр)/i.test(aria)) out.push(aria);
+          if (aria && aria.length <= 56 && /(?:views?|plays?|播放|观看|觀看|浏览量|瀏覽量|次播放|次观看|просмотр|pregled|reproduccion|vues|aufrufe|visualiza|lượt xem|回視聴|조회)/i.test(aria)) out.push(aria);
           if (el.childElementCount === 0) {
             const txt = String(el.textContent || '').trim();
-            if (txt && txt.length <= 36 && /(?:views?|plays?|播放|观看|觀看|次播放|次观看|просмотр)/i.test(txt)) out.push(txt);
+            if (txt && txt.length <= 42 && /(?:views?|plays?|播放|观看|觀看|浏览量|瀏覽量|次播放|次观看|просмотр|pregled|reproduccion|vues|aufrufe|visualiza|lượt xem|回視聴|조회)/i.test(txt)) out.push(txt);
           }
         }
         return out;

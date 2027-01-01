@@ -346,6 +346,8 @@ function defaultAutoEditConfig() {
     hotGuardMetric: 'likes',
     hotGuardThreshold: 50,
     hotGuardCheckRate: true,
+    // V8.1.89: 严格按本机时间执行——关机/离线超过设定分钟数错过计划时间则自动跳过不补改（0 = 不跳过，开机补改）
+    overdueSkipMinutes: 15,
     captionStrategy: 'smart',
     emojiMinCount: 3,
     emojiMaxCount: 5,
@@ -376,6 +378,11 @@ function normalizeAutoEditConfig(raw = {}) {
   const hotGuardWindowHours = Number.isFinite(rawHotWin) && rawHotWin >= 0.25 ? Math.min(72, Math.round(rawHotWin * 4) / 4) : base.hotGuardWindowHours;
   const rawHotThresh = Number(raw.hotGuardThreshold);
   const hotGuardThreshold = Number.isFinite(rawHotThresh) && rawHotThresh >= 0 ? Math.min(1e9, Math.round(rawHotThresh)) : base.hotGuardThreshold;
+  const rawOverdueSkip = raw.overdueSkipMinutes;
+  const parsedOverdueSkip = (rawOverdueSkip === '' || rawOverdueSkip === null || rawOverdueSkip === undefined) ? NaN : Number(rawOverdueSkip);
+  const overdueSkipMinutes = Number.isFinite(parsedOverdueSkip)
+    ? (parsedOverdueSkip <= 0 ? 0 : Math.min(1440, Math.round(parsedOverdueSkip)))
+    : base.overdueSkipMinutes;
   const rawRounds = Number(raw.routeRounds);
   const routeRounds = Number.isFinite(rawRounds) && rawRounds >= 1 ? Math.min(60, Math.round(rawRounds)) : base.routeRounds;
   const rawTotalMins = Number(raw.routeTotalMinutes);
@@ -451,6 +458,7 @@ function normalizeAutoEditConfig(raw = {}) {
     hotGuardMetric,
     hotGuardThreshold,
     hotGuardCheckRate: raw.hotGuardCheckRate !== false,
+    overdueSkipMinutes,
     captionStrategy,
     emojiMinCount,
     emojiMaxCount,

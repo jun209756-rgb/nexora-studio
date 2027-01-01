@@ -33,7 +33,7 @@ function makeSeededRng(seed = 42) {
 }
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.88');
+  assert.equal(pkg.version, '8.1.89');
 });
 
 test('V8.1.88 先密后疏路线生成器：前期密集、后期稀疏、严格递增且覆盖多种节奏与次数', () => {
@@ -354,105 +354,49 @@ test('V8.1.88 原生适配截图中的整页 /post/edit/?story_id=... 编辑 Ree
   assert.ok(res.resolvedCaption.startsWith('点亮你的一天，记得分享给重要的人'), `应触发文案+表情组合，实际：${res.resolvedCaption}`);
 });
 
-test('V8.1.88 常规 DOM 找不到菜单/评论框时，改帖与置顶留言自动切到 Muse 多步自主代理完成', async () => {
-  // 1) 改帖兜底
-  let editPhase = 'post';
-  let editedText = '';
+test('V8.1.89 改帖与置顶留言默认走纯本地全界面确定性引擎（不再隐式切到 Muse 网页代理）', async () => {
+  let museCalls = 0;
+  const fakeAi = { hasAssistKey: () => true, locateUIElement: async () => { museCalls++; return { text: '{"action":"done"}', provider: 'muse-pool' }; } };
+
+  // 1) 改帖：无输入框时清晰报中文错误，绝不隐式调用 Muse
   const editPage = {
-    url: () => editPhase === 'done' ? 'https://www.facebook.com/reel/777/' : 'https://www.facebook.com/post/edit/?story_id=777',
+    url: () => 'https://www.facebook.com/post/edit/?story_id=777',
     goto: async () => {},
     locator: () => ({ count: async () => 0 }),
-    screenshot: async () => Buffer.from('img'),
-    mouse: {
-      move: async () => {},
-      click: async (x, y) => { if (x === 220 && y === 740) editPhase = 'done'; },
-    },
-    keyboard: { press: async () => {}, insertText: async t => { editedText += t; } },
-    evaluate: async (fn, arg) => {
-      const src = String(fn);
-      if (src.includes('/*OPEN_POST_MENU*/')) return { clicked: false, totalCandidates: 0, sampleButtons: [] };
-      if (src.includes('approvals_code')) return { sensitive: false };
-      if (src.includes('elementsFromPoint')) return { found: true, isIframe: false, text: '保存', aria: '保存' };
-      if (src.includes('data-lexical-editor')) {
-        return {
-          url: editPage.url(),
-          vw: 1280,
-          vh: 800,
-          headings: ['编辑 Reels'],
-          candidates: [
-            { id: 1, tag: 'div', role: 'textbox', text: '', aria: '描述一下你的 Reels...', isEditor: true, enabled: true, cx: 220, cy: 220, x: 40, y: 180, w: 360, h: 90 },
-            { id: 2, tag: 'div', role: 'button', text: '保存', aria: '保存', isEditor: false, enabled: true, cx: 220, cy: 740, x: 40, y: 720, w: 360, h: 40 },
-          ],
-        };
-      }
-      return {};
-    },
+    mouse: { move: async () => {}, click: async () => {} },
+    keyboard: { press: async () => {}, insertText: async () => {} },
+    evaluate: async () => ({ clicked: false, totalCandidates: 0, sampleButtons: [] }),
   };
-  let s1 = 0;
-  const editAiSteps = [
-    '{"action":"type","markId":1,"text":"__TARGET_TEXT__","reason":"输入文案"}',
-    '{"action":"click","markId":2,"reason":"点保存"}',
-    '{"action":"done","reason":"完成"}',
-  ];
-  const editRes = await editFacebookPostInBrowser({
-    page: editPage,
-    context: {},
-    link: 'https://www.facebook.com/reel/777/',
-    newCaption: 'Muse 自主改帖成功 ✨🔥',
-    ai: { hasAssistKey: () => true, locateUIElement: async () => ({ text: editAiSteps[s1++] || '{"action":"done"}', provider: 'muse-pool' }) },
-    sleep: async () => {},
-  });
-  assert.equal(editRes.ok, true);
-  assert.equal(editRes.viaMuseAgent, true);
-  assert.equal(editedText, 'Muse 自主改帖成功 ✨🔥');
+  await assert.rejects(
+    () => editFacebookPostInBrowser({
+      page: editPage,
+      context: {},
+      link: 'https://www.facebook.com/reel/777/',
+      newCaption: '纯本地引擎测试 ✨',
+      ai: fakeAi,
+      sleep: async () => {},
+    }),
+    /未能定位到正文输入框/,
+  );
 
-  // 2) 置顶留言兜底
-  let commentedText = '';
+  // 2) 置顶留言：找不到评论框时直接返回明确错误，不调用 Muse
   const pinPage = {
     url: () => 'https://www.facebook.com/reel/777/',
     goto: async () => {},
-    screenshot: async () => Buffer.from('img'),
     mouse: { move: async () => {}, click: async () => {}, wheel: async () => {} },
-    keyboard: { press: async () => {}, insertText: async t => { commentedText += t; } },
-    evaluate: async (fn) => {
-      const src = String(fn);
-      if (src.includes('/*FIND_COMMENT_BOX*/')) return { found: false };
-      if (src.includes('/*CLICK_MATCHING_BTN*/')) return { clicked: false };
-      if (src.includes('approvals_code')) return { sensitive: false };
-      if (src.includes('elementsFromPoint')) return { found: true, isIframe: false, text: '置顶评论', aria: '' };
-      if (src.includes('data-lexical-editor')) {
-        return {
-          url: pinPage.url(),
-          vw: 1280,
-          vh: 800,
-          headings: ['评论'],
-          candidates: [
-            { id: 1, tag: 'div', role: 'textbox', text: '', aria: '写评论', isEditor: true, enabled: true, cx: 400, cy: 600, x: 300, y: 580, w: 200, h: 40 },
-            { id: 2, tag: 'div', role: 'menuitem', text: '置顶评论', aria: '置顶评论', isEditor: false, enabled: true, cx: 460, cy: 520, x: 400, y: 500, w: 120, h: 36 },
-          ],
-        };
-      }
-      return {};
-    },
+    keyboard: { press: async () => {}, insertText: async () => {} },
+    evaluate: async () => ({ found: false, clicked: false }),
   };
-  let s2 = 0;
-  const pinAiSteps = [
-    '{"action":"type","markId":1,"text":"__TARGET_TEXT__","reason":"输入置顶留言"}',
-    '{"action":"click","markId":2,"reason":"点置顶评论"}',
-    '{"action":"done","reason":"完成置顶"}',
-  ];
   const pinRes = await commentAndPinOnPostInBrowser({
     page: pinPage,
     link: 'https://www.facebook.com/reel/777/',
     commentText: '请看简介链接',
     initialDelayMs: 0,
-    ai: { hasAssistKey: () => true, locateUIElement: async () => ({ text: pinAiSteps[s2++] || '{"action":"done"}', provider: 'muse-pool' }) },
+    ai: fakeAi,
     sleep: async () => {},
   });
-  assert.equal(pinRes.ok, true);
-  assert.equal(pinRes.viaMuseAgent, true);
-  assert.equal(pinRes.pinned, true);
-  assert.equal(commentedText, '请看简介链接');
+  assert.equal(pinRes.ok, false);
+  assert.equal(museCalls, 0);
 });
 
 test('V8.1.88 旧库平滑迁移 + ruleSnapshot 保留文案表与节奏 + caption_emoji_combo 持久化', () => {

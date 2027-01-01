@@ -157,8 +157,30 @@ export function Overview({navigate,openModal}) {
 
 function inPeriod(published,period,zone){if(period==='all')return true;if(!published)return false;if(period==='today'){let d,n;try{d=new Date(published).toLocaleDateString('en-CA',{timeZone:zone});n=new Date().toLocaleDateString('en-CA',{timeZone:zone})}catch{return false}return d===n}return new Date(published).getTime()>=Date.now()-Number(period)*86400000;}
 
+const RECORDS_FILTER_KEY='nexora-records-filter-v1';
+function loadRecordsFilter(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(RECORDS_FILTER_KEY)||'{}');
+    return {
+      page:typeof raw.page==='string'?raw.page:'',
+      period:['all','today','7','15','30','90'].includes(raw.period)?raw.period:'all',
+      sort:typeof raw.sort==='string'&&raw.sort?raw.sort:'published-desc',
+    };
+  }catch{return {page:'',period:'all',sort:'published-desc'};}
+}
+
 export function RecordsView({collect=false,query='',openModal,navigate}) {
-  const{state,tasks,run,notify}=useMuse();const[page,setPage]=useState('');const[scope,setScope]=useState('current');const[period,setPeriod]=useState('all');const[sort,setSort]=useState('published-desc');
+  const{state,tasks,run,notify}=useMuse();
+  const initialFilter=useMemo(()=>loadRecordsFilter(),[]);
+  const[page,setPage]=useState(initialFilter.page);const[scope,setScope]=useState('current');const[period,setPeriod]=useState(initialFilter.period);const[sort,setSort]=useState(initialFilter.sort);
+  useEffect(()=>{
+    try{localStorage.setItem(RECORDS_FILTER_KEY,JSON.stringify({page,period,sort}));}catch{}
+  },[page,period,sort]);
+  useEffect(()=>{
+    if(page&&(state.pages||[]).length>0&&!(state.pages||[]).some(p=>p.id===page)){
+      setPage('');
+    }
+  },[page,state.pages]);
   const[selectedIds,setSelectedIds]=useState([]);
   const[editTargets,setEditTargets]=useState(null);
   const[editModalTab,setEditModalTab]=useState('manual');
@@ -318,9 +340,9 @@ export function RecordsView({collect=false,query='',openModal,navigate}) {
           <option value="30">最近 30 天</option>
           <option value="60">最近 60 天</option>
         </select>
-        <small className="muted">发布的帖文</small>
+        <small className="muted">发布的帖文（含全部改帖记录，实时同步至改帖总览）</small>
       </div>
-      {autoCollectEnabled&&state.settings.autoCollectLastRunAt&&<small className="muted">上次自动采集：{displayDateTime(state.settings.autoCollectLastRunAt,state.settings.timezone)}</small>}
+      {autoCollectEnabled&&(state.settings.autoCollectLastCompletedAt||state.settings.autoCollectLastRunAt)&&<small className="muted">上次自动采集：{displayDateTime(state.settings.autoCollectLastCompletedAt||state.settings.autoCollectLastRunAt,state.settings.timezone)}</small>}
     </div>
 
     {/* 仅在任务真正运行/排队时显示极简 1 行进度，完成后自动收起不占地方 */}
@@ -542,9 +564,7 @@ export function AnalyticsView({navigate}) {
 
 export function AIView({navigate}) {
   const{state,secretStatus,perform,run,notify}=useMuse();
-  const readyMuseCount=Number(state.musePoolStatus?.summary?.readyCount??(state.musePool?.accounts||[]).filter(a=>a.enabled!==false&&a.status==='ready').length);
-  const museReady=Boolean(state.musePool?.enabled&&readyMuseCount>0);
-  const[provider,setProvider]=useState(()=>museReady?'muse':secretStatus.keys?.gemini?'gemini':Number(secretStatus.keys?.groq||0)>0?'groq':'muse');
+  const[provider,setProvider]=useState(()=>secretStatus.keys?.gemini?'gemini':Number(secretStatus.keys?.groq||0)>0?'groq':'gemini');
   const[page,setPage]=useState('');
   const[question,setQuestion]=useState(AI_STRATEGY_PRESETS[0].prompt);
   const[selectedReport,setReport]=useState('');
@@ -554,8 +574,8 @@ export function AIView({navigate}) {
   const stats=summarize(rows);
   const reports=state.analyses.slice().sort((a,b)=>new Date(b.created)-new Date(a.created));
   const report=reports.find(x=>x.id===selectedReport)||reports[0];
-  const ready=provider==='muse'?museReady:provider==='gemini'?!!secretStatus.keys?.gemini:Number(secretStatus.keys?.groq||0)>0;
-  const providerLabel=p=>p==='muse'?'Muse':p==='groq'?'Groq':'Gemini';
+  const ready=provider==='gemini'?!!secretStatus.keys?.gemini:Number(secretStatus.keys?.groq||0)>0;
+  const providerLabel=p=>p==='groq'?'Groq':'Gemini';
 
   async function analyze(){
     setWorking(true);
@@ -573,9 +593,8 @@ export function AIView({navigate}) {
     <SectionHead
       eyebrow="AI GROWTH STRATEGIST"
       title="AI 内容增长作战室"
-      description="结合量化统计矩阵与你的 Muse 免费账号池 / Gemini / Groq 引擎，深度拆解专页×小组排兵布阵、黄金时段、爆款元素与 7 天计划；分析结果自动联动「一键排帖」。"
+      description="结合量化统计矩阵与你的 Gemini / Groq 引擎，深度拆解专页×小组排兵布阵、黄金时段、爆款元素与 7 天计划；分析结果自动联动「一键排帖」。"
       actions={<>
-        <Button icon="spark" onClick={()=>navigate('muse-pool')}>Muse 免费账号池</Button>
         <Button icon="calendar" onClick={()=>navigate('library')}>按分析方向去排帖</Button>
         <Button icon="settings" onClick={()=>navigate('config')}>配置模型与密钥</Button>
       </>}
@@ -584,25 +603,20 @@ export function AIView({navigate}) {
       <div className="stack">
         <Card title="发起深度增长分析">
           <div className="pad stack">
-            <Field label="分析引擎（支持直接调用 Muse 免费账号池）">
+            <Field label="分析引擎（使用配置中心保存的 API Key）">
               <select value={provider} onChange={e=>setProvider(e.target.value)}>
-                <option value="muse">Muse 免费账号池（免 API Key）</option>
                 <option value="gemini">Google Gemini（多模态强推理）</option>
                 <option value="groq">Groq（高速推理）</option>
               </select>
             </Field>
             <div className="row wrap" style={{gap:8,alignItems:'center'}}>
               <Badge tone={ready?'green':'orange'}>
-                {provider==='muse'
-                  ?(ready?`Muse 已就绪（${readyMuseCount} 个可用账号）`:(state.musePool?.enabled?'请先登录 Muse 账号':'请先开启 Muse 总开关'))
-                  :(ready?'密钥已就绪':'尚未配置密钥')}
+                {ready?'密钥已就绪':'尚未配置密钥'}
               </Badge>
               <small>
-                {provider==='muse'
-                  ?(ready?'免配置 API Key，直接通过脱敏沙盒会话分析':'点右上角「Muse 免费账号池」登录后即可免费使用')
-                  :provider==='groq'
-                    ?`已保存 ${Number(secretStatus.keys?.groq||0)} 把 Groq Key`
-                    :(state.settings.geminiModel||'自动匹配可用 Gemini 模型')}
+                {provider==='groq'
+                  ?`已保存 ${Number(secretStatus.keys?.groq||0)} 把 Groq Key`
+                  :(state.settings.geminiModel||'自动匹配可用 Gemini 模型')}
               </small>
             </div>
             <Field label="分析专页范围">

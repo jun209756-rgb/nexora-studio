@@ -4,7 +4,7 @@
 
 const crypto = require('node:crypto');
 const { effectiveMaxBrowsersForState, rankHealthyAccountsForPage } = require('./domain.cjs');
-const { normalizeMetricsSnapshot, normalizePostEdit } = require('./post-edit-summary.cjs');
+const { normalizeMetricsSnapshot, normalizePostEdit, formatIntervalDuration } = require('./post-edit-summary.cjs');
 const { normalizeAutoEditConfig, ruleMatchesRecord, formatOffsetLabel, buildRouteStepsForPost } = require('./auto-edit-rules.cjs');
 
 function text(v) { return String(v ?? '').trim(); }
@@ -227,7 +227,38 @@ function createPostEditScheduler({
     try {
       const liveState = store.read();
       const nowMs = clock();
-      const due = (liveState.postEdits || [])
+      const nowIso = new Date(nowMs).toISOString();
+      const cfg = normalizeAutoEditConfig(liveState.autoEditConfig);
+      const overdueSkipMinutes = Number(cfg.overdueSkipMinutes) || 0;
+
+      // V8.1.89: 严格按本机绝对时间执行 —— 关机/离线超过 overdueSkipMinutes 分钟的已过期定时轮次自动标记跳过，绝不扎堆补改！
+      if (overdueSkipMinutes > 0) {
+        const cutoffMs = overdueSkipMinutes * 60000;
+        const missed = (liveState.postEdits || []).filter(e => {
+          if (!e || inFlight.has(e.id) || e.status !== 'scheduled') return false;
+          const t = Date.parse(e.scheduledAt || '');
+          return Number.isFinite(t) && (nowMs - t) > cutoffMs;
+        });
+        if (missed.length) {
+          const missedById = new Map(missed.map(e => [e.id, nowMs - Date.parse(e.scheduledAt)]));
+          store.update('按本机时间跳过离线错过的改帖轮次', s => {
+            for (const row of s.postEdits || []) {
+              if (!row || !missedById.has(row.id) || row.status !== 'scheduled') continue;
+              const lateMs = missedById.get(row.id);
+              row.status = 'skipped';
+              row.triggeredAction = 'overdue_skip';
+              row.executedAt = nowIso;
+              row.error = '';
+              row.triggerSummary = `已按本机时间跳过：关机/离线错过计划时间（超时 ${formatIntervalDuration(lateMs)}），不再补改`;
+            }
+          });
+          logger?.info?.('定时改帖已按本机时间跳过离线过期轮次', JSON.stringify({ count: missed.length, overdueSkipMinutes, ids: missed.map(x => x.id) }));
+          emit();
+        }
+      }
+
+      const freshState = store.read();
+      const due = (freshState.postEdits || [])
         .filter(e => {
           if (!e || inFlight.has(e.id)) return false;
           if (e.status === 'queued') return true;
@@ -241,7 +272,7 @@ function createPostEditScheduler({
 
       if (!due.length) return { dispatched: 0 };
 
-      const maxBrowsers = effectiveMaxBrowsersForState(liveState);
+      const maxBrowsers = effectiveMaxBrowsersForState(freshState);
       const activeTasks = typeof browser.listTasks === 'function'
         ? browser.listTasks().filter(t => ['queued', 'running'].includes(t.status) && !['recover-link', 'recheck-link'].includes(t.type))
         : [];

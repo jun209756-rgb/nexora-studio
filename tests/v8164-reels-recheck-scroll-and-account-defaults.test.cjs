@@ -22,7 +22,7 @@ function makeTempDir(prefix) {
 
 test('V8.1.88: version, videosTabURLOf, truncated Reel caption matching, and UI controls', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.88');
+  assert.equal(pkg.version, '8.1.89');
 
   assert.equal(
     videosTabURLOf({ id: '900000000000101', actingId: '61500000000201' }),

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMuse, Modal, Button, Badge, Field, Note, Avatar, DateTimePicker, Icon, number } from './ui.jsx';
 import { displayDateTime } from './time.mjs';
-import { EDIT_STATUS_LABELS, computeEditMetricsDelta, formatDeltaSigned } from './post-edits.mjs';
+import { EDIT_STATUS_LABELS, computeEditMetricsDelta, computeEditRoundTimeline, formatDeltaSigned } from './post-edits.mjs';
 import { normalizeAutoEditConfig, formatOffsetLabel, generateManualEditRecommendations } from './auto-edit-rules.mjs';
 import { AutoEditRuleEditor } from './AutoEditPanel.jsx';
 
@@ -481,6 +481,9 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
     return () => clearInterval(timer);
   }, [hasScheduledEdits]);
 
+  const roundTimeline = useMemo(() => computeEditRoundTimeline(record, edits), [record, edits]);
+  const timelineById = useMemo(() => new Map(roundTimeline.map(item => [item.editId, item])), [roundTimeline]);
+
   if (!edits.length) return null;
   const visible = compact && !expanded ? edits.slice(0, 3) : edits;
 
@@ -511,6 +514,9 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
 
   function actionBadge(edit) {
     if (edit.editKind !== 'auto_rule' && !edit.triggeredAction) return null;
+    if (edit.triggeredAction === 'overdue_skip') {
+      return <Badge tone="orange">⏭️ 离线错过已跳过</Badge>;
+    }
     if (edit.triggeredAction === 'growth_defer') {
       return <Badge tone="orange">⏩ 增长推迟{edit.deferCount > 0 ? ` (${edit.deferCount}次)` : ''}</Badge>;
     }
@@ -537,9 +543,10 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
       <div className="pe-history-head">
         <button type="button" className="pe-history-toggle" onClick={() => setHidden(v => !v)}>
           <Icon name="edit" size={13} />
-          <span>改帖记录（共 {edits.length} 次）</span>
+          <span>改帖记录（共 {edits.length} 次{roundTimeline.length ? ` · 已改 ${roundTimeline.length} 轮` : ''}）</span>
           <small className="muted">{hidden ? '点击展开' : '点击隐藏'}</small>
         </button>
+        {record?.captured && <small className="muted">最新采集：{displayDateTime(record.captured, tz)}</small>}
         <span className="spacer" />
         {!hidden && compact && edits.length > 3 && (
           <button type="button" className="sa-link-btn" onClick={() => setExpanded(v => !v)}>
@@ -550,12 +557,37 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
           {hidden ? '显示' : '隐藏'}
         </button>
       </div>
+      {!hidden && roundTimeline.length > 0 && (
+        <div className="pe-round-summary-strip">
+          <strong>📊 逐轮间隔与阶段净增：</strong>
+          {roundTimeline.map((st, idx) => {
+            const likesUp = (st.stageDelta.likes ?? 0) > 0 || (st.stageDelta.views ?? 0) > 0;
+            const summaryBits = [
+              st.stageDelta.views != null ? `观${formatDeltaSigned(st.stageDelta.views)}` : '',
+              st.stageDelta.likes != null ? `赞${formatDeltaSigned(st.stageDelta.likes)}` : '',
+              st.stageDelta.comments != null ? `评${formatDeltaSigned(st.stageDelta.comments)}` : '',
+              st.stageDelta.shares != null ? `转${formatDeltaSigned(st.stageDelta.shares)}` : '',
+            ].filter(Boolean).join(' ');
+            return (
+              <React.Fragment key={st.editId || st.seq}>
+                {idx > 0 && <span className="muted">→</span>}
+                <span className={`pe-round-summary-chip ${likesUp ? 'up' : ''}`} title={`第 ${st.seq} 次（${st.intervalLabel}）：本轮改前 → ${st.endLabel}`}>
+                  <strong>第{st.seq}次</strong>
+                  <small className="muted">({st.intervalShort})</small>
+                  <span>{summaryBits || '待刷新'}</span>
+                </span>
+              </React.Fragment>
+            );
+          })}
+        </div>
+      )}
       {!hidden && visible.map(edit => {
         const diff = computeEditMetricsDelta(edit, record);
+        const rt = timelineById.get(edit.id) || null;
         const tone = EDIT_STATUS_TONE[edit.status] || '';
         const isEditing = editingId === edit.id;
         const timeLabel = (edit.status === 'succeeded' || edit.status === 'skipped') && edit.executedAt
-          ? `${edit.status === 'skipped' ? '检查时间' : '改帖时间'}：${displayDateTime(edit.executedAt, tz)}`
+          ? `${edit.status === 'skipped' ? '跳过时间' : '改帖时间'}：${displayDateTime(edit.executedAt, tz)}`
           : (edit.mode === 'scheduled' && edit.scheduledAt
             ? `定时：${displayDateTime(edit.scheduledAt, tz)}`
             : `创建：${displayDateTime(edit.createdAt, tz)}`);
@@ -563,6 +595,11 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
           <div key={edit.id} className={`pe-history-item pe-st-${edit.status}`}>
             <div className="pe-history-top">
               <Badge tone={tone}>{EDIT_STATUS_LABELS[edit.status] || edit.status}</Badge>
+              {rt && (
+                <span className="pe-round-interval-tag" title={`第 ${rt.seq} 次改帖 · ${rt.intervalLabel}`}>
+                  第 {rt.seq} 次 · {rt.intervalLabel}
+                </span>
+              )}
               {actionBadge(edit)}
               <span className="pe-time">{timeLabel}</span>
               {edit.status === 'scheduled' && edit.scheduledAt && (
@@ -637,21 +674,31 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
             {edit.status === 'succeeded' && (
               <div className="pe-metrics-compare">
                 <span className="pe-metrics-group">
-                  <small className="muted">改前：</small>
+                  <small className="muted">本轮改前：</small>
                   <span>{diff.before.views != null ? `观看 ${number(diff.before.views)} · ` : ''}赞 {number(diff.before.likes)} · 评 {number(diff.before.comments)} · 转 {number(diff.before.shares)}</span>
                 </span>
                 <span className="pe-metrics-arrow">→</span>
                 <span className="pe-metrics-group">
-                  <small className="muted">当前：</small>
-                  <span>{diff.current.views != null ? `观看 ${number(diff.current.views)} · ` : ''}赞 {number(diff.current.likes)} · 评 {number(diff.current.comments)} · 转 {number(diff.current.shares)}</span>
+                  <small className="muted">{rt ? `${rt.endLabel}${rt.windowLabel ? `（历时 ${rt.windowLabel}）` : ''}：` : '当前：'}</small>
+                  <span>
+                    {((rt ? rt.endMetrics.views : diff.current.views) != null) ? `观看 ${number(rt ? rt.endMetrics.views : diff.current.views)} · ` : ''}
+                    赞 {number(rt ? rt.endMetrics.likes : diff.current.likes)} · 评 {number(rt ? rt.endMetrics.comments : diff.current.comments)} · 转 {number(rt ? rt.endMetrics.shares : diff.current.shares)}
+                  </span>
                 </span>
                 <span className="pe-metrics-deltas">
-                  <small className="muted">改后新增：</small>
-                  {(diff.before.views != null || diff.current.views != null) && <DeltaPill label="观看" value={diff.delta.views} />}
-                  <DeltaPill label="赞" value={diff.delta.likes} />
-                  <DeltaPill label="评" value={diff.delta.comments} />
-                  <DeltaPill label="转" value={diff.delta.shares} />
-                  {diff.needsRecollect && <small className="muted">（改后尚未重新采集）</small>}
+                  <small className="muted">{rt && !rt.isLatest ? '本轮阶段净增：' : '本轮改后新增：'}</small>
+                  {((rt ? (rt.startMetrics.views != null || rt.endMetrics.views != null) : (diff.before.views != null || diff.current.views != null))) && (
+                    <DeltaPill label="观看" value={rt ? rt.stageDelta.views : diff.delta.views} />
+                  )}
+                  <DeltaPill label="赞" value={rt ? rt.stageDelta.likes : diff.delta.likes} />
+                  <DeltaPill label="评" value={rt ? rt.stageDelta.comments : diff.delta.comments} />
+                  <DeltaPill label="转" value={rt ? rt.stageDelta.shares : diff.delta.shares} />
+                  {rt && !rt.isLatest && diff.hasAnyDelta && (
+                    <small className="muted">
+                      （截至当前累计：赞 {formatDeltaSigned(diff.delta.likes)} · 评 {formatDeltaSigned(diff.delta.comments)} · 转 {formatDeltaSigned(diff.delta.shares)}）
+                    </small>
+                  )}
+                  {diff.needsRecollect && (!rt || rt.isLatest) && <small className="muted">（改后尚未重新采集）</small>}
                 </span>
               </div>
             )}

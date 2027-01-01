@@ -1396,3 +1396,29 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .mp-mcp-prompt-box.highlight{border-color:#60a5fa;background:#eff6ff;box-shadow:0 0 0 2px rgba(59,130,246,.12)}
 .mp-mcp-creds-alert{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12.5px;line-height:1.5;font-weight:500}
 .mp-mcp-prompt-pre{margin:0;padding:10px 12px;border-radius:8px;background:#ffffff;border:1px solid #e2e8f0;color:#1e293b;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word;font-family:Consolas,"SFMono-Regular","Microsoft YaHei",monospace;max-height:240px;overflow:auto}
+
+/* V8.1.89: 改帖总览逐轮间隔与阶段净增时间轴 + 自动采集同步状态条 */
+.eo-sync-strip{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:9px 21px;background:#f8fbff;border-top:1px solid #edf2f8;border-bottom:1px solid #edf2f8}
+.eo-timeline-row>td{padding:8px 17px 14px!important;background:#fafcff;border-top:0!important}
+.eo-timeline-row:hover{background:#fafcff!important}
+.eo-round-strip{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:11px;background:#fff;border:1px solid #e2ebf8}
+.eo-round-strip-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.eo-round-strip-title{font-size:12px;font-weight:650;color:#1e3a8a}
+.eo-round-chain{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px}
+.eo-round-connector{display:inline-flex;align-items:center;gap:4px;padding:0 2px;align-self:center}
+.eo-round-connector-badge{padding:2px 8px;border-radius:999px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-size:11px;font-weight:600;white-space:nowrap}
+.eo-round-connector-arrow{color:#94a3b8;font-weight:700;font-size:13px}
+.eo-round-node{flex:0 1 255px;min-width:210px;display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:9px;background:#f8fafc;border:1px solid #e2e8f0}
+.eo-round-node.latest{background:#f0fdf4;border-color:#bbf7d0}
+.eo-round-node-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.eo-round-num{font-size:11.5px;padding:1px 7px;border-radius:999px;background:#2563eb;color:#fff;font-weight:650}
+.eo-round-node.latest .eo-round-num{background:#059669}
+.eo-round-interval{font-size:11px;font-weight:600;color:#1d4ed8;background:#eff6ff;padding:1px 6px;border-radius:6px}
+.eo-round-node-range{line-height:1.3}
+.eo-round-node-metrics{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:2px}
+.eo-stage-pill{font-size:11px!important;padding:1px 6px!important}
+.eo-round-snap{font-size:10.5px!important;font-variant-numeric:tabular-nums;margin-top:1px}
+.pe-round-summary-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 10px;border-radius:8px;background:#f0f7ff;border:1px solid #dbeafe;margin-bottom:6px;font-size:11.5px}
+.pe-round-summary-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#fff;border:1px solid #cbd5e1;color:#1e293b;font-size:11px;font-variant-numeric:tabular-nums}
+.pe-round-summary-chip.up{border-color:#86efac;background:#f0fdf4;color:#166534}
+.pe-round-interval-tag{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;font-size:11px;font-weight:600}

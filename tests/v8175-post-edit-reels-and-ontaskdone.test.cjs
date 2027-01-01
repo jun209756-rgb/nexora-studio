@@ -29,7 +29,7 @@ const ROOT = path.join(__dirname, '..');
 
 test('V8.1.88: onTaskDone 永不因同步回调返回 undefined 触发 .catch 崩溃，且版本号为 8.1.88', async t => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.88');
+  assert.equal(pkg.version, '8.1.89');
 
   const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main/main.cjs'), 'utf8');
   assert.ok(mainSrc.includes('Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch'), 'postEditScheduler onTaskDone must be wrapped with Promise.resolve');
