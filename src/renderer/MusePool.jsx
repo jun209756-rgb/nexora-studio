@@ -30,6 +30,12 @@ function explainCallLogForUser(log) {
       test: '测试通过',
       growth: '分析完成',
       ask: 'AI 决策成功',
+      mcp_mission: 'MCP 自主完成',
+      mcp_tool: 'MCP 工具操控',
+      mcp_edit: 'MCP 改帖成功',
+      mcp_inspect: 'MCP 查看页面',
+      mcp_screenshot: 'MCP 截屏观察',
+      mcp_approve: 'MCP 批准过帖',
     };
     return {
       tone: 'green',
@@ -288,6 +294,138 @@ export function MusePoolView() {
   const [busyId, setBusyId] = useState('');
   const [startingAll, setStartingAll] = useState(false);
 
+  // V8.1.87: Muse MCP 自主操控服务本地状态
+  const mcp = state.museMcpStatus || { running: false, tunnel: { mode: snap.mcpTunnelMode || 'quick', status: 'stopped' }, toolCount: 18, zeroLocalData: true };
+  const [mcpBusy, setMcpBusy] = useState(false);
+  const [mcpToken, setMcpToken] = useState('');
+  const [showMcpToken, setShowMcpToken] = useState(false);
+  const [tunnelModeDraft, setTunnelModeDraft] = useState(snap.mcpTunnelMode || mcp.tunnel?.mode || 'quick');
+  const [fixedUrlDraft, setFixedUrlDraft] = useState(snap.mcpFixedPublicUrl || '');
+  const [tunnelTokenDraft, setTunnelTokenDraft] = useState('');
+
+  async function ensureMcpTokenLoaded() {
+    if (mcpToken) return mcpToken;
+    const res = await perform('muse-mcp:status', {});
+    const t = res?.token || '';
+    if (t) setMcpToken(t);
+    return t;
+  }
+
+  async function handleStartMcp(modeOverride) {
+    setMcpBusy(true);
+    try {
+      const mode = modeOverride || tunnelModeDraft || 'quick';
+      const res = await perform('muse-mcp:start', { tunnelMode: mode, fixedPublicUrl: fixedUrlDraft.trim() });
+      if (res?.token) setMcpToken(res.token);
+      notify(mode === 'local' ? '已启动本机 Muse MCP 服务（127.0.0.1）' : '已启动 Muse MCP 服务，正在建立安全公网通道…');
+    } catch (e) {
+      notify(e.message || '启动 Muse MCP 服务失败', 'error');
+    } finally {
+      setMcpBusy(false);
+    }
+  }
+
+  async function handleStopMcp() {
+    setMcpBusy(true);
+    try {
+      await perform('muse-mcp:stop', {});
+      notify('已关闭 Muse MCP 服务与公网通道');
+    } catch (e) {
+      notify(e.message || '停止 Muse MCP 失败', 'error');
+    } finally {
+      setMcpBusy(false);
+    }
+  }
+
+  async function handleCopyMcpUrl() {
+    const url = mcp.publicMcpUrl || mcp.localMcpUrl || '';
+    if (!url) {
+      notify('请先开启 Muse MCP 服务并等待通道就绪。', 'warn');
+      return;
+    }
+    try {
+      await perform('clipboard:copy', { text: url });
+      notify('已复制 MCP 地址，请粘贴到 Muse 的自定义 MCP 插件配置中');
+    } catch (e) {
+      notify(e.message || '复制失败', 'error');
+    }
+  }
+
+  async function handleCopyMcpToken() {
+    try {
+      const tok = await ensureMcpTokenLoaded();
+      if (!tok) throw new Error('暂未获取到访问密钥');
+      await perform('clipboard:copy', { text: tok });
+      notify('已复制 Bearer 访问密钥（已加密存入本机凭据库）');
+    } catch (e) {
+      notify(e.message || '复制密钥失败', 'error');
+    }
+  }
+
+  async function handleRegenMcpToken() {
+    const ok = await confirm({
+      title: '刷新 Muse MCP 访问密钥？',
+      message: '将生成全新的高强度 Bearer 密钥，旧密钥会自动保留 24 小时平滑宽限期，不会立刻把正在干活的 Muse 踢下线。',
+      confirmLabel: '确认刷新密钥',
+    });
+    if (!ok) return;
+    setMcpBusy(true);
+    try {
+      const res = await perform('muse-mcp:regen-token', {});
+      if (res?.token) setMcpToken(res.token);
+      setShowMcpToken(true);
+      notify('已生成新密钥（旧密钥保留 24 小时过渡期）');
+    } catch (e) {
+      notify(e.message || '刷新失败', 'error');
+    } finally {
+      setMcpBusy(false);
+    }
+  }
+
+  async function handleCopyMcpSop() {
+    try {
+      const res = await perform('muse-mcp:status', {});
+      const sop = res?.sopPrompt || mcp.sopPrompt || '';
+      if (!sop) throw new Error('暂无操作规范文本');
+      await perform('clipboard:copy', { text: sop });
+      notify('已复制 Muse 工作规范（SOP），可直接粘贴发给 Muse 记住操作铁律');
+    } catch (e) {
+      notify(e.message || '复制规范失败', 'error');
+    }
+  }
+
+  async function handleSaveTunnelToken() {
+    if (!tunnelTokenDraft.trim()) {
+      notify('请先粘贴 Cloudflare Tunnel Token。', 'warn');
+      return;
+    }
+    setMcpBusy(true);
+    try {
+      await perform('muse-mcp:save-tunnel-token', { tunnelToken: tunnelTokenDraft.trim() });
+      setTunnelTokenDraft('');
+      notify('已加密保存固定域名隧道 Token');
+      if (mcp.running && tunnelModeDraft === 'named') {
+        await handleStartMcp('named');
+      }
+    } catch (e) {
+      notify(e.message || '保存失败', 'error');
+    } finally {
+      setMcpBusy(false);
+    }
+  }
+
+  async function handleDownloadCloudflared() {
+    setMcpBusy(true);
+    try {
+      await perform('muse-mcp:download-cloudflared', {});
+      notify('已从 GitHub 官方源安装 cloudflared.exe，现在可直接开启免费公网通道！');
+    } catch (e) {
+      notify(e.message || '下载 cloudflared 失败', 'error');
+    } finally {
+      setMcpBusy(false);
+    }
+  }
+
   const tz = state.settings?.timezone || undefined;
   const formatLogTime = iso => {
     if (!iso) return '--';
@@ -370,7 +508,7 @@ export function MusePoolView() {
     return allCallLogs.filter(item => {
       if (logFilter === 'ok' && !item.ok) return false;
       if (logFilter === 'fail' && item.ok) return false;
-      if (logFilter === 'browser' && !['click', 'type', 'scroll', 'wait', 'done', 'blocked'].includes(item.action)) return false;
+      if (logFilter === 'browser' && !['click', 'type', 'scroll', 'wait', 'done', 'blocked', 'mcp_mission', 'mcp_tool', 'mcp_edit', 'mcp_inspect', 'mcp_screenshot', 'mcp_approve'].includes(item.action)) return false;
       return true;
     });
   }, [allCallLogs, logFilter]);
@@ -723,6 +861,162 @@ export function MusePoolView() {
         )}
       </Card>
 
+      {/* V8.1.87: Muse MCP 自主操控服务卡片（类似 Muse多容器浏览器「AI 主动调工具操控浏览器」+ 零本地数据硬隔离 + 自动派单闭环） */}
+      <Card
+        title="🔌 Muse MCP 自主操控服务（让 Muse 主动调工具操控浏览器）"
+        description="开启后本软件提供 18 个安全 Facebook 浏览器 MCP 工具（严禁读写本地电脑任何文件、Cookie 或密码），既可在 Muse 对话框里直接对话指挥，也可在自动改帖/发帖遇阻时由软件自动向 Muse 派单闭环完成。"
+        actions={
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Badge tone={mcp.running ? (mcp.tunnel?.status === 'connected' ? 'green' : mcp.tunnel?.status === 'starting' ? 'blue' : 'orange') : ''}>
+              {mcp.running
+                ? (mcp.tunnel?.status === 'connected'
+                  ? '● 已连接 · Muse 可直连操控'
+                  : mcp.tunnel?.status === 'starting'
+                    ? '◌ 正在建立公网通道…'
+                    : mcp.tunnel?.status === 'local_only'
+                      ? '● 本机监听中 (127.0.0.1)'
+                      : '⚠ 通道未就绪')
+                : '○ 未开启'}
+            </Badge>
+            <Button variant="small" icon="copy" onClick={handleCopyMcpSop}>
+              复制 Muse 工作规范 (SOP)
+            </Button>
+            {mcp.running ? (
+              <Button variant="small ghost" disabled={mcpBusy} onClick={handleStopMcp}>
+                {mcpBusy ? '停止中…' : '关闭 MCP 服务'}
+              </Button>
+            ) : (
+              <Button variant="small primary" icon="play" disabled={mcpBusy} onClick={() => handleStartMcp()}>
+                {mcpBusy ? '启动中…' : '开启 Muse MCP 服务'}
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <div className="stack" style={{ gap: 12 }}>
+          <div className="mp-mcp-grid">
+            <div className={`mp-mcp-box ${mcp.tunnel?.status === 'connected' ? 'green' : ''}`}>
+              <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+                <strong>1. MCP 接入地址与公网通道</strong>
+                <span className="spacer" />
+                <Badge tone={mcp.hasCloudflared ? 'green' : 'orange'}>
+                  {mcp.hasCloudflared ? '✓ 已检测到 cloudflared' : '未检测到 cloudflared'}
+                </Badge>
+              </div>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <select
+                  value={tunnelModeDraft}
+                  onChange={e => setTunnelModeDraft(e.target.value)}
+                  style={{ flex: 1, minWidth: 210 }}
+                >
+                  <option value="quick">临时免费公网通道（Cloudflare 零配置，推荐）</option>
+                  <option value="named">固定域名通道（填 Cloudflare Tunnel Token）</option>
+                  <option value="local">仅本机监听（127.0.0.1，配合自建隧道）</option>
+                </select>
+                {!mcp.hasCloudflared && tunnelModeDraft !== 'local' && (
+                  <Button variant="small primary" disabled={mcpBusy} onClick={handleDownloadCloudflared}>
+                    {mcpBusy ? '下载中…' : '一键安装 cloudflared'}
+                  </Button>
+                )}
+                {mcp.running && (
+                  <Button variant="small" disabled={mcpBusy} onClick={() => handleStartMcp(tunnelModeDraft)}>
+                    应用/重连
+                  </Button>
+                )}
+              </div>
+
+              {tunnelModeDraft === 'named' && (
+                <div className="stack" style={{ gap: 6 }}>
+                  <input
+                    value={fixedUrlDraft}
+                    onChange={e => setFixedUrlDraft(e.target.value)}
+                    placeholder="你的固定域名（例如 https://mcp.yourdomain.com）"
+                  />
+                  <div className="row" style={{ gap: 6 }}>
+                    <input
+                      type="password"
+                      value={tunnelTokenDraft}
+                      onChange={e => setTunnelTokenDraft(e.target.value)}
+                      placeholder={mcp.hasTunnelToken ? '已保存加密 Tunnel Token（输入新值覆盖）' : '粘贴 Cloudflare Tunnel Token'}
+                      style={{ flex: 1 }}
+                    />
+                    <Button variant="small" disabled={mcpBusy} onClick={handleSaveTunnelToken}>保存 Token</Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="mp-mcp-code">
+                <span>{mcp.publicMcpUrl || mcp.localMcpUrl || '点击右上角「开启 Muse MCP 服务」自动生成专属地址'}</span>
+                <Button variant="small" icon="copy" disabled={!mcp.publicMcpUrl && !mcp.localMcpUrl} onClick={handleCopyMcpUrl}>复制地址</Button>
+              </div>
+              {mcp.tunnel?.error && (
+                <small style={{ color: '#b91c1c' }}>⚠ {mcp.tunnel.error}</small>
+              )}
+              <small className="muted">
+                本机地址：{mcp.localMcpUrl || '未启动'} · 已连会话 {mcp.activeMcpSessions || 0} · 活跃浏览器 {mcp.openedBrowsers || 0}
+              </small>
+            </div>
+
+            <div className="mp-mcp-box">
+              <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+                <strong>2. 访问密钥（Bearer Token）与自动闭环</strong>
+                <span className="spacer" />
+                <Badge tone="blue">🔒 零本地数据隔离</Badge>
+              </div>
+
+              <div className="mp-mcp-code">
+                <span>{showMcpToken && mcpToken ? mcpToken : (mcp.tokenPreview || 'nxmcp_****************')}</span>
+                <Button
+                  variant="small ghost"
+                  onClick={async () => {
+                    if (!showMcpToken) await ensureMcpTokenLoaded();
+                    setShowMcpToken(v => !v);
+                  }}
+                >
+                  {showMcpToken ? '隐藏' : '显示'}
+                </Button>
+                <Button variant="small" icon="copy" onClick={handleCopyMcpToken}>复制密钥</Button>
+                <Button variant="small ghost" disabled={mcpBusy} onClick={handleRegenMcpToken}>刷新</Button>
+              </div>
+
+              <label className="check" style={{ marginTop: 2 }}>
+                <input
+                  type="checkbox"
+                  checked={snap.mcpAutoMission === true}
+                  onChange={e => savePoolConfig(
+                    { mcpAutoMission: e.target.checked },
+                    e.target.checked ? '已开启自动任务 MCP 自主闭环模式' : '已切换为内置极速引擎模式'
+                  )}
+                />
+                <span>
+                  <strong>✅ 我已在 Muse 网页里绑定了本软件 MCP（开启自动派单闭环）</strong>
+                </span>
+              </label>
+              <small className="muted">
+                勾选后，半夜定时改帖/发帖遇阻时，软件直接给已登录的 Muse 下达 1 条高层任务，由 Muse 主动连续调 MCP 工具看图、点击、改文案并保存，软件实时验收；未绑定时自动走修复后的内置极速引擎。
+              </small>
+            </div>
+          </div>
+
+          <div className="mp-mcp-tools">
+            {[
+              'edit_fb_post_by_link 一步改帖',
+              'inspect_fb_page 仅扫激活弹窗',
+              'screenshot_fb_page 实时截图',
+              'click_fb_element 红线安全点击',
+              'type_fb_caption 防误填评论框',
+              'switch_fb_page_identity 核验专页身份',
+              'approve_group_pending_post 小组过帖+预批作者',
+              'browse_fb_naturally 真人自然浏览',
+              'collect_fb_record_metrics 采赞评转播',
+              'close_fb_browser 用完即关保Cookie',
+            ].map(tag => (
+              <span key={tag} className="mp-mcp-tool-pill">{tag}</span>
+            ))}
+          </div>
+        </div>
+      </Card>
+
       {/* V8.1.84: Muse AI 实时调用与浏览器操控日志面板 */}
       <Card
         title={`📋 Muse AI 调用与浏览器操控日志（共 ${allCallLogs.length} 条）`}
@@ -734,7 +1028,7 @@ export function MusePoolView() {
                 ['all', `全部 (${allCallLogs.length})`],
                 ['ok', `成功 (${allCallLogs.filter(x => x.ok).length})`],
                 ['fail', `失败 / 异常 (${allCallLogs.filter(x => !x.ok).length})`],
-                ['browser', `浏览器动作 (${allCallLogs.filter(x => ['click', 'type', 'scroll', 'wait', 'done', 'blocked'].includes(x.action)).length})`],
+                ['browser', `浏览器动作 (${allCallLogs.filter(x => ['click', 'type', 'scroll', 'wait', 'done', 'blocked', 'mcp_mission', 'mcp_tool', 'mcp_edit', 'mcp_inspect', 'mcp_screenshot', 'mcp_approve'].includes(x.action)).length})`],
               ].map(([key, label]) => (
                 <button key={key} type="button" className={logFilter === key ? 'active' : ''} onClick={() => setLogFilter(key)}>{label}</button>
               ))}
@@ -776,7 +1070,9 @@ export function MusePoolView() {
                       <td>
                         <div className="stack" style={{ gap: 2 }}>
                           <strong style={{ fontSize: 12.5 }}>{log.accountName || 'Muse'}</strong>
-                          <small className="muted">{log.provider === 'muse-pool' ? 'Muse 账号池' : log.provider}</small>
+                          <small className="muted">
+                            {log.provider === 'muse-mcp' ? 'Muse MCP 自主操控' : (log.provider === 'muse-pool' ? 'Muse 账号池' : log.provider)}
+                          </small>
                         </div>
                       </td>
                       <td>

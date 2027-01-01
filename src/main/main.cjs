@@ -30,6 +30,7 @@ const {createNurtureScheduler, parseNurturePostsImport, pickRandomNurturePost, n
 const {createSheetAutomation, pageCreateTemplateCSV, autoPostTemplateCSV} = require('./sheet-automation.cjs');
 const {createPostEditScheduler} = require('./post-edits.cjs');
 const {createMusePoolService} = require('./muse-pool.cjs');
+const {createMuseMcpServer} = require('./muse-mcp-server.cjs');
 const {inCollectRange} = require('./background-collect.cjs');
 const {planBatchPosts, planOwnPostsBatch} = require('./batch-post.cjs');
 const {summarizeBatch, buildReceiptRows, BUCKET_LABELS} = require('./batch-summary.cjs');
@@ -65,7 +66,7 @@ app.setAppUserModelId('com.musepublish.desktop.v7');
 if(argv.includes('--muse-headless')){app.commandLine.appendSwitch('ozone-platform','headless');app.disableHardwareAcceleration();}
 protocol.registerSchemesAsPrivileged([{scheme:'muse',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const dataDir=path.join(userData,'data');
-let vault,store,domain,media,google,ai,musePool,browser,scheduler,nurtureScheduler,sheetAutomation,postEditScheduler,backups,imageTools,updater,mainWindow,pickerWindow,closing=false,restoring=false,changeTimer,autoUpdateTimer=null,autoUpdateInterval=null,autoCollectInterval=null,fatalShowing=false,tray=null,sleepBlockerId=null,trayTimer=null;
+let vault,store,domain,media,google,ai,musePool,museMcp,browser,scheduler,nurtureScheduler,sheetAutomation,postEditScheduler,backups,imageTools,updater,mainWindow,pickerWindow,closing=false,restoring=false,changeTimer,autoUpdateTimer=null,autoUpdateInterval=null,autoCollectInterval=null,fatalShowing=false,tray=null,sleepBlockerId=null,trayTimer=null;
 const AUTO_UPDATE_INITIAL_DELAY_MS=5000;
 const AUTO_UPDATE_POLL_INTERVAL_MS=30*60*1000;
 const operations=new Set();
@@ -183,6 +184,7 @@ function rendererState(){
   state.nurtureStatus=(nurtureScheduler&&typeof nurtureScheduler.getStatus==='function')?nurtureScheduler.getStatus():null;
   state.sheetAutomationStatus=(sheetAutomation&&typeof sheetAutomation.getStatus==='function')?sheetAutomation.getStatus():null;
   state.musePoolStatus=(musePool&&typeof musePool.getSnapshot==='function')?musePool.getSnapshot():null;
+  state.museMcpStatus=(museMcp&&typeof museMcp.getStatus==='function')?museMcp.getStatus({includeToken:false}):null;
   // V8.1.7: 调度器实时状态随 state 下发给渲染进程（复用已有的
   // store.subscribe / notify + bootstrap 5 秒刷新通道，不新建状态源）。
   state.schedulerStatus=schedulerStatusForState();
@@ -440,6 +442,28 @@ async function dispatch(method,p){
     case 'muse-pool:account:test':return musePool.testAccount(p.id);
     case 'muse-pool:logs:clear':return musePool.clearLogs();
     case 'muse-pool:start-all':return musePool.startAllEnabled();
+    case 'muse-mcp:status':return museMcp.getStatus({includeToken:true});
+    case 'muse-mcp:start':{
+      const patch={mcpEnabled:true};
+      if(p.tunnelMode)patch.mcpTunnelMode=String(p.tunnelMode);
+      if(p.port!==undefined)patch.mcpPort=Number(p.port);
+      if(p.fixedPublicUrl!==undefined)patch.mcpFixedPublicUrl=String(p.fixedPublicUrl||'');
+      musePool.saveConfig(patch);
+      const cur=store.read().musePool||{};
+      const st=await museMcp.start({port:cur.mcpPort||19480,tunnelMode:cur.mcpTunnelMode||'quick',fixedPublicUrl:cur.mcpFixedPublicUrl||'',startTunnel:true});
+      notify();
+      return st;
+    }
+    case 'muse-mcp:stop':{
+      musePool.saveConfig({mcpEnabled:false});
+      const st=await museMcp.stop();
+      notify();
+      return st;
+    }
+    case 'muse-mcp:regen-token':{const st=museMcp.regenerateToken();notify();return st;}
+    case 'muse-mcp:clear-grace':{const st=museMcp.clearGraceTokens();notify();return st;}
+    case 'muse-mcp:save-tunnel-token':{const st=museMcp.saveTunnelToken(p.tunnelToken||'');notify();return st;}
+    case 'muse-mcp:download-cloudflared':{const res=await museMcp.downloadCloudflared();notify();return res;}
     case 'import:preview':{
       assertKind(p.kind);
       const skipLogged=p.skipLogged!==false;
@@ -1250,6 +1274,7 @@ async function runSmoke(win){
 }
 async function shutdown(code=0){
   if(closing)return;closing=true;clearTimeout(changeTimer);clearTimeout(autoUpdateTimer);autoUpdateTimer=null;if(autoUpdateInterval){clearInterval(autoUpdateInterval);autoUpdateInterval=null;}if(autoCollectInterval){clearInterval(autoCollectInterval);autoCollectInterval=null;}updater?.close();scheduler?.close();nurtureScheduler?.close();sheetAutomation?.close();postEditScheduler?.close();musePool?.close();
+  try{if(museMcp)await Promise.race([museMcp.close(),new Promise(resolve=>setTimeout(resolve,3000))]);}catch(error){logger.error('shutdown museMcp',error);}
   if(trayTimer){clearInterval(trayTimer);trayTimer=null;}
   try{if(tray&&!tray.isDestroyed())tray.destroy();}catch(error){logger.error('shutdown tray',error);}
   tray=null;
@@ -1291,7 +1316,11 @@ else{
     musePool=createMusePoolService({store,vault,BrowserWindow,session,emit:notify,logger});
     // V8.1.83: 启动后自动后台预热已启用的 Muse 独立沙盒会话，确保第一次改帖/发帖即可直接调用 Muse
     setTimeout(()=>{if(!closing&&musePool?.isEnabled?.())musePool.startAllEnabled().catch(()=>{});},4000).unref?.();
-    ai=new AIService({store,vault,musePool});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(task?.type==='publish'&&task?.status==='succeeded'&&task?.publishedRecordId&&postEditScheduler&&typeof postEditScheduler.autoEnrollPublishedRecord==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.autoEnrollPublishedRecord(task.publishedRecordId)).catch(()=>{});});if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>scheduler.tick()).catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>nurtureScheduler.tick()).catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>sheetAutomation.onBrowserTaskDone(task)).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch(()=>{});});}});scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});postEditScheduler=createPostEditScheduler({store,browser,emit:notify,logger,rankHealthy:domainModule.rankHealthyAccountsForPage,intervalMs:5000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
+    ai=new AIService({store,vault,musePool});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(task?.type==='publish'&&task?.status==='succeeded'&&task?.publishedRecordId&&postEditScheduler&&typeof postEditScheduler.autoEnrollPublishedRecord==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.autoEnrollPublishedRecord(task.publishedRecordId)).catch(()=>{});});if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>scheduler.tick()).catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>nurtureScheduler.tick()).catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>sheetAutomation.onBrowserTaskDone(task)).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch(()=>{});});}});
+    // V8.1.87: 初始化零本地数据隔离 Muse MCP 自主操控服务端，若用户已开启则随软件自动拉起
+    museMcp=createMuseMcpServer({store,vault,browser,musePool,dataDir,resourcesPath:process.resourcesPath||'',version:app.getVersion(),logger,emit:notify});
+    ai.setMuseMcp(museMcp);
+    if(!smoke){setTimeout(()=>{try{const mp=store?.read?.()?.musePool||{};if(!closing&&mp.mcpEnabled===true)museMcp.start({port:mp.mcpPort||19480,tunnelMode:mp.mcpTunnelMode||'quick',fixedPublicUrl:mp.mcpFixedPublicUrl||'',startTunnel:true}).catch(e=>logger.warn('muse-mcp:auto-start',String(e?.message||e)));}catch{}},3000).unref?.();}scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});postEditScheduler=createPostEditScheduler({store,browser,emit:notify,logger,rankHealthy:domainModule.rankHealthyAccountsForPage,intervalMs:5000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
     const defaultUpdateRepo=(()=>{try{const pkg=JSON.parse(fs.readFileSync(path.join(app.getAppPath(),'package.json'),'utf8'));return String(pkg?.nexoraUpdate?.repo||'').trim();}catch{return '';}})();
     updater=createUpdater({
       currentVersion:app.getVersion(),

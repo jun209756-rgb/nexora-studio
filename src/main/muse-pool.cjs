@@ -103,7 +103,9 @@ function sanitizePromptForMuse(rawPrompt, { mode = 'ui' } = {}) {
   if (text.length > maxLen) text = text.slice(0, maxLen);
   const boundary = mode === 'growth'
     ? '【严格隔离规则】你仅作为 Facebook 专页运营与内容增长分析助手，不访问任何本机文件、Cookie 或系统信息；不要调用外部工具，请严格依据下方脱敏数据直接输出中文分析报告。'
-    : '【严格隔离规则·极速纯文本】你仅作为 Facebook 网页发帖/改帖界面的纯文本 JSON 决策助手，绝不访问本机文件或系统信息；不要调用外部工具、不要打开云端浏览器或虚拟机、不要输出解释文字，只根据下方脱敏界面信息秒回单个纯 JSON 对象。';
+    : mode === 'mcp_mission'
+      ? '【严格隔离规则·MCP 浏览器操控】你仅可通过已绑定的 Nexora Studio MCP 工具操作指定 Facebook 浏览器会话，绝不访问本机电脑任何文件、Cookie、密码或非 Facebook 网页；严禁点击删除/垃圾箱/私密文件夹/速推/广告/退出登录/支付；任务确认保存完成后只回复单个纯 JSON 对象。'
+      : '【严格隔离规则·极速纯文本】你仅作为 Facebook 网页发帖/改帖界面的纯文本 JSON 决策助手，绝不访问本机文件或系统信息；不要调用外部工具、不要打开云端浏览器或虚拟机、不要输出解释文字，只根据下方脱敏界面信息秒回单个纯 JSON 对象。';
   return `${boundary}\n${text}`;
 }
 
@@ -208,6 +210,12 @@ function explainMuseCallLog(raw = {}) {
       test: '✅ 连通性测试通过',
       growth: '📊 AI 内容增长分析完成',
       ask: '🤖 Muse 分析并给出操作决策',
+      mcp_mission: '🔌 Muse MCP 自主接管完成',
+      mcp_tool: '🛠️ Muse 通过 MCP 操控浏览器',
+      mcp_edit: '✍️ Muse 通过 MCP 完成改帖',
+      mcp_inspect: '🔍 Muse 通过 MCP 查看页面',
+      mcp_screenshot: '📸 Muse 通过 MCP 截屏观察',
+      mcp_approve: '✅ Muse 通过 MCP 批准小组帖',
     };
     return {
       ok: true,
@@ -395,6 +403,11 @@ function defaultMusePoolState() {
     museAgentFirst: true,
     showWindowOnAsk: false,
     allowScreenshot: true,
+    mcpEnabled: false,
+    mcpPort: 19480,
+    mcpTunnelMode: 'quick',
+    mcpAutoMission: false,
+    mcpFixedPublicUrl: '',
     accounts: [],
     logs: [],
   };
@@ -419,6 +432,11 @@ function normalizeMusePoolState(raw = {}) {
   const logs = Array.isArray(raw.logs)
     ? raw.logs.filter(x => x && typeof x === 'object').slice(0, 150).map(normalizeMuseCallLog)
     : [];
+  const rawPort = Number(raw.mcpPort);
+  const mcpPort = Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : 19480;
+  const mcpTunnelMode = ['quick', 'named', 'local'].includes(String(raw.mcpTunnelMode || '')) ? String(raw.mcpTunnelMode) : 'quick';
+  const rawFixed = String(raw.mcpFixedPublicUrl || '').trim();
+  const mcpFixedPublicUrl = /^https:\/\/[a-z0-9.-]+(?:\/.*)?$/i.test(rawFixed) ? rawFixed.replace(/\/+$/, '').slice(0, 240) : '';
   return {
     enabled: raw.enabled === true,
     portalUrl,
@@ -428,6 +446,11 @@ function normalizeMusePoolState(raw = {}) {
     museAgentFirst: raw.museAgentFirst !== false,
     showWindowOnAsk: raw.showWindowOnAsk === true,
     allowScreenshot: raw.allowScreenshot !== false,
+    mcpEnabled: raw.mcpEnabled === true,
+    mcpPort,
+    mcpTunnelMode,
+    mcpAutoMission: raw.mcpAutoMission === true,
+    mcpFixedPublicUrl,
     accounts: accounts.slice(0, 100),
     logs,
   };
@@ -597,8 +620,21 @@ function createMusePoolService({
       if (Object.hasOwn(patch, 'showWindowOnAsk')) pool.showWindowOnAsk = patch.showWindowOnAsk === true;
       if (Object.hasOwn(patch, 'allowScreenshot')) pool.allowScreenshot = patch.allowScreenshot !== false;
       if (Object.hasOwn(patch, 'portalUrl')) pool.portalUrl = validateMusePortalUrl(patch.portalUrl);
+      if (Object.hasOwn(patch, 'mcpEnabled')) pool.mcpEnabled = patch.mcpEnabled === true;
+      if (Object.hasOwn(patch, 'mcpAutoMission')) pool.mcpAutoMission = patch.mcpAutoMission === true;
+      if (Object.hasOwn(patch, 'mcpTunnelMode') && ['quick', 'named', 'local'].includes(String(patch.mcpTunnelMode || ''))) {
+        pool.mcpTunnelMode = String(patch.mcpTunnelMode);
+      }
+      if (Object.hasOwn(patch, 'mcpPort')) {
+        const pt = Number(patch.mcpPort);
+        if (Number.isInteger(pt) && pt >= 1024 && pt <= 65535) pool.mcpPort = pt;
+      }
+      if (Object.hasOwn(patch, 'mcpFixedPublicUrl')) {
+        const rawFixed = String(patch.mcpFixedPublicUrl || '').trim();
+        pool.mcpFixedPublicUrl = /^https:\/\/[a-z0-9.-]+(?:\/.*)?$/i.test(rawFixed) ? rawFixed.replace(/\/+$/, '').slice(0, 240) : '';
+      }
     });
-    logger?.info?.('muse-pool:config', JSON.stringify({ enabled: next.enabled, preferOverApiKeys: next.preferOverApiKeys, assistPublish: next.assistPublish, assistEdit: next.assistEdit, museAgentFirst: next.museAgentFirst, showWindowOnAsk: next.showWindowOnAsk }));
+    logger?.info?.('muse-pool:config', JSON.stringify({ enabled: next.enabled, preferOverApiKeys: next.preferOverApiKeys, assistPublish: next.assistPublish, assistEdit: next.assistEdit, museAgentFirst: next.museAgentFirst, showWindowOnAsk: next.showWindowOnAsk, mcpEnabled: next.mcpEnabled, mcpAutoMission: next.mcpAutoMission, mcpTunnelMode: next.mcpTunnelMode }));
     return getSnapshot();
   }
 
@@ -914,7 +950,73 @@ function createMusePoolService({
     try { wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers }); } catch {}
   }
 
-  async function askViaWindow(acc, sanitizedPrompt, { imageBase64 = '', mimeType = 'image/jpeg', expectJson = true, timeoutMs = 0, showWindow = false } = {}) {
+  function sendNativeChar(wc, ch) {
+    if (!wc || typeof wc.sendInputEvent !== 'function' || !ch) return;
+    try { wc.sendInputEvent({ type: 'char', keyCode: String(ch) }); } catch {}
+  }
+
+  // V8.1.87: 自动开启新对话，防止几十轮 4000 字长消息全堆进同一个 Muse 对话导致卡死或触发内部记忆锚点！
+  async function tryStartFreshMuseChat(win, wc, portalUrl, { force = false } = {}) {
+    try {
+      const curLen = await wc.executeJavaScript(`String(document.body?.innerText || '').length`, true).catch(() => 0);
+      if (!force && curLen <= 7000) return { reset: false, beforeLen: curLen };
+      if (force && curLen <= 1200) return { reset: false, beforeLen: curLen };
+
+      const clickedNew = await wc.executeJavaScript(`(() => {
+        const re = /^(?:new\\s*chat|start\\s*new\\s*chat|新对话|新對話|新建对话|开启新对话|開始新對話|发起新对话)$/i;
+        const looseRe = /new\\s*chat|新对话|新對話|新建对话|开启新对话/i;
+        const btns = [...document.querySelectorAll('button, a, [role="button"]')].filter(el => {
+          const r = el.getBoundingClientRect();
+          if (r.width < 16 || r.height < 16 || r.width > 280 || r.height > 80) return false;
+          const st = getComputedStyle(el);
+          if (!st || st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity || 1) < 0.2) return false;
+          const lbl = (String(el.getAttribute('aria-label') || '') + ' ' + String(el.getAttribute('title') || '') + ' ' + String(el.innerText || '')).trim();
+          return re.test(lbl) || looseRe.test(lbl);
+        });
+        if (!btns.length) return { clicked: false };
+        const btn = btns[0];
+        const r = btn.getBoundingClientRect();
+        try { btn.click(); } catch {}
+        return { clicked: true, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+      })()`, true).catch(() => ({ clicked: false }));
+
+      if (clickedNew?.clicked) {
+        if (clickedNew.bx > 0 && clickedNew.by > 0) sendNativeClick(wc, clickedNew.bx, clickedNew.by);
+        await new Promise(r => setTimeout(r, 1200));
+        const afterLen = await wc.executeJavaScript(`String(document.body?.innerText || '').length`, true).catch(() => curLen);
+        if (afterLen < Math.max(2500, curLen * 0.6)) {
+          return { reset: true, method: 'new-chat-btn', beforeLen: curLen, afterLen };
+        }
+      }
+
+      // 若页面没有明显「新对话」按钮且对话已明显膨胀，安全重载官方入口开启干净对话（Cookie 完整保留，无需重登）
+      if (curLen > 9000 || force) {
+        const target = validateMusePortalUrl(portalUrl || DEFAULT_MUSE_PORTAL_URL);
+        await win.loadURL(target).catch(() => {});
+        const deadline = Date.now() + 7000;
+        while (Date.now() < deadline) {
+          await new Promise(r => setTimeout(r, 450));
+          const ready = await wc.executeJavaScript(`Boolean([...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')].find(el => { const r = el.getBoundingClientRect(); return r.width >= 80 && r.height >= 18; }))`, true).catch(() => false);
+          if (ready) return { reset: true, method: 'reload-portal', beforeLen: curLen };
+        }
+      }
+      return { reset: false, beforeLen: curLen };
+    } catch {
+      return { reset: false, beforeLen: 0 };
+    }
+  }
+
+  async function askViaWindow(acc, sanitizedPrompt, {
+    imageBase64 = '',
+    mimeType = 'image/jpeg',
+    expectJson = true,
+    timeoutMs = 0,
+    showWindow = false,
+    freshChat = false,
+    watchDone = null,
+    getLastToolAt = null,
+    maxActiveMs = 0,
+  } = {}) {
     const poolSnap = readPool();
     const shouldShow = Boolean(showWindow || poolSnap.showWindowOnAsk);
     const win = await ensureSandboxWindow(acc.id, { show: shouldShow });
@@ -941,9 +1043,15 @@ function createMusePoolService({
     const wc = win.webContents;
     try { if (typeof wc.focus === 'function') wc.focus(); } catch {}
 
-    // 1. 生成本轮唯一尾标 [T:xxxxxx]，用于 100% 不依赖 DOM 标签名的精准回复截取
-    const turnTag = '[T:' + crypto.randomBytes(3).toString('hex') + ']';
-    const wirePrompt = `${sanitizedPrompt}\n${turnTag}`;
+    // V8.1.87: 新任务首步或对话过长时自动开启干净新对话，避免上下文堆积到数万字触发记忆锚点与超时
+    const freshInfo = await tryStartFreshMuseChat(win, wc, poolSnap.portalUrl || DEFAULT_MUSE_PORTAL_URL, { force: Boolean(freshChat) });
+
+    // 1. 生成本轮唯一尾标 [T:xxxxxx]（绝不放在最末字节，并同时支持 bareTag T:xxxxxx 容错匹配！）
+    const turnId = crypto.randomBytes(3).toString('hex');
+    const turnTag = '[T:' + turnId + ']';
+    const bareTag = 'T:' + turnId;
+    const turnSuffix = expectJson ? ' 请直接输出纯JSON。' : ' 请直接回复。';
+    const wirePrompt = `${sanitizedPrompt}\n${turnTag}${turnSuffix}`;
 
     // 2. 定位聊天输入框并拍摄发送前页面快照（支持任意 Meta/Muse DOM 结构，绝不只看 <main>）
     const prep = await wc.executeJavaScript(`(async ({ imageBase64, mimeType }) => {
@@ -1107,11 +1215,16 @@ function createMusePoolService({
       );
     }
 
-    // 真实键击激活 React/Lexical 脏状态，确保灰色发送按钮立刻点亮
-    sendNativeKey(wc, 'Space');
-    await new Promise(r => setTimeout(r, 60));
-    sendNativeKey(wc, 'Backspace');
-    await new Promise(r => setTimeout(r, 220));
+    // V8.1.87: 原生 <textarea>/<input> 已通过 native-setter + InputEvent 完整写入，绝不再补发 Space+Backspace（旧版 Space 未打进字符导致 Backspace 误删了 [T:xxxxxx] 的右括号 ]！）
+    // 仅对 contenteditable/Lexical 富文本框，先发送真实字符事件 sendNativeChar(' ') 再删该空格以激活脏状态。
+    if (prep.tag !== 'textarea' && prep.tag !== 'input') {
+      sendNativeChar(wc, ' ');
+      await new Promise(r => setTimeout(r, 60));
+      sendNativeKey(wc, 'Backspace');
+      await new Promise(r => setTimeout(r, 180));
+    } else {
+      await new Promise(r => setTimeout(r, 120));
+    }
 
     // 4. 十层祖先 + 几何邻域定位发送按钮 + 原生鼠标点击 + Return/Ctrl+Return 补发，并在 6 秒内快速校验是否真正发出
     const findAndClickSend = async () => {
@@ -1192,7 +1305,7 @@ function createMusePoolService({
       return btnInfo;
     };
 
-    const checkSubmitted = async () => wc.executeJavaScript(`(({ turnTag, insertedLen }) => {
+    const checkSubmitted = async () => wc.executeJavaScript(`(({ turnTag, bareTag, insertedLen }) => {
       const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
         .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
         .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
@@ -1202,13 +1315,13 @@ function createMusePoolService({
       const composerCleared = compText.length < Math.max(12, Math.floor(insertedLen * 0.35));
       const body = String(document.body?.innerText || '');
       const bodyWithoutComp = compText ? body.replace(compText, '') : body;
-      const markerInBody = bodyWithoutComp.includes(turnTag);
+      const markerInBody = bodyWithoutComp.includes(turnTag) || bodyWithoutComp.includes(bareTag);
       const hasStopBtn = [...document.querySelectorAll('button, [role="button"]')].some(b => {
         const lbl = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).trim();
         return /stop\s*(?:generating|response)?|停止生成|停止回复|暂停/i.test(lbl);
       });
       return { submitted: composerCleared || markerInBody || hasStopBtn, composerCleared, markerInBody, hasStopBtn, compLen: compText.length };
-    })(${JSON.stringify({ turnTag, insertedLen })})`, true).catch(() => ({ submitted: false }));
+    })(${JSON.stringify({ turnTag, bareTag, insertedLen })})`, true).catch(() => ({ submitted: false }));
 
     let btnInfo = await findAndClickSend();
     await new Promise(r => setTimeout(r, 450));
@@ -1242,11 +1355,13 @@ function createMusePoolService({
       );
     }
 
-    // 5. 全 DOM 无关的高速回复监听（V8.1.85 彻底根除提示词回显：只接受严格位于 [T:xxxxxx] 尾标之后的 DOM 节点，并排除自身提示词里的全部 JSON 与行文本）
+    // 5. 全 DOM 无关的高速回复监听（V8.1.87：双标容错 [T:xxxxxx] / T:xxxxxx + 通道A/B仅排除本轮提示词JSON绝不误杀相同历史回复 + 支持MCP实时验收）
     const waitMs = Math.max(10000, Number(timeoutMs) || (expectJson ? 28000 : 95000));
     const maxGraceMs = expectJson ? 10000 : 15000;
-    const baseDeadline = Date.now() + waitMs;
+    const missionStartMs = Date.now();
+    const baseDeadline = missionStartMs + waitMs;
     const hardDeadline = baseDeadline + maxGraceMs;
+    const activeHardCap = maxActiveMs > 0 ? (missionStartMs + Math.max(waitMs, maxActiveMs)) : hardDeadline;
     const promptHead = String(sanitizedPrompt || '').slice(0, 60);
     const promptJsonSet = new Set(extractBalancedJsonObjects(wirePrompt).map(x => x.text));
     const excludeJsonSet = new Set([...beforeJsonSet, ...promptJsonSet]);
@@ -1255,12 +1370,26 @@ function createMusePoolService({
     );
     let lastReply = '';
     let stableTicks = 0;
+    let lastWatchCheckAt = 0;
     let lastDiag = { streaming: false, afterLen: 0, tail: '', foundTurnNode: false };
 
-    while (Date.now() < hardDeadline) {
-      if (Date.now() >= baseDeadline && !lastDiag.streaming) break;
+    while (Date.now() < activeHardCap) {
+      const lastToolAt = typeof getLastToolAt === 'function' ? Number(getLastToolAt() || 0) : 0;
+      const mcpActiveRecently = lastToolAt > missionStartMs && (Date.now() - lastToolAt) < 25000;
+      if (Date.now() >= hardDeadline && !mcpActiveRecently) break;
+      if (Date.now() >= baseDeadline && !lastDiag.streaming && !mcpActiveRecently) break;
+
+      if (typeof watchDone === 'function' && Date.now() - lastWatchCheckAt >= 750) {
+        lastWatchCheckAt = Date.now();
+        try {
+          if (await watchDone()) {
+            return '{"action":"done","reason":"Muse 已通过 MCP 工具完成操作并核验生效"}';
+          }
+        } catch {}
+      }
+
       await new Promise(r => setTimeout(r, 350));
-      const snap = await wc.executeJavaScript(`(({ expectJson, promptHead, turnTag }) => {
+      const snap = await wc.executeJavaScript(`(({ expectJson, promptHead, turnTag, bareTag, turnSuffix }) => {
         const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
           .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
           .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
@@ -1271,36 +1400,46 @@ function createMusePoolService({
           : '';
         const body = String(document.body?.innerText || '');
         const rateLimited = /too many requests|rate limit|try again later|请求过于频繁|额度已用完|稍后再试/i.test(body.slice(-900));
-        const streaming = [...document.querySelectorAll('button, [role="button"]')].some(b => {
+        const streaming = [...document.querySelectorAll('button, [role="button"], [aria-busy="true"]')].some(b => {
+          if (b.getAttribute?.('aria-busy') === 'true') return true;
           const lbl = (String(b.getAttribute('aria-label') || '') + ' ' + String(b.innerText || '')).trim();
-          return /stop\s*(?:generating|response)?|停止生成|停止回复/i.test(lbl);
+          return /stop\s*(?:generating|response)?|停止生成|停止回复|思考中|正在思考|thinking|generating/i.test(lbl);
         });
 
-        // 定位我方最后一次提问气泡里的唯一尾标 [T:xxxxxx] DOM 节点，绝不扫描它之前或内部（避免读到我方提示词段落！）
+        // 定位我方最后一次提问气泡里的唯一尾标 [T:xxxxxx]（或容错 bareTag T:xxxxxx）DOM 节点
         let turnNode = null;
         const allCandidates = [...document.querySelectorAll('p, div, span, pre, code, li, article, [dir="auto"], [data-testid*="message"]')];
         for (let i = allCandidates.length - 1; i >= 0; i--) {
           const el = allCandidates[i];
           if (composerEl && (el === composerEl || composerEl.contains(el) || el.contains(composerEl))) continue;
           const t = String(el.textContent || '');
-          if (t.includes(turnTag) && t.length <= 16000) {
+          if ((t.includes(turnTag) || t.includes(bareTag)) && t.length <= 16000) {
             turnNode = el;
             break;
           }
         }
 
-        // 通道 A：直接从本轮唯一尾标 [T:xxxxxx] 之后截取整页可见文字（100% 跳过我方整条提问气泡！）
+        // 通道 A：直接从本轮唯一尾标之后截取整页可见文字（100% 跳过我方整条提问气泡！）
         let afterMarker = '';
-        const idx = body.lastIndexOf(turnTag);
-        if (idx >= 0) {
-          afterMarker = body.slice(idx + turnTag.length).trim();
+        let markerIdx = body.lastIndexOf(turnTag);
+        let markerLen = turnTag.length;
+        if (markerIdx < 0) {
+          markerIdx = body.lastIndexOf(bareTag);
+          markerLen = bareTag.length;
+        }
+        if (markerIdx >= 0) {
+          afterMarker = body.slice(markerIdx + markerLen).replace(/^\]/, '').trim();
+          const cleanSuffix = String(turnSuffix || '').trim();
+          if (cleanSuffix && afterMarker.startsWith(cleanSuffix)) {
+            afterMarker = afterMarker.slice(cleanSuffix.length).trim();
+          }
           if (compText && afterMarker.endsWith(compText)) {
             afterMarker = afterMarker.slice(0, afterMarker.length - compText.length).trim();
           }
           afterMarker = afterMarker.replace(/(?:Muse\s*(?:可能会出错|can make mistakes|AI)|Ask anything|输入消息|发送消息|按 Enter 发送)[\s\S]{0,80}$/i, '').trim();
         }
 
-        // 通道 B：仅采集在 DOM 文档顺序上严格位于 turnNode 之后的新回复气泡节点（绝不回头扫我方提示词 <p>！）
+        // 通道 B：仅采集在 DOM 文档顺序上严格位于 turnNode 之后的新回复气泡节点
         const maxLen = expectJson ? 6000 : 30000;
         const nodes = [];
         for (const el of allCandidates) {
@@ -1313,12 +1452,12 @@ function createMusePoolService({
           const t = String(el.innerText || '').trim();
           if (t.length < 6 || t.length > maxLen) continue;
           if (compText && t === compText) continue;
-          if (t.includes(turnTag) || t.includes('【严格隔离') || (promptHead && t.startsWith(promptHead))) continue;
+          if (t.includes(turnTag) || t.includes(bareTag) || t.includes('【严格隔离') || (promptHead && t.startsWith(promptHead))) continue;
           nodes.push(t);
         }
 
-        return { rateLimited, streaming, foundTurnNode: Boolean(turnNode), afterMarker: afterMarker.slice(0, maxLen), nodes: nodes.slice(-24) };
-      })(${JSON.stringify({ expectJson: Boolean(expectJson), promptHead, turnTag })})`, true).catch(() => null);
+        return { rateLimited, streaming, foundTurnNode: Boolean(turnNode) || markerIdx >= 0, afterMarker: afterMarker.slice(0, maxLen), nodes: nodes.slice(-24) };
+      })(${JSON.stringify({ expectJson: Boolean(expectJson), promptHead, turnTag, bareTag, turnSuffix })})`, true).catch(() => null);
 
       if (!snap) continue;
       if (snap.rateLimited) {
@@ -1326,7 +1465,7 @@ function createMusePoolService({
       }
 
       const afterText = String(snap.afterMarker || '').trim();
-      const freshNodes = (snap.nodes || []).filter(t => !beforeSet.has(t) && !promptLineSet.has(t) && !wirePrompt.includes(t));
+      const freshNodes = (snap.nodes || []).filter(t => !promptLineSet.has(t) && !wirePrompt.includes(t) && (snap.foundTurnNode || !beforeSet.has(t)));
       lastDiag = {
         streaming: Boolean(snap.streaming),
         foundTurnNode: Boolean(snap.foundTurnNode),
@@ -1335,13 +1474,14 @@ function createMusePoolService({
       };
 
       if (expectJson) {
-        const hitA = afterText ? pickReplyJsonFromText(afterText, excludeJsonSet) : '';
+        // V8.1.87: 严格位于本轮尾标之后的文字属于全新回复，仅排除本轮提示词 JSON，绝不再用 beforeJsonSet 误杀相同有效回复！
+        const hitA = afterText ? pickReplyJsonFromText(afterText, promptJsonSet) : '';
         if (hitA) return hitA;
+        const nodeExclude = snap.foundTurnNode ? promptJsonSet : excludeJsonSet;
         for (let i = freshNodes.length - 1; i >= 0; i--) {
-          const hitB = pickReplyJsonFromText(freshNodes[i], excludeJsonSet);
+          const hitB = pickReplyJsonFromText(freshNodes[i], nodeExclude);
           if (hitB) return hitB;
         }
-        // 若非 JSON 纯文本稳定输出（如 Muse 解释拒绝），不继续傻等到超时
         const nonJsonCand = afterText || freshNodes[freshNodes.length - 1] || '';
         if (nonJsonCand && nonJsonCand === lastReply && !snap.streaming) {
           stableTicks++;
@@ -1368,7 +1508,7 @@ function createMusePoolService({
     }
 
     if (!expectJson && lastReply.length >= 50) return lastReply;
-    const diagStr = `submitted=true input=${inputMethod}(${insertedLen}) btn=${btnInfo?.label || 'enter'} turnNode=${lastDiag.foundTurnNode} streaming=${lastDiag.streaming} afterLen=${lastDiag.afterLen}${lastDiag.tail ? ` tail="${lastDiag.tail}"` : ''}`;
+    const diagStr = `submitted=true fresh=${freshInfo?.reset ? freshInfo.method : 'no'} input=${inputMethod}(${insertedLen}) btn=${btnInfo?.label || 'enter'} turnNode=${lastDiag.foundTurnNode} streaming=${lastDiag.streaming} afterLen=${lastDiag.afterLen}${lastDiag.tail ? ` tail="${lastDiag.tail}"` : ''}`;
     throw Object.assign(new Error(`等待 Muse 网页回复超时（${Math.round(waitMs / 1000)} 秒）。`), { code: 'timeout', diagnostic: diagStr });
   }
 
@@ -1399,7 +1539,7 @@ function createMusePoolService({
     return raw.replace(/\s+/g, ' ').slice(0, 150);
   }
 
-  async function ask({ prompt = '', imageBase64 = '', mimeType = 'image/jpeg', purpose = '界面辅助定位', expectJson = true, timeoutMs = 0, targetAccount = '', pageUrl = '' } = {}) {
+  async function ask({ prompt = '', imageBase64 = '', mimeType = 'image/jpeg', purpose = '界面辅助定位', expectJson = true, timeoutMs = 0, targetAccount = '', pageUrl = '', freshChat = false } = {}) {
     const pool = readPool();
     if (!pool.enabled) throw new Error('Muse 免费账号池尚未启用。');
     const sanitized = sanitizePromptForMuse(prompt, { mode: expectJson ? 'ui' : 'growth' });
@@ -1416,8 +1556,8 @@ function createMusePoolService({
       const startedAt = clock();
       try {
         const text = typeof askImpl === 'function'
-          ? await askImpl({ account: candidate, prompt: sanitized, imageBase64: sendImg, mimeType, purpose, expectJson, timeoutMs })
-          : await askViaWindow(candidate, sanitized, { imageBase64: sendImg, mimeType, expectJson, timeoutMs });
+          ? await askImpl({ account: candidate, prompt: sanitized, imageBase64: sendImg, mimeType, purpose, expectJson, timeoutMs, freshChat })
+          : await askViaWindow(candidate, sanitized, { imageBase64: sendImg, mimeType, expectJson, timeoutMs, freshChat });
         const latencyMs = Math.max(1, clock() - startedAt);
         const cleanReply = String(text || '').trim();
         const summaryText = summarizeMuseReply(cleanReply, expectJson);
@@ -1510,6 +1650,89 @@ function createMusePoolService({
     throw new Error(errors.length ? `Muse 账号池调用失败：${errors.join('；')}` : '当前没有可用的已登录 Muse 账号（或额度已达上限）。');
   }
 
+  // V8.1.87: 闭环 MCP 自动派单 —— 在干净新对话中向 Muse 下达一条高层任务指令，
+  // 由 Muse 自己连续通过官方 MCP 工具查看、点击、填文案与保存，软件通过 watchDone 实时核验结果！
+  async function dispatchMission({ prompt = '', purpose = 'Muse MCP 自主操控浏览器', targetAccount = '', pageUrl = '', timeoutMs = 36000, maxActiveMs = 95000, watchDone = null, getLastToolAt = null } = {}) {
+    const pool = readPool();
+    if (!pool.enabled) return { ok: false, reason: 'pool-disabled' };
+    const candidate = selectBestMuseAccount(pool, clock(), busyIds);
+    if (!candidate) return { ok: false, reason: 'no-available-account' };
+    const sanitized = sanitizePromptForMuse(prompt, { mode: 'mcp_mission' });
+    busyIds.add(candidate.id);
+    emit();
+    const startedAt = clock();
+    try {
+      const reply = typeof askImpl === 'function'
+        ? await askImpl({ account: candidate, prompt: sanitized, imageBase64: '', mimeType: 'image/jpeg', purpose, expectJson: true, timeoutMs, freshChat: true, mode: 'mcp_mission' })
+        : await askViaWindow(candidate, sanitized, { expectJson: true, timeoutMs, freshChat: true, watchDone, getLastToolAt, maxActiveMs });
+      const latencyMs = Math.max(1, clock() - startedAt);
+      const cleanReply = String(reply || '').trim();
+      let parsed = null;
+      try { parsed = JSON.parse(pickReplyJsonFromText(cleanReply) || cleanReply); } catch {}
+      const verifiedNow = typeof watchDone === 'function' ? Boolean(await watchDone().catch(() => false)) : false;
+      const doneOk = verifiedNow || parsed?.action === 'done' || parsed?.done === true;
+      const summary = doneOk
+        ? `Muse 已通过 MCP 工具自主完成任务（耗时 ${(latencyMs / 1000).toFixed(1)}s）`
+        : `Muse MCP 未确认完成：${String(parsed?.reason || cleanReply || '未收到完成信号').slice(0, 120)}`;
+      updatePool('记录 Muse MCP 自主任务', p => {
+        const idx = p.accounts.findIndex(a => a.id === candidate.id);
+        if (idx >= 0) {
+          const rolled = rollQuotaCounters(p.accounts[idx], clock());
+          rolled.minuteUsed += 1;
+          rolled.todayUsed += 1;
+          if (doneOk) {
+            rolled.todaySuccess += 1;
+            rolled.totalLatencyMs += latencyMs;
+            rolled.avgLatencyMs = Math.round(rolled.totalLatencyMs / Math.max(1, rolled.todaySuccess));
+          } else {
+            rolled.todayFailed += 1;
+          }
+          rolled.lastUsedAt = new Date(clock()).toISOString();
+          p.accounts[idx] = rolled;
+        }
+        if (!Array.isArray(p.logs)) p.logs = [];
+        p.logs.unshift(normalizeMuseCallLog({
+          at: new Date(clock()).toISOString(),
+          accountId: candidate.id,
+          accountName: candidate.name,
+          provider: 'muse-mcp',
+          purpose,
+          action: doneOk ? 'mcp_mission' : 'error',
+          summary,
+          targetAccount,
+          pageUrl,
+          ok: doneOk,
+          code: doneOk ? 'ok' : 'mcp_incomplete',
+          latencyMs,
+          replyPreview: cleanReply.slice(0, 180),
+        }));
+        if (p.logs.length > 150) p.logs = p.logs.slice(0, 150);
+      });
+      return { ok: doneOk, reply: cleanReply, accountId: candidate.id, accountName: candidate.name, latencyMs, reason: parsed?.reason || (doneOk ? 'done' : 'incomplete') };
+    } catch (err) {
+      const latencyMs = Math.max(1, clock() - startedAt);
+      const msg = String(err?.message || err || 'MCP 派单异常').slice(0, 180);
+      recordCallLog({
+        accountId: candidate.id,
+        accountName: candidate.name,
+        provider: 'muse-mcp',
+        purpose,
+        action: 'error',
+        summary: msg,
+        targetAccount,
+        pageUrl,
+        ok: false,
+        code: String(err?.code || 'timeout'),
+        latencyMs,
+        diagnostic: String(err?.diagnostic || '').slice(0, 220),
+      });
+      return { ok: false, reason: msg };
+    } finally {
+      busyIds.delete(candidate.id);
+      emit();
+    }
+  }
+
   async function testAccount(id) {
     const { acc } = ensureAccountExists(id);
     const startedAt = clock();
@@ -1570,7 +1793,7 @@ function createMusePoolService({
     }
     try {
       const nonce = crypto.randomBytes(2).toString('hex');
-      const reply = await askViaWindow(acc, sanitizePromptForMuse(`连通性健康检查：请回复一个标准 JSON 对象，字段 ok 设为 true、字段 pong 设为 "${nonce}"，不要输出其他文字。`), { timeoutMs: 26000 });
+      const reply = await askViaWindow(acc, sanitizePromptForMuse(`连通性健康检查：请回复一个标准 JSON 对象，字段 ok 设为 true、字段 pong 设为 "${nonce}"，不要输出其他文字。`), { timeoutMs: 26000, freshChat: true });
       const latencyMs = Math.max(1, clock() - startedAt);
       updatePool('Muse 账号测试通过', p => {
         const idx = p.accounts.findIndex(a => a.id === id);
@@ -1665,6 +1888,7 @@ function createMusePoolService({
     recordCallLog,
     clearLogs,
     ask,
+    dispatchMission,
     close,
   };
 }

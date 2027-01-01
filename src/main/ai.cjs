@@ -121,8 +121,9 @@ function evidence(state,recordIds){
   });
 }
 class AIService{
-  constructor({store,vault,musePool=null}){this.store=store;this.vault=vault;this.musePool=musePool;this.nextGemini=0;this.nextGroq=0;this.blockedUntil=0;}
+  constructor({store,vault,musePool=null,museMcp=null}){this.store=store;this.vault=vault;this.musePool=musePool;this.museMcp=museMcp;this.nextGemini=0;this.nextGroq=0;this.blockedUntil=0;}
   setMusePool(pool){this.musePool=pool;}
+  setMuseMcp(mcp){this.museMcp=mcp;}
   hasAssistKey(){
     try{
       if(this.musePool&&typeof this.musePool.hasAvailableAccount==='function'&&this.musePool.hasAvailableAccount())return true;
@@ -141,7 +142,7 @@ class AIService{
     const candidates=(list.models||[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent')&&!/image|tts|robotics|computer|embedding|vision-only/i.test(m.name));
     return (candidates.find(m=>/flash/.test(m.name)&&!/preview|experimental|exp-/.test(m.name))||candidates[0])?.name?.replace(/^models\//,'')||'';
   }
-  async locateUIElement({prompt='',imageBase64='',mimeType='image/jpeg',purpose='界面元素定位',timeoutMs=0,targetAccount='',pageUrl=''}={}){
+  async locateUIElement({prompt='',imageBase64='',mimeType='image/jpeg',purpose='界面元素定位',timeoutMs=0,targetAccount='',pageUrl='',freshChat=false}={}){
     const keys=this.vault.getKeys(),settings=this.store.read().settings||{};
     const errors=[];
     const poolEnabled=Boolean(this.musePool&&typeof this.musePool.isEnabled==='function'&&this.musePool.isEnabled());
@@ -154,7 +155,7 @@ class AIService{
         return null;
       }
       try{
-        const mResp=await this.musePool.ask({prompt,imageBase64,mimeType,purpose,timeoutMs,targetAccount,pageUrl});
+        const mResp=await this.musePool.ask({prompt,imageBase64,mimeType,purpose,timeoutMs,targetAccount,pageUrl,freshChat});
         if(mResp&&mResp.text)return {provider:'muse-pool',model:mResp.accountName||'Muse',accountId:mResp.accountId||'',text:mResp.text};
         errors.push('muse-pool:返回内容为空');
       }catch(e){

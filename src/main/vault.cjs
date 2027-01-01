@@ -4,7 +4,7 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {atomicWriteFile}=require('./store.cjs');
 const HEADER=Buffer.from('MUSE-VAULT-1\n');
-const EMPTY=()=>({version:1,accounts:{},museProxies:{},keys:{gemini:[],geminiHealth:[],groq:[],groqHealth:[],keyMeta:{gemini:{},groq:{},tokens:{}},meta:{},pagePicture:'',userToken:'',appToken:'',googleServiceAccount:'',googleServiceAccountMeta:'',googleOAuthToken:'',driveToken:''}});
+const EMPTY=()=>({version:1,accounts:{},museProxies:{},museMcp:{token:'',graceTokens:[],tunnelToken:''},keys:{gemini:[],geminiHealth:[],groq:[],groqHealth:[],keyMeta:{gemini:{},groq:{},tokens:{}},meta:{},pagePicture:'',userToken:'',appToken:'',googleServiceAccount:'',googleServiceAccountMeta:'',googleOAuthToken:'',driveToken:''}});
 const DEFAULT_KEY_ROTATION_DAYS=90;
 const SINGLE_TOKEN_FIELDS=['pagePicture','userToken','appToken','googleServiceAccount','driveToken'];
 // V8.1.12 lane C：Gemini 配额标记只在一段时间内跳过该 Key（配额会恢复，
@@ -88,6 +88,16 @@ function validatePayload(input){
     const pStr=String(proxy||'').trim();
     if(pStr&&pStr.length<=1024)out.museProxies[id]=pStr;
   }
+  const mm=input.museMcp&&typeof input.museMcp==='object'&&!Array.isArray(input.museMcp)?input.museMcp:{};
+  out.museMcp={
+    token:String(mm.token||'').trim().slice(0,256),
+    graceTokens:(Array.isArray(mm.graceTokens)?mm.graceTokens:[])
+      .filter(x=>x&&typeof x==='object'&&typeof x.token==='string'&&x.token.trim())
+      .map(x=>({token:String(x.token).trim().slice(0,256),expiresAt:Number(x.expiresAt)||0}))
+      .filter(x=>x.expiresAt>Date.now())
+      .slice(-8),
+    tunnelToken:String(mm.tunnelToken||'').trim().slice(0,2048),
+  };
   const k=input.keys||{};
   for(const n of ['pagePicture','userToken','appToken','googleServiceAccount','googleServiceAccountMeta','googleOAuthToken','driveToken'])out.keys[n]=String(k[n]||'');
   // V8.1.12 lane C：keys.gemini 由单个字符串改成数组（与 groq 同口径：
@@ -246,6 +256,28 @@ class Vault{
   getMuseProxy(id){this.assertUnlocked();if(!validAccountId(id))return '';return Object.hasOwn(this.payload.museProxies||{},id)?String(this.payload.museProxies[id]||''):'';}
   saveMuseProxy(id,proxyUrl){if(!validAccountId(id))throw Error('Muse 账号编号无效');const value=this.readAll();if(!value.museProxies||typeof value.museProxies!=='object')value.museProxies={};const s=String(proxyUrl||'').trim();if(s)value.museProxies[id]=s.slice(0,1024);else delete value.museProxies[id];return this.replaceAll(value);}
   deleteMuseProxy(id){if(!validAccountId(id))return;const value=this.readAll();if(value.museProxies&&Object.hasOwn(value.museProxies,id)){delete value.museProxies[id];this.replaceAll(value);}}
+  getMuseMcpSecrets(){
+    this.assertUnlocked();
+    const mm=this.payload.museMcp&&typeof this.payload.museMcp==='object'?this.payload.museMcp:{token:'',graceTokens:[],tunnelToken:''};
+    const now=Date.now();
+    return {
+      token:String(mm.token||''),
+      graceTokens:(Array.isArray(mm.graceTokens)?mm.graceTokens:[]).filter(x=>x&&x.token&&Number(x.expiresAt)>now).map(x=>({token:String(x.token),expiresAt:Number(x.expiresAt)})),
+      tunnelToken:String(mm.tunnelToken||''),
+    };
+  }
+  saveMuseMcpSecrets(patch={}){
+    const value=this.readAll();
+    const prev=value.museMcp&&typeof value.museMcp==='object'?value.museMcp:{token:'',graceTokens:[],tunnelToken:''};
+    const next={
+      token:Object.hasOwn(patch,'token')?String(patch.token||'').trim().slice(0,256):String(prev.token||''),
+      graceTokens:Object.hasOwn(patch,'graceTokens')&&Array.isArray(patch.graceTokens)?patch.graceTokens:Array.isArray(prev.graceTokens)?prev.graceTokens:[],
+      tunnelToken:Object.hasOwn(patch,'tunnelToken')?String(patch.tunnelToken||'').trim().slice(0,2048):String(prev.tunnelToken||''),
+    };
+    value.museMcp=next;
+    this.replaceAll(value);
+    return this.getMuseMcpSecrets();
+  }
   getKeys(){this.assertUnlocked();return clone(this.payload.keys);}
   replaceAll(value){
     this.assertAvailable();const payload=validatePayload(value);this.remember(payload);const encrypted=Buffer.concat([HEADER,this.safe.encryptString(JSON.stringify(payload))]);

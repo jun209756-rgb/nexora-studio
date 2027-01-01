@@ -10202,6 +10202,88 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         profileDir: profilePath(dataDir, id),
       };
     },
+    // V8.1.87: 安全 MCP 浏览器控制桥接（仅供本地 Muse MCP Server 调用，严格限定 Facebook 官方域名，严禁访问本地文件与 Cookie 明文）
+    async openMcpBrowserSession(id, startUrl = FACEBOOK_HOME_URL) {
+      const acc = account(id);
+      const { context, page } = await openAccountPage(id, { allowDraft: true, fresh: false, kind: 'mcp' });
+      const targetUrl = String(startUrl || FACEBOOK_HOME_URL).trim();
+      if (targetUrl) {
+        const cur = pageUrlOf(page);
+        if (!cur || cur === 'about:blank' || (targetUrl !== FACEBOOK_HOME_URL && cur !== targetUrl)) {
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+          await sleep(1200);
+        }
+      }
+      const cUser = await identityCookieId(context).catch(() => '');
+      return { accountId: acc.id, accountName: acc.name || acc.id, context, page, url: pageUrlOf(page), actingId: cUser };
+    },
+    async getMcpActingIdentity(id) {
+      const ctx = contexts.get(id);
+      if (!ctx || isContextClosed(ctx)) return { open: false, actingId: '', actingName: '' };
+      const iUser = await identityCookieId(ctx).catch(() => '');
+      const sNow = state();
+      const matchedPage = (sNow.pages || []).find(p => String(p.id) === String(iUser));
+      return { open: true, actingId: iUser || '', actingName: matchedPage?.name || '', isPage: Boolean(matchedPage) };
+    },
+    async switchMcpPageIdentity(id, pageId) {
+      const acc = account(id);
+      const sNow = state();
+      const pageEntity = (sNow.pages || []).find(p => String(p.id) === String(pageId)) || { id: String(pageId || ''), name: String(pageId || '') };
+      const { context, page } = await openAccountPage(id, { allowDraft: true, fresh: false, kind: 'mcp' });
+      const sw = await ensurePageIdentity(page, context, pageEntity, { id: 'mcp-switch', accountId: acc.id, type: 'mcp' });
+      const actingId = await identityCookieId(context).catch(() => '');
+      return { ok: Boolean(sw?.verified), verified: Boolean(sw?.verified), pageId: pageEntity.id, pageName: pageEntity.name, actingId, message: sw?.message || '' };
+    },
+    async editPostViaMcp({ accountId: id, postUrl, newCaption, pageId = '' }) {
+      const acc = account(id);
+      const sNow = state();
+      const rec = (sNow.records || []).find(r => r && r.link && String(r.link).replace(/\/+$/, '') === String(postUrl || '').trim().replace(/\/+$/, '')) || null;
+      const targetPageId = String(pageId || rec?.page || '').trim();
+      const pageEntity = targetPageId ? ((sNow.pages || []).find(p => String(p.id) === targetPageId) || { id: targetPageId, name: targetPageId }) : null;
+      const { context, page } = await openAccountPage(id, { allowDraft: true, fresh: false, kind: 'mcp' });
+      const dummyTask = { id: 'mcp_edit_' + crypto.randomUUID().slice(0, 8), accountId: acc.id, type: 'edit-post' };
+      const res = await editFacebookPostInBrowser({
+        page,
+        context,
+        link: postUrl,
+        newCaption,
+        pageEntity,
+        account: acc,
+        ensurePageIdentity,
+        identityCookieId,
+        readLiveMetrics: readPostMetricsOnCurrentPage,
+        captionsMatch,
+        ai: null, // 由 MCP 外部 Muse 自己接手，不递归回呼网页 Muse！
+        store,
+        settings: sNow.settings,
+        locateTargetWithAI,
+        clickCoordinatesVisibly,
+        task: dummyTask,
+        step: async () => {},
+        logger,
+        sleep,
+      });
+      if (res?.ok && rec?.id) {
+        const executedAt = res.executedAt || stamp();
+        store.update('记录 MCP 改帖成功', s => {
+          const targetRec = (s.records || []).find(r => r.id === rec.id);
+          if (targetRec) {
+            targetRec.currentCaption = newCaption;
+            targetRec.lastEditedAt = executedAt;
+          }
+        });
+      }
+      return { ...res, currentUrl: pageUrlOf(page) };
+    },
+    async collectMetricsViaMcp({ accountId: id, postUrl }) {
+      const { page } = await openAccountPage(id, { allowDraft: true, fresh: false, kind: 'mcp' });
+      if (pageUrlOf(page) !== postUrl) {
+        await page.goto(postUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+        await sleep(2200);
+      }
+      const live = await readPostMetricsOnCurrentPage(page).catch(() => null);
+      return { ok: Boolean(live), url: pageUrlOf(page), metrics: live || { likes: null, comments: null, shares: null, views: null } };
+    },
     async closeAccount(id) {
       account(id); try { clearTokenCache(); } catch {} cancelDelayedAutoClose(id, 'manual-close-account'); activePages.delete(id); for(const [jobId,draft] of draftPages)if(draft.accountId===id)draftPages.delete(jobId); for(const [jobId,info] of reviewWindows)if(info.accountId===id)reviewWindows.delete(jobId); generations.set(id, (generations.get(id) || 0) + 1);
       for (const task of tasks.values()) if (RUNNING.has(task.status) && (task.accountIds || [task.accountId]).includes(id)) service.cancel(task.id);

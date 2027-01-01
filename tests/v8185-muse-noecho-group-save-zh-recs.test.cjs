@@ -26,11 +26,11 @@ const {
   generateManualEditRecommendations,
 } = require(path.join(ROOT, 'src/main/auto-edit-rules.cjs'));
 
-test('V8.1.86 版本号为 8.1.86', () => {
-  assert.equal(pkg.version, '8.1.86');
+test('V8.1.87 版本号为 8.1.87', () => {
+  assert.equal(pkg.version, '8.1.87');
 });
 
-test('V8.1.86 Muse 回复提取器彻底拒绝提示词回显（中文原因/示例JSON）并精准命中真实决策', () => {
+test('V8.1.87 Muse 回复提取器彻底拒绝提示词回显（中文原因/示例JSON）并精准命中真实决策', () => {
   // 1. 绝不把模板占位词误判为 Muse 回复
   assert.equal(isTemplateEchoJson({ action: 'stuck', reason: '中文原因' }), true);
   assert.equal(isTemplateEchoJson({ action: 'done', reason: '中文简述' }), true);
@@ -58,7 +58,7 @@ test('V8.1.86 Muse 回复提取器彻底拒绝提示词回显（中文原因/示
   assert.equal(keyAct.key, 'Escape');
 });
 
-test('V8.1.86 Muse 多步浏览器代理：提示词不含可误解析字面JSON + 纯文字受阻自动看图重试', async () => {
+test('V8.1.87 Muse 多步浏览器代理：提示词不含可误解析字面JSON + 纯文字受阻自动看图重试', async () => {
   const seenPrompts = [];
   const seenHasImg = [];
   let clickedSave = false;
@@ -135,7 +135,7 @@ test('V8.1.86 Muse 多步浏览器代理：提示词不含可误解析字面JSON
   }
 });
 
-test('V8.1.86 FB 小组改帖：弹窗标记精准判定关闭 + 菜单回退个人号自动切专页身份重试', async () => {
+test('V8.1.87 FB 小组改帖：弹窗标记精准判定关闭 + 菜单回退个人号自动切专页身份重试', async () => {
   let identitySwitches = 0;
   let editorValue = 'Old caption';
   let saveMouseClicks = 0;
@@ -234,7 +234,7 @@ test('V8.1.86 FB 小组改帖：弹窗标记精准判定关闭 + 菜单回退个
   assert.equal(saveMouseClicks, 1, 'DOM el.click 未关弹窗时应自动用实时坐标真实鼠标点击保存');
 });
 
-test('V8.1.86 文案库中文对照、路线预览中文回显与手动改帖推荐组合', () => {
+test('V8.1.87 文案库中文对照、路线预览中文回显与手动改帖推荐组合', () => {
   // 1. 批量解析外文 || 中文对照 与 Tab 两列粘贴
   const entries = parseCaptionEntries('God bless you today || 愿上帝今天祝福你\nAmen to this\t阿门，认同这句话\nPlain English only');
   assert.equal(entries.length, 3);

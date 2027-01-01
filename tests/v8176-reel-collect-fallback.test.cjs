@@ -1,5 +1,5 @@
 'use strict';
-// V8.1.86: Facebook Reels（/reel/<id>）无 [role="article"] DOM 时的安全页面 JSON 回退采集，
+// V8.1.87: Facebook Reels（/reel/<id>）无 [role="article"] DOM 时的安全页面 JSON 回退采集，
 // 同步修复「刷新改后数据」「一键采集」「独立采集测试」对 Reels 链接的读取，
 // 同时严格阻断推荐帖文 / 异帖重定向 / 冲突 ID 串数。
 const test = require('node:test');
@@ -143,11 +143,11 @@ async function setup(t, { store = storeFor(), fake, logger } = {}) {
   return { service, store, fake };
 }
 
-test('V8.1.86: 版本号升级至 8.1.86', () => {
-  assert.equal(pkg.version, '8.1.86');
+test('V8.1.87: 版本号升级至 8.1.87', () => {
+  assert.equal(pkg.version, '8.1.87');
 });
 
-test('V8.1.86: extractPartialMetrics 支持 Reels 嵌套 video.id 并优先目标帖文、拒绝异帖推荐', () => {
+test('V8.1.87: extractPartialMetrics 支持 Reels 嵌套 video.id 并优先目标帖文、拒绝异帖推荐', () => {
   assert.equal(postIdFromUrl(REEL_LINK), REEL_ID);
   assert.equal(postIdFromUrl(`https://www.facebook.com/reels/${REEL_ID}/`), REEL_ID);
   assert.equal(postIdFromUrl(`https://www.facebook.com/videos/MyPage/${REEL_ID}/`), REEL_ID);
@@ -180,7 +180,7 @@ test('V8.1.86: extractPartialMetrics 支持 Reels 嵌套 video.id 并优先目�
   assert.deepEqual([singleAnon.likes, singleAnon.comments, singleAnon.shares], [37, 5, 0]);
 });
 
-test('V8.1.86: Facebook Reels 页面 articleCount=0 时自动走安全 HTML 解析回退，成功写入并算出改帖增量', async t => {
+test('V8.1.87: Facebook Reels 页面 articleCount=0 时自动走安全 HTML 解析回退，成功写入并算出改帖增量', async t => {
   const html = `<html><body>${reelJsonBlock({ videoId: OTHER_REEL_ID, likes: 5000, comments: 400, shares: 300 })}${reelJsonBlock({ videoId: REEL_ID, likes: 42, comments: 8, shares: 3 })}</body></html>`;
   const fake = driver({ html, scan: { articles: [], hasFeed: false, canonical: '' } });
   const edit = {
@@ -216,7 +216,7 @@ test('V8.1.86: Facebook Reels 页面 articleCount=0 时自动走安全 HTML 解�
   assert.deepEqual([storeSingle.read().records[0].likes, storeSingle.read().records[0].comments, storeSingle.read().records[0].shares], [37, 5, 0], '单条测试不得写库');
 });
 
-test('V8.1.86 安全护栏: Reels 页面只含推荐 Reel 或重定向到其他 Reel 时仍拒绝写入并保留旧数据', async t => {
+test('V8.1.87 安全护栏: Reels 页面只含推荐 Reel 或重定向到其他 Reel 时仍拒绝写入并保留旧数据', async t => {
   // 场景 A：URL 正确但 HTML 只有推荐 Reel 的数字
   const fakeWrongJson = driver({
     html: `<html><body>${reelJsonBlock({ videoId: OTHER_REEL_ID, likes: 9999, comments: 888, shares: 777 })}</body></html>`,

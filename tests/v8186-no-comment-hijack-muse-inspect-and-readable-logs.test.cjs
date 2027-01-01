@@ -11,11 +11,11 @@ const { explainMuseCallLog } = require(path.join(ROOT, 'src/main/muse-pool.cjs')
 const { parseAgentAction, runMuseAgentLoop } = require(path.join(ROOT, 'src/main/browser-muse-agent.cjs'));
 const { editFacebookPostInBrowser } = require(path.join(ROOT, 'src/main/browser-post-actions.cjs'));
 
-test('V8.1.86 版本号为 8.1.86', () => {
-  assert.equal(pkg.version, '8.1.86');
+test('V8.1.87 版本号为 8.1.87', () => {
+  assert.equal(pkg.version, '8.1.87');
 });
 
-test('V8.1.86 复现小组帖详情弹窗含「以 XXX 的身份评论」评论框：绝不误填评论框，等待真正编辑帖子弹窗保存', async () => {
+test('V8.1.87 复现小组帖详情弹窗含「以 XXX 的身份评论」评论框：绝不误填评论框，等待真正编辑帖子弹窗保存', async () => {
   let commentTyped = false;
   let realEditValue = 'Old post text';
   let editDialogOpened = false;
@@ -133,7 +133,7 @@ test('V8.1.86 复现小组帖详情弹窗含「以 XXX 的身份评论」评论�
   assert.equal(realEditValue, '✝️⛪🕯️ 正确改到正文', '必须精准写进真正的「编辑帖子」正文框');
 });
 
-test('V8.1.86 Muse 多步代理：安全红线硬拦截往评论框打字并记录大白话中文操作日志', async () => {
+test('V8.1.87 Muse 多步代理：安全红线硬拦截往评论框打字并记录大白话中文操作日志', async () => {
   const blocked = parseAgentAction(
     '{"action":"type","markId":9,"text":"__TARGET_TEXT__","reason":"输入文案"}',
     [{ id: 9, role: 'textbox', text: '', aria: '以 Тиха светлост 的身份评论', isEditor: true, isCommentBox: true, enabled: true, cx: 400, cy: 740 }],
@@ -188,7 +188,7 @@ test('V8.1.86 Muse 多步代理：安全红线硬拦截往评论框打字并记�
   assert.ok(recorded.some(r => r.action === 'click' && /已在浏览器中点击按钮/.test(r.summary)));
 });
 
-test('V8.1.86 大白话日志翻译器：成功说明操作、失败写明原因和具体解决办法', () => {
+test('V8.1.87 大白话日志翻译器：成功说明操作、失败写明原因和具体解决办法', () => {
   const okClick = explainMuseCallLog({ ok: true, action: 'click', summary: '已在浏览器中点击按钮「编辑帖子」' });
   assert.equal(okClick.ok, true);
   assert.match(okClick.whatDid, /编辑帖子/);
