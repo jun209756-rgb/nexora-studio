@@ -37,7 +37,7 @@ async function makeWorkspace(t) {
 }
 
 test('V8.1.88: version is 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.95');
+  assert.equal(pkg.version, '8.1.96');
 });
 
 test('V8.1.88: isAlreadyImportedLog skips succeeded logs and retries failed/empty rows', () => {

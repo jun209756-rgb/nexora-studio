@@ -41,7 +41,7 @@ const JOB_STATUSES = new Set(['draft','queued','armed','waiting_interval','runni
 //   running / awaiting_review / rechecking / posted / paused /
 //   needs_review / failed / canceled 语义不变。
 // 合法转移见 scheduler.cjs 的 JOB_TRANSITIONS。
-const SETTINGS = new Set(['timezone','collector','collectAccounts','collectSilent','editPostSilent','autoCollectEnabled','autoCollectIntervalMinutes','autoCollectDays','autoCollectLastRunAt','geminiModel','groqModel','graphVersion','aiLabel','defaultFbAiLabel','defaultWhatsappButton','aiVisionSendScreenshot','aiVisionBlockSensitivePages','keyRotationDays','autoCheckUpdates','updateRepo','driveFolder','browserPath','publishIntervalMinutes','defaultPageIntervalMinutes','defaultScheduleDelayMs','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost','warmUpDurationMs','backgroundCollect','zoomFactor','uiScale','groupsViewMode','accountsViewMode','poolsViewMode','postsViewMode','customGroups','groupPageBindings','maxBrowsers','autoCloseBrowserAfterPost','autoCloseBrowserAfterDiagnostics','humanLikeSession','preflightPageLoadWaitMs','preflightContentWaitMs','preflightContentCheckCount','preflightHomeCheckWaitMs','preflightPageCheckWaitMs','preflightGroupCheckWaitMs','preflightManualPreviewMs','postPublishCheckWaitMs','postPublishDisplayCheckWaitMs','postPublishManualViewMs','schedulerEnabled','overdueMaxMinutes','overduePolicy','failedJobRetryEnabled','failedJobRetryDelayMinutes','failedJobMaxRetries','minimizeToTray','closeToTray','openAtLogin','preventSleepWhenPending','autoCloseSweepStrayTabs']);
+const SETTINGS = new Set(['timezone','collector','collectAccounts','collectSilent','editPostSilent','autoCollectEnabled','autoCollectIntervalMinutes','autoCollectDays','autoCollectLastRunAt','pinnedCommentPresets','geminiModel','groqModel','graphVersion','aiLabel','defaultFbAiLabel','defaultWhatsappButton','aiVisionSendScreenshot','aiVisionBlockSensitivePages','keyRotationDays','autoCheckUpdates','updateRepo','driveFolder','browserPath','publishIntervalMinutes','defaultPageIntervalMinutes','defaultScheduleDelayMs','autoThumb','autoMetrics','autoLink','browserLimit','pageLimit','commentReview','commentTemplates','likeReview','windows','restrictWindows','pageMode','showBrowserWindow','showClickIndicator','operationPaceMs','previewBeforePublish','autoLoginOnTask','autoSelectPageIdentity','warmUpBeforePost','warmUpDurationMs','backgroundCollect','zoomFactor','uiScale','groupsViewMode','accountsViewMode','poolsViewMode','postsViewMode','customGroups','groupPageBindings','maxBrowsers','autoCloseBrowserAfterPost','autoCloseBrowserAfterDiagnostics','humanLikeSession','preflightPageLoadWaitMs','preflightContentWaitMs','preflightContentCheckCount','preflightHomeCheckWaitMs','preflightPageCheckWaitMs','preflightGroupCheckWaitMs','preflightManualPreviewMs','postPublishCheckWaitMs','postPublishDisplayCheckWaitMs','postPublishManualViewMs','schedulerEnabled','overdueMaxMinutes','overduePolicy','failedJobRetryEnabled','failedJobRetryDelayMinutes','failedJobMaxRetries','minimizeToTray','closeToTray','openAtLogin','preventSleepWhenPending','autoCloseSweepStrayTabs']);
 // V8.1.12 B 路：backgroundCollect 已废弃（采集只走账号浏览器，不再
 // 读这个键）。稳妥起见仍留在 SETTINGS 里：旧库里的存量值能正常加载，
 // settings:save 收到旧键也不报错；只是不再有任何代码读它，新库
@@ -246,7 +246,7 @@ function normalizeCustomGroups(raw) {
   return out;
 }
 function defaultState() {
-  return {...Object.fromEntries(LISTS.map(k=>[k,[]])), settings:{timezone:'Europe/Athens',collector:'',collectAccounts:[],collectSilent:false,editPostSilent:false,autoCollectEnabled:false,autoCollectIntervalMinutes:60,autoCollectDays:7,autoCollectLastRunAt:'',geminiModel:'',groqModel:'',graphVersion:'v27.0',aiLabel:true,defaultFbAiLabel:false,defaultWhatsappButton:false,aiVisionSendScreenshot:true,aiVisionBlockSensitivePages:true,keyRotationDays:90,autoCheckUpdates:true,updateRepo:'',driveFolder:'',browserPath:'',publishIntervalMinutes:15,defaultPageIntervalMinutes:15,defaultScheduleDelayMs:DEFAULT_SCHEDULE_DELAY_MS,autoThumb:true,autoMetrics:true,autoLink:true,browserLimit:1,pageLimit:1,showBrowserWindow:true,showClickIndicator:true,operationPaceMs:280,previewBeforePublish:true,autoLoginOnTask:true,autoSelectPageIdentity:true,warmUpBeforePost:true,warmUpDurationMs:DEFAULT_WARMUP_DURATION_MS,zoomFactor:1,groupsViewMode:'card',accountsViewMode:'card',poolsViewMode:'card',customGroups:{posts:[],groups:[],accounts:[]},maxBrowsers:DEFAULT_MAX_BROWSERS,autoCloseBrowserAfterPost:true,autoCloseBrowserAfterDiagnostics:true,preflightPageLoadWaitMs:DEFAULT_PREFLIGHT_PAGE_LOAD_WAIT_MS,preflightContentWaitMs:DEFAULT_PREFLIGHT_CONTENT_WAIT_MS,preflightContentCheckCount:DEFAULT_PREFLIGHT_CONTENT_CHECK_COUNT,preflightHomeCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightPageCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightGroupCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightManualPreviewMs:0,postPublishCheckWaitMs:DEFAULT_POST_PUBLISH_CHECK_WAIT_MS,postPublishDisplayCheckWaitMs:DEFAULT_POST_PUBLISH_DISPLAY_CHECK_WAIT_MS,postPublishManualViewMs:0,
+  return {...Object.fromEntries(LISTS.map(k=>[k,[]])), settings:{timezone:'Europe/Athens',collector:'',collectAccounts:[],collectSilent:false,editPostSilent:false,autoCollectEnabled:false,autoCollectIntervalMinutes:60,autoCollectDays:7,autoCollectLastRunAt:'',pinnedCommentPresets:[],geminiModel:'',groqModel:'',graphVersion:'v27.0',aiLabel:true,defaultFbAiLabel:false,defaultWhatsappButton:false,aiVisionSendScreenshot:true,aiVisionBlockSensitivePages:true,keyRotationDays:90,autoCheckUpdates:true,updateRepo:'',driveFolder:'',browserPath:'',publishIntervalMinutes:15,defaultPageIntervalMinutes:15,defaultScheduleDelayMs:DEFAULT_SCHEDULE_DELAY_MS,autoThumb:true,autoMetrics:true,autoLink:true,browserLimit:1,pageLimit:1,showBrowserWindow:true,showClickIndicator:true,operationPaceMs:280,previewBeforePublish:true,autoLoginOnTask:true,autoSelectPageIdentity:true,warmUpBeforePost:true,warmUpDurationMs:DEFAULT_WARMUP_DURATION_MS,zoomFactor:1,groupsViewMode:'card',accountsViewMode:'card',poolsViewMode:'card',customGroups:{posts:[],groups:[],accounts:[]},maxBrowsers:DEFAULT_MAX_BROWSERS,autoCloseBrowserAfterPost:true,autoCloseBrowserAfterDiagnostics:true,preflightPageLoadWaitMs:DEFAULT_PREFLIGHT_PAGE_LOAD_WAIT_MS,preflightContentWaitMs:DEFAULT_PREFLIGHT_CONTENT_WAIT_MS,preflightContentCheckCount:DEFAULT_PREFLIGHT_CONTENT_CHECK_COUNT,preflightHomeCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightPageCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightGroupCheckWaitMs:DEFAULT_TARGET_CHECK_WAIT_MS,preflightManualPreviewMs:0,postPublishCheckWaitMs:DEFAULT_POST_PUBLISH_CHECK_WAIT_MS,postPublishDisplayCheckWaitMs:DEFAULT_POST_PUBLISH_DISPLAY_CHECK_WAIT_MS,postPublishManualViewMs:0,
       // V8.1.7 调度器总开关与逾期策略 (改后立即生效, 不重启):
       // schedulerEnabled 默认 true; overdueMaxMinutes 默认 60, 0 表示不补发;
       // overduePolicy 'confirm' (默认, 逾期改 paused 等人工确认) /
@@ -259,6 +259,99 @@ function defaultState() {
       // openAtLogin 默认 false (不开机自启); preventSleepWhenPending
       // 默认 false (有待执行任务时才防自动休眠, 不锁显示器)。
       minimizeToTray:true,closeToTray:false,openAtLogin:false,preventSleepWhenPending:false,groupPageBindings:{}},sources:{},nurture:normalizeNurtureState(),sheetAutomation:normalizeSheetAutomationState(),autoEditConfig:normalizeAutoEditConfig(),musePool:normalizeMusePoolState(),revision:0,version:8};
+}
+const LEGACY_FALSE_PIN_WARNING_RE = /未看到「置顶评论」选项|操作菜单中未看到「置顶评论」选项/i;
+function normalizePinnedCommentPresets(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seenIds = new Set();
+  for (const item of raw) {
+    if (out.length >= 100) break;
+    const isStr = typeof item === 'string';
+    const rawText = isStr ? item : item?.text;
+    const cleanText = String(rawText ?? '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+    if (!cleanText) continue;
+    let id = isStr ? '' : String(item?.id ?? '').trim().slice(0, 80);
+    if (!id || seenIds.has(id)) id = uid('pinp');
+    seenIds.add(id);
+    const label = isStr ? '' : String(item?.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const createdAt = (!isStr && validTime(item?.createdAt)) || now();
+    out.push({ id, label, text: cleanText, createdAt });
+  }
+  return out;
+}
+function normalizeRecordPinnedComments(row) {
+  if (!row || typeof row !== 'object') return [];
+  const isPagePost = !row.target || row.target === '@page';
+  if (typeof row.pinnedCommentError === 'string' && LEGACY_FALSE_PIN_WARNING_RE.test(row.pinnedCommentError)) {
+    row.pinnedCommentError = '';
+    if (isPagePost && row.pinnedCommentStatus === 'commented_not_pinned') row.pinnedCommentStatus = 'done';
+  }
+  const out = [];
+  const seenIds = new Set();
+  if (Array.isArray(row.pinnedComments)) {
+    for (const item of row.pinnedComments) {
+      if (out.length >= 50 || !item || typeof item !== 'object') continue;
+      const cleanText = String(item.text ?? '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+      if (!cleanText) continue;
+      let id = String(item.id ?? '').trim().slice(0, 80);
+      if (!id || seenIds.has(id)) id = uid('pinc');
+      seenIds.add(id);
+      let status = ['done', 'commented_not_pinned'].includes(item.status) ? item.status : 'done';
+      if (isPagePost && status === 'commented_not_pinned') status = 'done';
+      out.push({
+        id,
+        text: cleanText,
+        status,
+        at: validTime(item.at) || '',
+        accountId: text(item.accountId).slice(0, 80),
+        accountName: text(item.accountName).slice(0, 80),
+        source: ['auto_publish', 'manual_pin'].includes(item.source) ? item.source : 'manual_pin',
+      });
+    }
+  }
+  const legacyText = String(row.pinnedCommentText ?? '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+  if (!out.length && legacyText && !['failed', 'skipped', 'skipped_pending_approval'].includes(row.pinnedCommentStatus)) {
+    const status = (isPagePost || row.pinnedCommentStatus !== 'commented_not_pinned') ? 'done' : 'commented_not_pinned';
+    out.push({
+      id: 'pinc_legacy',
+      text: legacyText,
+      status,
+      at: validTime(row.pinnedCommentAt) || validTime(row.published) || '',
+      accountId: text(row.account).slice(0, 80),
+      accountName: '',
+      source: 'auto_publish',
+    });
+  }
+  if (out.length || Array.isArray(row.pinnedComments)) row.pinnedComments = out;
+  return out;
+}
+function appendRecordPinnedComment(row, { text: rawText = '', status = 'done', error = '', at = now(), accountId = '', accountName = '', source = 'manual_pin' } = {}) {
+  if (!row || typeof row !== 'object') return [];
+  const cleanText = String(rawText ?? '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+  const cleanErr = LEGACY_FALSE_PIN_WARNING_RE.test(String(error || '')) ? '' : String(error || '').slice(0, 300);
+  const isPagePost = !row.target || row.target === '@page';
+  const normalizedStatus = (status === 'commented_not_pinned' && isPagePost) ? 'done' : status;
+  const existing = normalizeRecordPinnedComments(row);
+  const stampAt = validTime(at) || now();
+  row.pinnedCommentText = cleanText;
+  row.pinnedCommentStatus = normalizedStatus;
+  row.pinnedCommentError = normalizedStatus === 'done' ? '' : cleanErr;
+  row.pinnedCommentAt = stampAt;
+  if (cleanText && (normalizedStatus === 'done' || normalizedStatus === 'commented_not_pinned')) {
+    const next = [...existing, {
+      id: uid('pinc'),
+      text: cleanText,
+      status: normalizedStatus,
+      at: stampAt,
+      accountId: text(accountId).slice(0, 80),
+      accountName: text(accountName).slice(0, 80),
+      source: ['auto_publish', 'manual_pin'].includes(source) ? source : 'manual_pin',
+    }].slice(-50);
+    row.pinnedComments = next;
+    return next;
+  }
+  return existing;
 }
 function normalizeGroupPageBindings(raw, validPageIds = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -333,6 +426,7 @@ function validateState(s) {
   // single `zoomFactor` source on load (see src/main/zoom.cjs).
   migrateZoomSettings(s.settings);
   s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);
+  s.settings.pinnedCommentPresets = normalizePinnedCommentPresets(s.settings.pinnedCommentPresets);
   const validPageSet = new Set(Array.isArray(s.pages) ? s.pages.map(p => String(p?.id || '')).filter(Boolean) : []);
   s.settings.groupPageBindings = normalizeGroupPageBindings(s.settings.groupPageBindings, validPageSet.size ? validPageSet : null);
   if (!Number.isSafeInteger(s.revision) || s.revision < 0) throw new Error('工作区版本号无效。');
@@ -411,6 +505,7 @@ function validateState(s) {
     for(const field of ['likes','comments','shares']) count(row[field]);
     if(row.views !== undefined && row.views !== null) count(row.views);
     if(!Array.isArray(row.history)) throw new Error('互动历史格式无效。');
+    normalizeRecordPinnedComments(row);
   }
   const reservations=new Set();
   for (const row of s.jobs) {
@@ -1511,6 +1606,7 @@ function createDomain(store) {
       s.settings.editPostSilent=s.settings.editPostSilent===true;
       migrateZoomSettings(s.settings);
   s.settings.customGroups = normalizeCustomGroups(s.settings.customGroups);
+  s.settings.pinnedCommentPresets = normalizePinnedCommentPresets(s.settings.pinnedCommentPresets);
   const validPageSet = new Set(Array.isArray(s.pages) ? s.pages.map(p => String(p?.id || '')).filter(Boolean) : []);
   s.settings.groupPageBindings = normalizeGroupPageBindings(s.settings.groupPageBindings, validPageSet.size ? validPageSet : null);return s.settings;}); },
     setPool(page,groupIds) { if(!Array.isArray(groupIds))throw new Error('小组池格式无效。');return mutate('保存专页小组池',s=>{page=String(page??'').trim();exists(s,'pages',page);const groups=[...new Set(groupIds.map(id=>String(id??'').trim()).filter(Boolean))];groups.forEach(id=>exists(s,'groups',id));s.pools=s.pools.filter(r=>r.page!==page).concat(groups.map(group=>({page,group,enabled:true})));return s.pools.filter(r=>r.page===page);}); },
@@ -2463,4 +2559,4 @@ function activationBlockReason(job, state) {
   return '';
 }
 
-module.exports={createDomain,validateBrowserExecutablePath,isAccountInCooldown,resolveFailedJobRetrySettings,isRetryablePublishFailure,rankHealthyAccountsForPage,isPagePublishRecord,validateState,defaultState,normalizeLegacyState,normalizeCustomGroups,GROUPABLE_KINDS,driveId,driveIds,splitDriveEntries,facebookURL,canonicalPostURL,prepareEntity,postSnapshot,jobSnapshot,effectiveJobCaption,checkPostCompositeForScheduling,checkPostForScheduling,postContentKey,backfillImportedAt,count,tuple,dedupKey,sameDedupPosition,recordTuple,legacyTuple,mergeDuplicateJobs,normalizeZoomFactor,migrateZoomSettings,pageQueueKey,clampPageMaxConcurrentBrowsers,resolvePageMaxConcurrent,effectiveMaxBrowsersForState,planPageTimes,replanJobTimes,applyReplannedTimes,resolveDefaultPageInterval,resolveJobPageInterval,clampDefaultPageIntervalMinutes,DEFAULT_PAGE_INTERVAL_MINUTES,LISTS,SETTINGS,JOB_STATUSES,HASH,classifyLegacyActivation,activationBlockReason,resolveOverdueSettings,clampOverdueMaxMinutes,OVERDUE_POLICIES,PUBLISH_MODES,PUBLISH_MODE_LABELS,normalizePublishModeInput,validateCoverLink,BG_ID_RE,resolvePublishMode,resolveJobPublishMode,isBackgroundMode,isLegacyCompositePost,legacyCompositeNote,markLegacyJob,hasOriginalMedia,normalizeBackgroundRow,parseMemberCount,formatMemberCount,isPreSubmitFailure,classifyJobCleanup,CLEANUP_DELETABLE_STATUSES,GROUP_MEMBER_COUNT_IMPORT,groupUpsertKey,QUICK_SCHEDULE_OPTIONS,quickScheduleDelayMs,computeQuickStartTime,zonedWallTimeToISO,clampScheduleDelayMs,resolveDefaultScheduleDelayMs,DEFAULT_SCHEDULE_DELAY_MS,MAX_SCHEDULE_DELAY_MS,clampTargetCheckWaitMs,DEFAULT_TARGET_CHECK_WAIT_MS,MAX_TARGET_CHECK_WAIT_MS,DEFAULT_POST_PUBLISH_DISPLAY_CHECK_WAIT_MS};
+module.exports={createDomain,validateBrowserExecutablePath,isAccountInCooldown,resolveFailedJobRetrySettings,isRetryablePublishFailure,rankHealthyAccountsForPage,isPagePublishRecord,validateState,defaultState,normalizeLegacyState,normalizeCustomGroups,normalizePinnedCommentPresets,normalizeRecordPinnedComments,appendRecordPinnedComment,GROUPABLE_KINDS,driveId,driveIds,splitDriveEntries,facebookURL,canonicalPostURL,prepareEntity,postSnapshot,jobSnapshot,effectiveJobCaption,checkPostCompositeForScheduling,checkPostForScheduling,postContentKey,backfillImportedAt,count,tuple,dedupKey,sameDedupPosition,recordTuple,legacyTuple,mergeDuplicateJobs,normalizeZoomFactor,migrateZoomSettings,pageQueueKey,clampPageMaxConcurrentBrowsers,resolvePageMaxConcurrent,effectiveMaxBrowsersForState,planPageTimes,replanJobTimes,applyReplannedTimes,resolveDefaultPageInterval,resolveJobPageInterval,clampDefaultPageIntervalMinutes,DEFAULT_PAGE_INTERVAL_MINUTES,LISTS,SETTINGS,JOB_STATUSES,HASH,classifyLegacyActivation,activationBlockReason,resolveOverdueSettings,clampOverdueMaxMinutes,OVERDUE_POLICIES,PUBLISH_MODES,PUBLISH_MODE_LABELS,normalizePublishModeInput,validateCoverLink,BG_ID_RE,resolvePublishMode,resolveJobPublishMode,isBackgroundMode,isLegacyCompositePost,legacyCompositeNote,markLegacyJob,hasOriginalMedia,normalizeBackgroundRow,parseMemberCount,formatMemberCount,isPreSubmitFailure,classifyJobCleanup,CLEANUP_DELETABLE_STATUSES,GROUP_MEMBER_COUNT_IMPORT,groupUpsertKey,QUICK_SCHEDULE_OPTIONS,quickScheduleDelayMs,computeQuickStartTime,zonedWallTimeToISO,clampScheduleDelayMs,resolveDefaultScheduleDelayMs,DEFAULT_SCHEDULE_DELAY_MS,MAX_SCHEDULE_DELAY_MS,clampTargetCheckWaitMs,DEFAULT_TARGET_CHECK_WAIT_MS,MAX_TARGET_CHECK_WAIT_MS,DEFAULT_POST_PUBLISH_DISPLAY_CHECK_WAIT_MS};

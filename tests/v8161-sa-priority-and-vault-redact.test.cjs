@@ -55,7 +55,7 @@ function makeSyntheticSA(projectId = 'synthetic-sa-proj-1') {
 
 test('V8.1.88 版本号与界面双凭据提示、一键启用 API 按钮均已就位', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.95');
+  assert.equal(pkg.version, '8.1.96');
   const settings = fs.readFileSync(path.join(__dirname, '../src/renderer/Settings.jsx'), 'utf8');
   assert.match(settings, /优先使用 Service Account/);
   assert.match(settings, /当前优先/);

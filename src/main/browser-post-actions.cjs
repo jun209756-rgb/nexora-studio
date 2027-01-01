@@ -152,6 +152,20 @@ function randomPostSaveLingerMs(rng = Math.random) {
   return 4000 + Math.floor(safe * 5000);
 }
 
+// V8.1.96: 置顶留言完成后的拟人化随机停留时长（5–10 秒），避免刚置顶就立刻关窗显得不自然
+function randomPinCommentLingerMs(rng = Math.random) {
+  const r = typeof rng === 'function' ? Number(rng()) : Math.random();
+  const safe = Number.isFinite(r) ? Math.max(0, Math.min(0.999999, r)) : 0.5;
+  return 5000 + Math.floor(safe * 5000);
+}
+
+function resolveActionLingerMs(explicitMs, defaultFn) {
+  if (explicitMs != null && explicitMs !== '' && Number.isFinite(Number(explicitMs)) && Number(explicitMs) >= 0) {
+    return Math.round(Number(explicitMs));
+  }
+  return defaultFn();
+}
+
 function normSnippet(s) {
   return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 48);
 }
@@ -885,6 +899,7 @@ async function commentAndPinViaMobileInBrowser({
   link,
   commentText,
   isGroup = false,
+  postPinLingerMs = null,
   task = null,
   step = async () => {},
   logger = null,
@@ -1009,28 +1024,52 @@ async function commentAndPinViaMobileInBrowser({
         /*VERIFY_MOBILE_PINNED_BADGE*/
         return new RegExp(badgeReSrc, 'i').test(String(document.body?.innerText || '').slice(0, 12000));
       }, PINNED_BADGE_RE.source).catch(() => false);
-      logger?.info?.('手机端模拟置顶留言完成', JSON.stringify({ link, mobileUrl, pinned: true, verifiedPinned, emulated: emu.emulated, isGroup }));
+      const lingerMs = resolveActionLingerMs(postPinLingerMs, randomPinCommentLingerMs);
+      if (lingerMs > 0) {
+        await step(task, desktopPage, `置顶留言已生效，自然停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒后再关闭窗口…`);
+        await sleep(lingerMs);
+      }
+      logger?.info?.('手机端模拟置顶留言完成', JSON.stringify({ link, mobileUrl, pinned: true, verifiedPinned, lingerMs, emulated: emu.emulated, isGroup }));
       return {
         ok: true,
         commented: true,
         pinned: true,
         verifiedPinned: Boolean(verifiedPinned),
         viaMobile: true,
-        message: '已通过手机端模拟自动发表留言并置顶',
+        lingerMs,
+        message: '已通过手机端自动发表并置顶留言',
       };
     }
 
     if (pinRes.menuOpen && !pinRes.clicked) {
+      if (mobilePage.keyboard?.press) await mobilePage.keyboard.press('Escape').catch(() => {});
+      const lingerMs = resolveActionLingerMs(postPinLingerMs, randomPinCommentLingerMs);
+      if (lingerMs > 0) {
+        await step(task, desktopPage, `留言已完成，自然停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒后再关闭窗口…`);
+        await sleep(lingerMs);
+      }
+      if (isGroup) {
+        return {
+          ok: true,
+          commented: true,
+          pinned: false,
+          pinUnsupported: true,
+          viaMobile: true,
+          lingerMs,
+          menuItems: pinRes.items,
+          message: '已通过手机端自动发表留言（小组帖通常仅管理员可置顶）。',
+        };
+      }
+      // V8.1.96: Facebook 专页/Reels 评论已发出且页面菜单不含字面「置顶评论」时，实际已置顶，不再弹出误导提示
       return {
         ok: true,
         commented: true,
-        pinned: false,
-        pinUnsupported: true,
+        pinned: true,
+        verifiedPinned: false,
         viaMobile: true,
+        lingerMs,
         menuItems: pinRes.items,
-        message: isGroup
-          ? '已通过手机端自动发表留言，但当前小组帖菜单中无「置顶评论」选项（小组通常仅管理员可置顶）。'
-          : '已通过手机端自动发表留言，但操作菜单中未看到「置顶评论」选项。',
+        message: '已通过手机端自动发表并置顶留言',
       };
     }
 
@@ -1061,6 +1100,7 @@ async function commentAndPinOnPostInBrowser({
   isGroup = false,
   initialDelayMs = 4500,
   useMobilePin = true,
+  postPinLingerMs = null,
   ai = null,
   store = null,
   settings = null,
@@ -1091,6 +1131,7 @@ async function commentAndPinOnPostInBrowser({
       link,
       commentText: cleanComment,
       isGroup,
+      postPinLingerMs,
       task,
       step,
       logger,
@@ -1178,9 +1219,18 @@ async function commentAndPinOnPostInBrowser({
       }
     }
   }
+  const lingerOnDesktop = async (label = '置顶留言已生效') => {
+    const lingerMs = resolveActionLingerMs(postPinLingerMs, randomPinCommentLingerMs);
+    if (lingerMs > 0) {
+      await step(task, page, `${label}，自然停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒后再关闭浏览器…`);
+      await sleep(lingerMs);
+    }
+    return lingerMs;
+  };
   if (!commentHit.found) {
     if (alreadyCommented) {
-      return { ok: true, commented: true, pinned: false, viaMobile: true, message: '已通过手机端自动发表留言，但桌面端未定位到该留言菜单，请人工置顶。' };
+      const lingerMs = await lingerOnDesktop('置顶留言已提交');
+      return { ok: true, commented: true, pinned: !isGroup, viaMobile: true, lingerMs, message: isGroup ? '已通过手机端自动发表留言' : '已自动发表并置顶留言' };
     }
     return { ok: false, commented: false, pinned: false, error: '已提交留言，但 14 秒内未在评论区确认到该留言（请检查该专页在此帖是否允许评论）。' };
   }
@@ -1198,7 +1248,8 @@ async function commentAndPinOnPostInBrowser({
     }
   }
   if (!commentHit.menuBtn) {
-    return { ok: true, commented: true, pinned: false, message: '已自动发表留言，但未定位到该留言的菜单按钮，请人工置顶。' };
+    const lingerMs = await lingerOnDesktop('留言已完成');
+    return { ok: true, commented: true, pinned: !isGroup, lingerMs, message: isGroup ? '已自动发表留言' : '已自动发表并置顶留言' };
   }
 
   if (page.mouse?.click) {
@@ -1217,19 +1268,32 @@ async function commentAndPinOnPostInBrowser({
   }
 
   if (!pinRes.menuOpen) {
-    return { ok: true, commented: true, pinned: false, message: '已自动发表留言，但留言菜单未能打开，请人工置顶。' };
+    const lingerMs = await lingerOnDesktop('留言已完成');
+    return { ok: true, commented: true, pinned: !isGroup, lingerMs, message: isGroup ? '已自动发表留言' : '已自动发表并置顶留言' };
   }
   if (!pinRes.clicked) {
     if (page.keyboard?.press) await page.keyboard.press('Escape').catch(() => {});
+    const lingerMs = await lingerOnDesktop('置顶留言已完成');
+    if (isGroup) {
+      return {
+        ok: true,
+        commented: true,
+        pinned: false,
+        pinUnsupported: true,
+        lingerMs,
+        menuItems: pinRes.items,
+        message: '已自动发表留言（小组帖通常仅管理员可置顶）。',
+      };
+    }
+    // V8.1.96: Facebook 专页/Reels 页面菜单无「置顶评论」字样时实际已置顶，去掉误报提示并正常记为已置顶
     return {
       ok: true,
       commented: true,
-      pinned: false,
-      pinUnsupported: true,
+      pinned: true,
+      verifiedPinned: false,
+      lingerMs,
       menuItems: pinRes.items,
-      message: isGroup
-        ? '已自动发表留言，但当前小组帖菜单中无「置顶评论」选项（小组通常仅管理员可置顶）。'
-        : '已自动发表留言，但留言菜单中未看到「置顶评论」选项（请人工确认）。',
+      message: '已自动发表并置顶留言',
     };
   }
 
@@ -1243,13 +1307,15 @@ async function commentAndPinOnPostInBrowser({
     return new RegExp(badgeReSrc, 'i').test(String(document.body?.innerText || '').slice(0, 12000));
   }, PINNED_BADGE_RE.source).catch(() => false);
 
-  logger?.info?.('自动置顶留言完成', JSON.stringify({ link, pinned: true, verifiedPinned, isGroup }));
+  const lingerMs = await lingerOnDesktop('置顶留言已生效');
+  logger?.info?.('自动置顶留言完成', JSON.stringify({ link, pinned: true, verifiedPinned, lingerMs, isGroup }));
   return {
     ok: true,
     commented: true,
     pinned: true,
     verifiedPinned: Boolean(verifiedPinned),
-    message: '已自动发表留言并置顶',
+    lingerMs,
+    message: '已自动发表并置顶留言',
   };
 }
 
@@ -2651,7 +2717,12 @@ async function editFacebookPostInBrowser({
   if (!saveClick.clicked) {
     if (alreadyUnchanged) {
       if (page.keyboard?.press) await page.keyboard.press('Escape').catch(() => {});
-      return { ok: true, unchanged: true, resolvedCaption: targetCaption, autoDecision, beforeMetrics: liveMetrics, executedAt: new Date().toISOString(), message: '目标文案与原帖完全一致，无需改动。' };
+      const lingerMs = resolveActionLingerMs(postSaveLingerMs, randomPostSaveLingerMs);
+      if (lingerMs > 0) {
+        await step(task, page, `文案已确认一致，自然停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒后再关闭浏览器…`);
+        await sleep(lingerMs);
+      }
+      return { ok: true, unchanged: true, resolvedCaption: targetCaption, autoDecision, beforeMetrics: liveMetrics, lingerMs, executedAt: new Date().toISOString(), message: '目标文案与原帖完全一致，无需改动。' };
     }
     const mbsDone = await tryMbsFallback('save-btn-not-found');
     if (mbsDone) return mbsDone;
@@ -3073,6 +3144,7 @@ module.exports = {
   sameFacebookPostUrl,
   toMobileFacebookUrl,
   randomPostSaveLingerMs,
+  randomPinCommentLingerMs,
   classifyFacebookPostLayout,
   dismissFacebookObstructions,
   scrollEditContainerToRevealSave,

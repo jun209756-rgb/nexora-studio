@@ -12,7 +12,7 @@ const {parseFacebookCookies} = require('./cookie-import.cjs');
 const path = require('node:path');
 const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFromURL, groupKnownOwners, onPublishTarget, onPublishTargetOrComposer, scanComposer} = require('./browser-identity.cjs');
 const {createFacebookPageInBrowser} = require('./browser-page-create.cjs');
-const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser, dismissFacebookObstructions, probeExtensionPasteIdButton, applyExtensionPasteIdInComposer} = require('./browser-post-actions.cjs');
+const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser, dismissFacebookObstructions, probeExtensionPasteIdButton, applyExtensionPasteIdInComposer, randomPostSaveLingerMs, randomPinCommentLingerMs} = require('./browser-post-actions.cjs');
 const {normalizeMetricsSnapshot} = require('./post-edit-summary.cjs');
 const {evaluateAutoEditDecision, mergeGlobalDecisionRule} = require('./auto-edit-rules.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
@@ -32,6 +32,7 @@ const {
   rankHealthyAccountsForPage,
   isPagePublishRecord,
   canonicalPostURL,
+  appendRecordPinnedComment,
 } = require('./domain.cjs');
 const {logDiagnosis} = require('./logger.cjs');
 // V8.1.12 B 路：匿名 fetch 与 Python 子进程已删除。background-collect
@@ -7364,13 +7365,29 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       const livePostRow = state().posts.find(p => p.id === postedJob.post) || null;
       const pinnedComment = String((livePostRow && livePostRow.pinnedComment !== undefined ? livePostRow.pinnedComment : postedJob.pinnedComment) || '').trim();
       if (pinnedComment) {
-        const updatePinnedMeta = meta => {
+        const updatePinnedMeta = (meta, { appendHistory = false } = {}) => {
           try {
             store.update('更新自动置顶留言状态', s => {
               const jr = s.jobs.find(j => j.id === id);
               if (jr) Object.assign(jr, meta);
               const rr = s.records.find(r => r.contentSnapshot?.jobId === id || r.link === link);
-              if (rr) Object.assign(rr, meta);
+              if (rr) {
+                if (appendHistory) {
+                  const accId = postedJob.account || task.accountId || '';
+                  const accObj = (s.accounts || []).find(x => x.id === accId);
+                  appendRecordPinnedComment(rr, {
+                    text: meta.pinnedCommentText || '',
+                    status: meta.pinnedCommentStatus || 'done',
+                    error: meta.pinnedCommentError || '',
+                    at: meta.pinnedCommentAt || stamp(),
+                    accountId: accId,
+                    accountName: accObj?.name || accObj?.email || '',
+                    source: 'auto_publish',
+                  });
+                } else {
+                  Object.assign(rr, meta);
+                }
+              }
             });
           } catch {}
         };
@@ -7403,7 +7420,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               pinnedCommentStatus: status,
               pinnedCommentError: status === 'done' ? '' : String(pinRes?.error || pinRes?.message || ''),
               pinnedCommentAt: stamp(),
-            });
+            }, { appendHistory: status === 'done' || status === 'commented_not_pinned' });
             logger?.info('发布后自动置顶留言结果', JSON.stringify({taskId: task.id, jobId: id, link, status, pinned: !!pinRes?.pinned, commented: !!pinRes?.commented, message: pinRes?.message || pinRes?.error || ''}));
           } catch (pinErr) {
             if (pinErr instanceof TaskCanceled) throw pinErr;
@@ -9735,6 +9752,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             });
             return { nextCaption: decision.nextCaption, decision };
           } : null;
+          let editFinalPatch = null;
           try {
             const res = await editFacebookPostInBrowser({
               page,
@@ -9877,7 +9895,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               }
             });
             task.postEditResult = res;
-            change(task, { status: 'succeeded', completed: 1, message: res.message || (res.unchanged ? '文案与原帖一致，已确认无需改动' : '改帖成功，已保存改前数据与改帖记录'), results: [{ editId: editRow.id, status: 'succeeded', link: rec.link, autoAction: decision?.action || '' }] });
+            // V8.1.96: 改帖完成关闭浏览器前再缓停几秒（即使走了兜底/跳过分支也不立刻秒关窗口，动作更像真人）
+            const extraCloseLingerMs = (Number(res?.lingerMs) >= 4000)
+              ? (2500 + Math.floor(Math.random() * 2500))
+              : randomPostSaveLingerMs();
+            await step(task, page, `改帖已处理完成，缓停 ${Math.max(1, Math.round(extraCloseLingerMs / 1000))} 秒后再关闭浏览器…`);
+            await sleep(extraCloseLingerMs);
+            editFinalPatch = { status: 'succeeded', completed: 1, message: res.message || (res.unchanged ? '文案与原帖一致，已确认无需改动' : '改帖成功，已保存改前数据与改帖记录'), results: [{ editId: editRow.id, status: 'succeeded', link: rec.link, autoAction: decision?.action || '' }] };
           } catch (editErr) {
             if (editErr instanceof TaskCanceled) {
               store.update('取消改帖任务', s => {
@@ -9892,10 +9916,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               const row = (s.postEdits || []).find(e => e.id === editRow.id);
               if (row) { row.status = 'failed'; row.error = errMsg; }
             });
-            change(task, { status: 'failed', completed: 1, message: '改帖失败：' + errMsg });
+            editFinalPatch = { status: 'failed', completed: 1, message: '改帖失败：' + errMsg };
           } finally {
             await step(task, page, editOk ? '改帖完成，正在自动关闭浏览器…' : '改帖结束，正在自动关闭浏览器…').catch(() => {});
             await maybeClosePostEditBrowser(task).catch(() => {});
+            if (editFinalPatch) change(task, editFinalPatch);
           }
         }
       }
@@ -9915,6 +9940,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         } else {
           const { context, page } = await openAccountPage(task.accountId, { allowDraft: true, fresh: hasDraft(task.accountId), taskId: task.id, kind: 'pin-comment' });
           let pinOk = false;
+          let pinFinalPatch = null;
           try {
             const pinRes = await commentAndPinOnPostInBrowser({
               page,
@@ -9935,22 +9961,32 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
             });
             const status = pinRes.pinned ? 'done' : (pinRes.commented ? 'commented_not_pinned' : 'failed');
             pinOk = Boolean(pinRes.pinned || pinRes.commented);
+            const pinStamp = stamp();
             store.update('更新帖文置顶留言结果', s => {
               const row = (s.records || []).find(r => r.id === rec.id);
               if (row) {
-                row.pinnedCommentText = task.commentText;
-                row.pinnedCommentStatus = status;
-                row.pinnedCommentError = pinRes.pinned ? '' : (pinRes.error || pinRes.message || '');
-                row.pinnedCommentAt = stamp();
+                const accObj = (s.accounts || []).find(x => x.id === task.accountId);
+                appendRecordPinnedComment(row, {
+                  text: task.commentText,
+                  status,
+                  error: pinRes.pinned ? '' : (pinRes.error || pinRes.message || ''),
+                  at: pinStamp,
+                  accountId: task.accountId || '',
+                  accountName: accObj?.name || accObj?.email || '',
+                  source: 'manual_pin',
+                });
               }
             });
             if (pinOk) {
-              const lingerMs = 3000 + Math.floor(Math.random() * 2500);
-              await step(task, page, `置顶留言已提交，随机停留 ${Math.max(1, Math.round(lingerMs / 1000))} 秒后再关闭浏览器…`);
+              // V8.1.96: 置顶留言完成后自然缓停数秒再关闭浏览器，避免立刻关窗显得不自然
+              const lingerMs = (Number(pinRes?.lingerMs) >= 4000)
+                ? (2500 + Math.floor(Math.random() * 2500))
+                : randomPinCommentLingerMs();
+              await step(task, page, `置顶留言已生效，缓停 ${Math.max(1, Math.round(lingerMs / 1000))} 秒后再关闭浏览器…`);
               await sleep(lingerMs);
-              change(task, { status: 'succeeded', completed: 1, message: pinRes.message || (pinRes.pinned ? '已自动发表留言并置顶' : '已自动发表留言') });
+              pinFinalPatch = { status: 'succeeded', completed: 1, message: pinRes.message || '已自动发表并置顶留言' };
             } else {
-              change(task, { status: 'failed', completed: 1, message: pinRes.error || '自动置顶留言失败' });
+              pinFinalPatch = { status: 'failed', completed: 1, message: pinRes.error || '自动置顶留言失败' };
             }
           } catch (pinErr) {
             if (pinErr instanceof TaskCanceled) throw pinErr;
@@ -9959,10 +9995,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
               const row = (s.records || []).find(r => r.id === rec.id);
               if (row) { row.pinnedCommentText = task.commentText; row.pinnedCommentStatus = 'failed'; row.pinnedCommentError = errMsg; row.pinnedCommentAt = stamp(); }
             });
-            change(task, { status: 'failed', completed: 1, message: '置顶留言失败：' + errMsg });
+            pinFinalPatch = { status: 'failed', completed: 1, message: '置顶留言失败：' + errMsg };
           } finally {
             await step(task, page, pinOk ? '置顶留言完成，正在自动关闭浏览器…' : '置顶留言结束，正在自动关闭浏览器…').catch(() => {});
             await maybeClosePostEditBrowser(task).catch(() => {});
+            if (pinFinalPatch) change(task, pinFinalPatch);
           }
         }
       }

@@ -33,7 +33,7 @@ function makeSeededRng(seed = 42) {
 }
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.95');
+  assert.equal(pkg.version, '8.1.96');
 });
 
 test('V8.1.88 先密后疏路线生成器：前期密集、后期稀疏、严格递增且覆盖多种节奏与次数', () => {

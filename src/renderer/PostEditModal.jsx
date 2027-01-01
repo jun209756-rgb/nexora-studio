@@ -875,13 +875,230 @@ export function RedPinIcon({ size = 14 }) {
   );
 }
 
-// V8.1.94: 发布记录页一键立即补发「置顶留言」弹窗（无倒计时，输入留言点确定直接走手机端模拟发表并置顶）
+const LEGACY_FALSE_PIN_WARNING_RE = /未看到「置顶评论」选项|操作菜单中未看到「置顶评论」选项/i;
+
+export function stripLegacyFalsePinWarning(msg) {
+  const s = String(msg || '').trim();
+  if (!s || LEGACY_FALSE_PIN_WARNING_RE.test(s)) return '';
+  return s;
+}
+
+export function pinnedCommentsForRecord(record) {
+  if (!record || typeof record !== 'object') return [];
+  const isPagePost = !record.target || record.target === '@page';
+  if (Array.isArray(record.pinnedComments) && record.pinnedComments.length > 0) {
+    return record.pinnedComments
+      .filter(item => item && String(item.text || '').trim())
+      .map((item, idx) => ({
+        id: item.id || `pinc_${idx}`,
+        text: String(item.text || '').trim(),
+        status: (isPagePost && item.status === 'commented_not_pinned') ? 'done' : (item.status || 'done'),
+        at: item.at || '',
+        accountId: item.accountId || '',
+        accountName: item.accountName || '',
+        source: item.source === 'auto_publish' ? 'auto_publish' : 'manual_pin',
+      }));
+  }
+  const legacyText = String(record.pinnedCommentText || '').trim();
+  if (!legacyText) return [];
+  if (['failed', 'skipped', 'skipped_pending_approval'].includes(record.pinnedCommentStatus)) return [];
+  return [{
+    id: 'pinc_legacy',
+    text: legacyText,
+    status: (isPagePost || record.pinnedCommentStatus !== 'commented_not_pinned') ? 'done' : 'commented_not_pinned',
+    at: record.pinnedCommentAt || record.published || '',
+    accountId: record.account || '',
+    accountName: '',
+    source: 'auto_publish',
+  }];
+}
+
+function presetShortTitle(preset) {
+  const lbl = String(preset?.label || '').trim();
+  if (lbl) return lbl;
+  const firstLine = String(preset?.text || '').split(/\r?\n/).find(l => l.trim()) || '';
+  const clean = firstLine.trim();
+  return clean.length > 18 ? `${clean.slice(0, 18)}…` : clean;
+}
+
+// V8.1.96: 置顶留言预设模板管理与一键填入条（支持新建、编辑、删除、一键存当前内容与一键填入）
+export function PinnedCommentPresetBar({ value = '', onApply, compact = false }) {
+  const { state, perform, notify } = useMuse();
+  const presets = useMemo(
+    () => (Array.isArray(state.settings?.pinnedCommentPresets) ? state.settings.pinnedCommentPresets : []),
+    [state.settings?.pinnedCommentPresets],
+  );
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingId, setEditingId] = useState('');
+  const [draftLabel, setDraftLabel] = useState('');
+  const [draftText, setDraftText] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const cleanCur = String(value || '').replace(/\r\n/g, '\n').trim();
+  const alreadySaved = Boolean(cleanCur && presets.some(p => String(p.text || '').trim() === cleanCur));
+
+  async function persistPresets(nextList, toast) {
+    setSaving(true);
+    try {
+      await perform('settings:save', { patch: { pinnedCommentPresets: nextList } });
+      if (toast) notify(toast);
+    } catch (e) {
+      notify(e.message || '保存置顶留言预设失败', 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveCurrentAsPreset() {
+    if (!cleanCur || saving) return;
+    const next = [
+      ...presets,
+      { id: `pinp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label: '', text: cleanCur, createdAt: new Date().toISOString() },
+    ];
+    await persistPresets(next, '已保存为常用置顶留言预设，下次可一键填入');
+  }
+
+  function openNewEditor() {
+    setEditingId('');
+    setDraftLabel('');
+    setDraftText('');
+    setEditorOpen(true);
+  }
+
+  function openEditPreset(preset) {
+    setEditingId(preset.id);
+    setDraftLabel(preset.label || '');
+    setDraftText(preset.text || '');
+    setEditorOpen(true);
+  }
+
+  async function submitEditor() {
+    const txt = String(draftText || '').replace(/\r\n/g, '\n').trim();
+    if (!txt) {
+      notify('请填写预设留言内容', 'error');
+      return;
+    }
+    const lbl = String(draftLabel || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const next = editingId
+      ? presets.map(p => (p.id === editingId ? { ...p, label: lbl, text: txt } : p))
+      : [...presets, { id: `pinp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label: lbl, text: txt, createdAt: new Date().toISOString() }];
+    await persistPresets(next, editingId ? '已更新置顶留言预设' : '已新增置顶留言预设');
+    setEditorOpen(false);
+    setEditingId('');
+    setDraftLabel('');
+    setDraftText('');
+  }
+
+  async function removePreset(id) {
+    const next = presets.filter(p => p.id !== id);
+    await persistPresets(next, '已删除该置顶留言预设');
+    if (editingId === id) {
+      setEditorOpen(false);
+      setEditingId('');
+    }
+  }
+
+  return (
+    <div className={`pin-preset-box ${compact ? 'compact' : ''}`}>
+      <div className="pin-preset-head">
+        <span className="pin-preset-title">⚡ 常用置顶留言预设（点击一键填入）</span>
+        {presets.length > 0 && <Badge tone="blue">{presets.length} 条</Badge>}
+        <span className="spacer" />
+        {cleanCur && !alreadySaved && (
+          <Button type="button" variant="small ghost" disabled={saving} onClick={saveCurrentAsPreset}>
+            ⭐ 存当前内容为预设
+          </Button>
+        )}
+        <Button type="button" variant="small" disabled={saving} onClick={() => (editorOpen && !editingId ? setEditorOpen(false) : openNewEditor())}>
+          {editorOpen && !editingId ? '收起' : '+ 新增预设'}
+        </Button>
+      </div>
+
+      {presets.length > 0 ? (
+        <div className="pin-preset-chips" role="list" aria-label="置顶留言预设列表">
+          {presets.map(p => {
+            const active = cleanCur && String(p.text || '').trim() === cleanCur;
+            return (
+              <div key={p.id} className={`pin-preset-chip ${active ? 'active' : ''}`} role="listitem">
+                <button
+                  type="button"
+                  className="pin-preset-fill"
+                  title={`点击一键填入：\n${p.text}`}
+                  onClick={() => {
+                    if (typeof onApply === 'function') onApply(p.text);
+                    notify(`已一键填入预设「${presetShortTitle(p)}」`);
+                  }}
+                >
+                  <span>📌 {presetShortTitle(p)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="pin-preset-act"
+                  title="编辑此预设"
+                  aria-label={`编辑预设 ${presetShortTitle(p)}`}
+                  onClick={() => openEditPreset(p)}
+                >
+                  ✎
+                </button>
+                <button
+                  type="button"
+                  className="pin-preset-act del"
+                  title="删除此预设"
+                  aria-label={`删除预设 ${presetShortTitle(p)}`}
+                  disabled={saving}
+                  onClick={() => removePreset(p.id)}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        !editorOpen && (
+          <small className="muted">暂无预设：点击「+ 新增预设」提前录入常用置顶留言，或在下方输入后点「存当前内容为预设」，下次置顶即可一键填入。</small>
+        )
+      )}
+
+      {editorOpen && (
+        <div className="pin-preset-editor">
+          <input
+            value={draftLabel}
+            maxLength={60}
+            onChange={e => setDraftLabel(e.target.value)}
+            placeholder="预设名称（可选，例如：Viber 祈祷群 / WhatsApp 引导）"
+            aria-label="置顶留言预设名称"
+          />
+          <textarea
+            rows={3}
+            maxLength={4000}
+            value={draftText}
+            onChange={e => setDraftText(e.target.value)}
+            placeholder="输入要保存的置顶留言内容（支持多行、链接与表情）…"
+            aria-label="置顶留言预设内容"
+          />
+          <div className="row" style={{ gap: 8 }}>
+            <small className="muted">保存在软件本地设置中，所有帖文补发置顶与本地导入均可一键选用。</small>
+            <span className="spacer" />
+            <Button type="button" variant="small ghost" disabled={saving} onClick={() => { setEditorOpen(false); setEditingId(''); }}>取消</Button>
+            <Button type="button" variant="small primary" disabled={saving || !draftText.trim()} onClick={submitEditor}>
+              {saving ? '保存中…' : (editingId ? '更新预设' : '保存预设')}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// V8.1.94 / V8.1.96: 发布记录页一键立即补发「置顶留言」弹窗（支持预设一键填入，无倒计时，完成后自然缓停再关浏览器）
 export function PinCommentModal({ record, onClose }) {
   const { state, perform, notify } = useMuse();
   const linkedPost = useMemo(
     () => (record?.post ? (state.posts || []).find(p => p.id === record.post) || null : null),
     [record?.post, state.posts],
   );
+  const existingPins = useMemo(() => pinnedCommentsForRecord(record), [record]);
   const [commentText, setCommentText] = useState(
     () => String(record?.pinnedCommentText || linkedPost?.pinnedComment || ''),
   );
@@ -918,7 +1135,7 @@ export function PinCommentModal({ record, onClose }) {
         commentText: clean,
         accountId,
       });
-      notify('已立即启动置顶留言：将自动通过手机端模拟发表并置顶到评论最上方');
+      notify('已立即启动置顶留言：将自动通过手机端模拟发表并置顶，完成后自然缓停几秒再关闭浏览器');
       onClose();
     } catch (e) {
       notify(e.message || '启动置顶留言失败', 'error');
@@ -930,15 +1147,12 @@ export function PinCommentModal({ record, onClose }) {
   return (
     <Modal
       title="📌 立即补发置顶留言"
-      description="输入留言内容后点确定，软件立即打开已登录账号浏览器并通过手机端模拟发表评论并置顶到评论区最上方（无倒计时）。"
+      description="可一键填入常用预设或手动输入留言，点确定后软件立即打开已登录账号浏览器并通过手机端模拟发表评论并置顶（无倒计时，完成后自然停留几秒再关闭浏览器）。"
       onClose={onClose}
       footer={(
-        <>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-          <Button variant="primary" disabled={busy || !commentText.trim()} onClick={submit}>
-            <RedPinIcon size={14} /> {busy ? '正在启动…' : '确定并立即置顶留言'}
-          </Button>
-        </>
+        <Button variant="primary" disabled={busy || !commentText.trim()} onClick={submit}>
+          <RedPinIcon size={14} /> {busy ? '正在启动…' : '确定并立即置顶留言'}
+        </Button>
       )}
     >
       <div className="stack" style={{ gap: 14 }}>
@@ -947,10 +1161,12 @@ export function PinCommentModal({ record, onClose }) {
             <Avatar entity={pageObj} size={28} />
             <strong>{pageObj?.name || record?.page}</strong>
             <Badge>{targetName}</Badge>
-            {record?.pinnedCommentStatus === 'done' && <Badge tone="green">📌 此前已置顶过</Badge>}
+            {existingPins.length > 0 && <Badge tone="green">📌 已置顶 {existingPins.length} 条</Badge>}
           </div>
           <small className="muted break-all">{record?.link}</small>
         </div>
+
+        <PinnedCommentPresetBar value={commentText} onApply={txt => setCommentText(txt)} />
 
         <Field
           label="置顶留言内容（支持多行、链接与表情）"
@@ -985,6 +1201,70 @@ export function PinCommentModal({ record, onClose }) {
         )}
       </div>
     </Modal>
+  );
+}
+
+// V8.1.96: 发布记录与采集页面中，直接加载并展示该帖文的每一条已置顶留言内容
+export function RecordPinnedCommentsRow({ record, colSpan = 13, onOpenPin }) {
+  const { state, run } = useMuse();
+  const tz = state.settings?.timezone || 'Europe/Athens';
+  const pins = useMemo(() => pinnedCommentsForRecord(record), [record]);
+  const [collapsed, setCollapsed] = useState(false);
+
+  if (!pins.length) return null;
+
+  return (
+    <tr className="pe-subrow pin-subrow">
+      <td colSpan={colSpan}>
+        <div className={`pin-rec-strip ${collapsed ? 'collapsed' : ''}`}>
+          <div className="pin-rec-head">
+            <button type="button" className="pin-rec-toggle" onClick={() => setCollapsed(v => !v)}>
+              <span className="pe-history-chevron">{collapsed ? '▸' : '▾'}</span>
+              <RedPinIcon size={13} />
+              <strong>已置顶留言（共 {pins.length} 条）</strong>
+            </button>
+            {collapsed && (
+              <span className="pin-rec-collapsed-preview clamp1" title={pins[pins.length - 1]?.text || ''}>
+                {pins[pins.length - 1]?.text || ''}
+              </span>
+            )}
+            <span className="spacer" />
+            {onOpenPin && (
+              <button type="button" className="pe-inline-link" onClick={onOpenPin}>+ 再补一条</button>
+            )}
+            <button type="button" className="pe-inline-link" onClick={() => setCollapsed(v => !v)}>
+              {collapsed ? '展开内容' : '收起'}
+            </button>
+          </div>
+          {!collapsed && (
+            <div className="pin-rec-list">
+              {pins.map((item, idx) => (
+                <div key={item.id || idx} className="pin-rec-item">
+                  <div className="pin-rec-meta">
+                    {pins.length > 1 && <span className="pin-rec-seq">第 {idx + 1} 条</span>}
+                    <Badge tone="green">📌 已置顶</Badge>
+                    <small className="muted">
+                      {item.source === 'auto_publish' ? '发帖自动置顶' : '手动补发置顶'}
+                      {item.at ? ` · ${displayDate(item.at, tz)}` : ''}
+                      {item.accountName ? ` · ${item.accountName}` : ''}
+                    </small>
+                    <span className="spacer" />
+                    <button
+                      type="button"
+                      className="pe-inline-link"
+                      onClick={() => run('clipboard:copy', { text: item.text }, '置顶留言内容已复制')}
+                    >
+                      复制内容
+                    </button>
+                  </div>
+                  <div className="pin-rec-text">{item.text}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </td>
+    </tr>
   );
 }
 

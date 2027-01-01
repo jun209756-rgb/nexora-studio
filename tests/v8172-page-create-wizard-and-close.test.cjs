@@ -14,7 +14,7 @@ const { createBrowserService } = require('../src/main/browser.cjs');
 const { SELECTORS } = require('../src/main/browser-selectors.cjs');
 
 test('V8.1.88 version bumped', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '8.1.95');
+  assert.equal(JSON.parse(read('package.json')).version, '8.1.96');
 });
 
 test('V8.1.88 recognizes Facebook "选择公共主页类型 / 你的公共主页已创建 / 下一页" wizard step (and never false-positives on Step 1)', () => {

@@ -12,7 +12,7 @@ const { parseAgentAction, runMuseAgentLoop } = require(path.join(ROOT, 'src/main
 const { editFacebookPostInBrowser } = require(path.join(ROOT, 'src/main/browser-post-actions.cjs'));
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.95');
+  assert.equal(pkg.version, '8.1.96');
 });
 
 test('V8.1.88 复现小组帖详情弹窗含「以 XXX 的身份评论」评论框：绝不误填评论框，等待真正编辑帖子弹窗保存', async () => {

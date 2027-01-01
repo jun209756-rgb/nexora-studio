@@ -26,9 +26,9 @@ const {
 } = require('../src/main/browser-post-actions.cjs');
 
 test('V8.1.92 版本号、CHANGELOG 与 GitHub Release 更新说明自动注入校验', () => {
-  assert.equal(pkg.version, '8.1.95');
-  assert.equal(lock.version, '8.1.95');
-  assert.equal(lock.packages[''].version, '8.1.95');
+  assert.equal(pkg.version, '8.1.96');
+  assert.equal(lock.version, '8.1.96');
+  assert.equal(lock.packages[''].version, '8.1.96');
 
   const changelog = read('CHANGELOG.md');
   assert.match(changelog, /^## v8\.1\.92\b/m);

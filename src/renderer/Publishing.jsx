@@ -3,7 +3,7 @@ import { useMuse, SectionHead, Button, Card, Empty, Media, PostThumb, Avatar, Ba
 import { zonedInput, zonedISO, displayDate, displayDateTime, zonedDate, expandSchedule, deriveJobCountdown, expectedStartMs } from './time.mjs';
 import { runNowPlan, startPlan, cleanupPlan, cleanupSelectedPlan, archivePlan, rowActions, summarizeStartResult, ROW_DELETABLE_STATUSES } from './counts.mjs';
 import { resolveBoundAccounts, isCurrentPageIdentity, positionStatus, matchGroup, activeIdentityAvatarEntity } from './binding.mjs';
-import { QuickCountdownPicker } from './PostEditModal.jsx';
+import { QuickCountdownPicker, PinnedCommentPresetBar } from './PostEditModal.jsx';
 import { formatOffsetLabel } from './auto-edit-rules.mjs';
 
 // Avatar load failures are reported once per entity+URL to the persisted
@@ -534,7 +534,7 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
 
         <Field className="span2" label="统一引导语 / 发布正文（可选）"><textarea rows={3} value={foreign} onChange={e=>setForeign(e.target.value)} placeholder="留空表示纯素材帖；填写则所有导入帖文带上该正文…"/></Field>
         <Field label="中文备注参考（可选，不发布）"><input value={zh} onChange={e=>setZh(e.target.value)} placeholder="方便自己在软件内识别"/></Field>
-        <Field label="自动置顶留言（可选）" hint="填写后发完帖自动通过手机端模拟留评并置顶"><textarea rows={2} value={pinnedComment} onChange={e=>setPinnedComment(e.target.value)} placeholder="填写后发完帖自动留评并置顶（支持多行与导流链接）"/></Field>
+        <Field className="span2" label="自动置顶留言（可选 · 支持预设一键填入）" hint="填写后发完帖自动通过手机端模拟留评并置顶"><PinnedCommentPresetBar compact value={pinnedComment} onApply={setPinnedComment}/><textarea rows={2} value={pinnedComment} onChange={e=>setPinnedComment(e.target.value)} placeholder="填写后发完帖自动留评并置顶（支持多行与导流链接）"/></Field>
       </div>
 
       {/* 处理方式：仅导入到帖文分组 vs 导入并选择专页直接发布（立即 / 倒计时 / 定时，复刻截图 2 设计） */}

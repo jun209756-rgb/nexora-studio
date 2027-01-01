@@ -27,7 +27,7 @@ const { createDomain } = require('../src/main/domain.cjs');
 const makeHash = seed => crypto.createHash('sha256').update(String(seed)).digest('hex');
 
 test('V8.1.88: version is 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.95');
+  assert.equal(pkg.version, '8.1.96');
 });
 
 test('V8.1.88: parseFacebookCookies supports JSON array, storageState, Netscape cookies.txt, and header string while filtering third-party & expired cookies', () => {

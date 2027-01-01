@@ -10,7 +10,7 @@ const {
 const { parseImport } = require('../src/main/imports.cjs');
 
 test('V8.1.88: version is 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.95');
+  assert.equal(pkg.version, '8.1.96');
 });
 
 test('V8.1.88: parseFacebookCookies decodes Base64 of semicolon-delimited JSON objects ({...};{...})', () => {
