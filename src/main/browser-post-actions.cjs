@@ -2925,6 +2925,133 @@ async function editFacebookPostInBrowser({
   };
 }
 
+// V8.1.95: 检测并操作 Facebook 发帖窗口内浏览器插件注入的「粘贴ID」按钮（上方彩底背景图 ID + 下方原图）
+const PASTE_ID_BTN_RE = /^(?:粘贴\s*ID|貼上\s*ID|paste\s*id)$/i;
+const PASTE_ID_BTN_LOOSE_RE = /(?:粘贴\s*ID|貼上\s*ID|paste\s*(?:bg\s*)?id)/i;
+const PASTE_ID_EXCLUDE_RE = /删除|刪除|选择背景|選擇背景|delete|remove|choose/i;
+
+async function probeExtensionPasteIdButton(page) {
+  if (!page || typeof page.evaluate !== 'function') return { found: false, text: '', bx: 0, by: 0 };
+  return page.evaluate(({ exactSrc, looseSrc, excludeSrc }) => {
+    /*PROBE_EXTENSION_PASTE_ID*/
+    const exactRe = new RegExp(exactSrc, 'i');
+    const looseRe = new RegExp(looseSrc, 'i');
+    const excludeRe = new RegExp(excludeSrc, 'i');
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 14) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(isVis);
+    const roots = dialogs.length ? [dialogs[dialogs.length - 1], document] : [document];
+    for (const re of [exactRe, looseRe]) {
+      for (const root of roots) {
+        const nodes = [...root.querySelectorAll('button, [role="button"], a, div, span')].filter(el => {
+          if (!isVis(el)) return false;
+          const t = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+          const a = String(el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+          const lbl = t || a;
+          if (!lbl || lbl.length > 40 || excludeRe.test(lbl)) return false;
+          if ((el.tagName === 'DIV' || el.tagName === 'SPAN') && el.children.length > 2) return false;
+          return re.test(t) || re.test(a);
+        });
+        if (nodes.length) {
+          const hit = nodes[0];
+          const r = hit.getBoundingClientRect();
+          const lbl = String(hit.innerText || hit.getAttribute('aria-label') || '粘贴ID').replace(/\s+/g, ' ').trim();
+          return { found: true, text: lbl, bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+        }
+      }
+    }
+    return { found: false, text: '', bx: 0, by: 0 };
+  }, { exactSrc: PASTE_ID_BTN_RE.source, looseSrc: PASTE_ID_BTN_LOOSE_RE.source, excludeSrc: PASTE_ID_EXCLUDE_RE.source }).catch(() => ({ found: false, text: '', bx: 0, by: 0 }));
+}
+
+async function applyExtensionPasteIdInComposer(page, bgId, { context = null, writeClipboard = null, sleep = defaultSleep, logger = null } = {}) {
+  const cleanBg = String(bgId || '').trim();
+  if (!/^\d{5,30}$/.test(cleanBg)) return { ok: false, error: '无效的背景图 ID' };
+  try {
+    if (typeof context?.grantPermissions === 'function') {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'https://www.facebook.com' }).catch(() => {});
+    }
+  } catch {}
+  try {
+    if (typeof writeClipboard === 'function') writeClipboard(cleanBg);
+  } catch {}
+  try {
+    await page.evaluate(async ({ id, exactSrc, looseSrc, excludeSrc }) => {
+      /*CLICK_EXTENSION_PASTE_ID*/
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(id).catch(() => {});
+        }
+      } catch {}
+      // 临时兜底 navigator.clipboard.readText，防止浏览器未授权剪贴板读取导致插件读不到刚写入的背景图 ID
+      const prevRead = navigator.clipboard && typeof navigator.clipboard.readText === 'function'
+        ? navigator.clipboard.readText.bind(navigator.clipboard)
+        : null;
+      let restored = false;
+      const restore = () => {
+        if (restored) return;
+        restored = true;
+        try {
+          if (navigator.clipboard && prevRead) Object.defineProperty(navigator.clipboard, 'readText', { configurable: true, writable: true, value: prevRead });
+        } catch {}
+      };
+      try {
+        if (navigator.clipboard) {
+          Object.defineProperty(navigator.clipboard, 'readText', { configurable: true, writable: true, value: async () => id });
+        }
+      } catch {}
+      const exactRe = new RegExp(exactSrc, 'i');
+      const looseRe = new RegExp(looseSrc, 'i');
+      const excludeRe = new RegExp(excludeSrc, 'i');
+      const isVis = el => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width < 20 || r.height < 14) return false;
+        const st = getComputedStyle(el);
+        return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+      };
+      const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(isVis);
+      const roots = dialogs.length ? [dialogs[dialogs.length - 1], document] : [document];
+      let target = null;
+      for (const re of [exactRe, looseRe]) {
+        for (const root of roots) {
+          const hit = [...root.querySelectorAll('button, [role="button"], a, div, span')].find(el => {
+            if (!isVis(el)) return false;
+            const t = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+            const a = String(el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+            const lbl = t || a;
+            if (!lbl || lbl.length > 40 || excludeRe.test(lbl)) return false;
+            if ((el.tagName === 'DIV' || el.tagName === 'SPAN') && el.children.length > 2) return false;
+            return re.test(t) || re.test(a);
+          });
+          if (hit) { target = hit; break; }
+        }
+        if (target) break;
+      }
+      if (!target) { restore(); return { clicked: false }; }
+      target.scrollIntoView({ block: 'center', behavior: 'instant' });
+      try {
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      } catch {}
+      target.click();
+      setTimeout(restore, 2600);
+      return { clicked: true, text: String(target.innerText || target.getAttribute('aria-label') || '粘贴ID').trim() };
+    }, { id: cleanBg, exactSrc: PASTE_ID_BTN_RE.source, looseSrc: PASTE_ID_BTN_LOOSE_RE.source, excludeSrc: PASTE_ID_EXCLUDE_RE.source });
+  } catch (err) {
+    logger?.warn?.('点击插件「粘贴ID」按钮异常', String(err?.message || err || '').slice(0, 200));
+    return { ok: false, error: String(err?.message || err || '') };
+  }
+  await sleep(1400);
+  logger?.info?.('已通过浏览器插件「粘贴ID」绑定背景图 ID', JSON.stringify({ bgId: cleanBg }));
+  return { ok: true, bgId: cleanBg };
+}
+
 module.exports = {
   COMMENT_BOX_RE,
   COMMENT_TOGGLE_RE,
@@ -2956,4 +3083,6 @@ module.exports = {
   editPostViaMetaBusinessSuite,
   editPostViaMobileFallback,
   editFacebookPostInBrowser,
+  probeExtensionPasteIdButton,
+  applyExtensionPasteIdInComposer,
 };

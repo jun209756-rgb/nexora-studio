@@ -33,7 +33,8 @@ test('V8.1.23: 帖文类型只有 6 种，表格写法按用户定义识别', ()
     '图文帖': 'text_image', '图文': 'text_image', '图片+文字': 'text_image', '2': 'text_image', '图片': 'image',
     '彩帖': 'bg_text', '彩色背景文字': 'bg_text', '背景文字': 'bg_text', '3': 'bg_text',
     '视频帖': 'video', '视频': 'video', '4': 'video',
-    '合成图': 'local_composite', '彩色背景图文': 'local_composite', 'bg_text_image': 'local_composite', '背景图文': 'local_composite', '5': 'local_composite',
+    '合成图': 'bg_text_image', '彩色背景图文': 'bg_text_image', 'bg_text_image': 'bg_text_image', '背景图文': 'bg_text_image', '5': 'bg_text_image',
+    '本地拼接': 'local_composite',
     'Reels': 'reels', '短视频': 'reels', '6': 'reels',
   };
   for (const [input, mode] of Object.entries(cases)) assert.equal(normalizePublishModeInput(input), mode, input);
@@ -42,13 +43,13 @@ test('V8.1.23: 帖文类型只有 6 种，表格写法按用户定义识别', ()
   assert.equal(PUBLISH_MODE_LABELS.text_image, '2 图文帖');
   assert.equal(PUBLISH_MODE_LABELS.bg_text, '3 彩帖');
   assert.equal(PUBLISH_MODE_LABELS.video, '4 视频帖');
-  assert.equal(PUBLISH_MODE_LABELS.local_composite, '5 合成图');
+  assert.equal(PUBLISH_MODE_LABELS.bg_text_image, '5 合成图（背景ID+原图）');
   assert.equal(PUBLISH_MODE_LABELS.reels, '6 Reels');
-  // 自动识别：没有背景图 ID 的文字 / 图文永远不加彩色背景。
+  // 自动识别：没有背景图 ID 的文字 / 图文永远不加彩色背景；有背景图 ID + 图片 = Facebook 原生 bg_text_image（非本地拼接）。
   assert.equal(resolvePublishMode({foreign: 'Amin'}), 'text');
   assert.equal(resolvePublishMode({foreign: 'Amin', mediaId: 'a'.repeat(64)}), 'text_image');
   assert.equal(resolvePublishMode({foreign: 'Amin', bgId: '248623902401250'}), 'bg_text');
-  assert.equal(resolvePublishMode({foreign: 'Amin', bgId: '248623902401250', mediaId: 'a'.repeat(64)}), 'local_composite');
+  assert.equal(resolvePublishMode({foreign: 'Amin', bgId: '248623902401250', mediaId: 'a'.repeat(64)}), 'bg_text_image');
 });
 
 test('V8.1.23: 明确写了文字帖 / 图文帖时，即使表格里填了背景图 ID，任务也不带彩色背景', async t => {

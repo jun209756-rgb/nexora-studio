@@ -73,10 +73,10 @@ const SERBIAN='Ženo, čak i da si zauzeta, ako voliš Boga, kaži Amin.';
 
 // ---- 1. 发布模式推导: 7 种 + 自动识别 ⑤ ----
 test('模式推导: bgId+正文+图片自动识别为⑤; 其余按正文/素材/视频分流',()=>{
-  // V8.1.23: 背景图 ID＋文字＋图片 ＝ 5 合成图；视频即使误填背景图 ID 也是视频帖。
-  assert.equal(resolvePublishMode({foreign:SERBIAN,bgId:'248623902401250',drive:'https://drive.google.com/file/d/ABCDEFGHIJ1234567890/view'}),'local_composite');
+  // V8.1.95: 背景图 ID＋文字＋图片 ＝ Facebook 原生彩底图文（bg_text_image，非本地拼接）；视频即使误填背景图 ID 也是视频帖。
+  assert.equal(resolvePublishMode({foreign:SERBIAN,bgId:'248623902401250',drive:'https://drive.google.com/file/d/ABCDEFGHIJ1234567890/view'}),'bg_text_image');
   assert.equal(resolvePublishMode({foreign:SERBIAN,bgId:'248623902401250',mediaId:'a'.repeat(64),mediaMime:'video/mp4'}),'video');
-  assert.equal(resolvePublishMode({foreign:SERBIAN,bgId:'248623902401250',publishMode:'bg_text_image',publishModeSource:'manual'}),'local_composite');
+  assert.equal(resolvePublishMode({foreign:SERBIAN,bgId:'248623902401250',publishMode:'bg_text_image',publishModeSource:'manual'}),'bg_text_image');
   assert.equal(resolvePublishMode({foreign:SERBIAN,bgId:'248623902401250'}),'bg_text');
   assert.equal(resolvePublishMode({foreign:SERBIAN}),'text');
   assert.equal(resolvePublishMode({mediaId:'a'.repeat(64)}),'image');
@@ -93,7 +93,7 @@ test('背景样式 ID 一律按字符串保存: 数字输入也被转成字符�
   const post=domain.saveEntity('posts',{foreign:SERBIAN,zh:'参考',bgId:248623902401250,drive:'https://drive.google.com/file/d/ABCDEFGHIJ1234567890/view'});
   assert.equal(typeof post.bgId,'string');
   assert.equal(post.bgId,'248623902401250');
-  assert.equal(post.publishMode,'local_composite');
+  assert.equal(post.publishMode,'bg_text_image');
   assert.equal(post.publishModeSource,'auto');
   assert.throws(()=>domain.saveEntity('posts',{foreign:'x',bgId:'1234'}),/5–30 位数字字符串/);
   assert.throws(()=>domain.saveEntity('posts',{foreign:'x',bgId:'abc'}),/5–30 位数字字符串/);
@@ -181,19 +181,19 @@ test('排帖快照⑤: 正文逐字照发, 资产是原始图片, 历史拼接�
     s.media.push({id:origId,file:origId+'.png',name:'orig.png',mime:'image/png',size:1234});
     const p=s.posts.find(p=>p.id===post.id);p.compositeMedia=compId;p.mediaId=origId;p.mediaMime='image/png';p.origThumbMedia='t'.repeat(64);p.thumbMedia='u'.repeat(64);
   });
-  // V8.1.23: 背景图 ID＋文字＋图片 ＝ 5 合成图：发布已生成的合成图，正文默认只画在图上。
+  // V8.1.95: 背景图 ID＋文字＋图片 ＝ Facebook 原生彩底图文（bg_text_image）：正文逐字照发，资产是原始图片，历史拼接图被忽略并标记。
   const job=schedule(domain,e,post.id);
-  assert.equal(job.publishMode,'local_composite');
-  assert.equal(job.colorBg,false);
-  assert.equal(job.bgStyleId,'');
-  assert.equal(job.assetComposite,compId);
-  assert.equal(job.assetKind,'composite');
-  assert.equal(job.legacyCompositeIgnored,false);
+  assert.equal(job.publishMode,'bg_text_image');
+  assert.equal(job.colorBg,true);
+  assert.equal(job.bgStyleId,'248623902401250');
+  assert.equal(job.assetComposite,'');
+  assert.equal(job.assetKind,'original');
+  assert.equal(job.legacyCompositeIgnored,true);
   assert.equal(job.originalMediaId,origId);
-  assert.equal(effectiveJobCaption(job),'');
+  assert.equal(effectiveJobCaption(job),SERBIAN);
   const snap=jobSnapshot(job);
-  assert.equal(snap.publishMode,'local_composite');
-  assert.equal(snap.assetComposite,compId);
+  assert.equal(snap.publishMode,'bg_text_image');
+  assert.equal(snap.assetComposite,'');
 });
 
 test('排帖门禁: 彩色背景模式不需要拼接图; 只有模式⑦才要求拼接图',async t=>{

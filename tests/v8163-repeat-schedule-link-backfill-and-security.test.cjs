@@ -20,7 +20,7 @@ function makeTempDir(prefix) {
 
 test('V8.1.88: package version and UI controls for quantity stepper, single/batch re-enable, manual backfill, and staged cookie import', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.94');
+  assert.equal(pkg.version, '8.1.95');
 
   const publishingJsx = fs.readFileSync(path.join(ROOT, 'src/renderer/Publishing.jsx'), 'utf8');
   assert.ok(publishingJsx.includes('target-qty-stepper'), 'Publishing.jsx should render quantity stepper controls');

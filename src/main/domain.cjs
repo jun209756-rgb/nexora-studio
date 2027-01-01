@@ -60,31 +60,30 @@ const HASH = /^[a-f0-9]{64}$/;
 // 绝不把正文画进图片, 也绝不用本地拼接图代替。⑦ 是唯一允许本地
 // 拼接图的模式, 且只在用户明确选 ⑦ 时才生成/使用拼接图。
 const PUBLISH_MODES = ['text','image','text_image','bg_text','bg_text_image','video','local_composite','reels'];
-// V8.1.23: 帖文类型只有 6 种（用户定义）：
+// V8.1.95: 帖文类型：
 //   1 文字帖 = 纯文字，不加彩色背景
 //   2 图文帖 = 图片 或 图片＋文字，不加彩色背景（内部 image / text_image）
 //   3 彩帖   = 文字＋彩色背景（背景图 ID）
 //   4 视频帖 = Facebook 普通视频发布
-//   5 合成图 = 背景图 ID＋文字＋图片（本地合成一张图后发布）
+//   5 合成图 = Facebook 原生彩色背景图文（上方按背景图 ID 渲染彩底文字 + 下方附带原始图片，支持单图多传，绝非本地拼接）
 //   6 Reels  = 视频＋封面
-// bg_text_image 仅为旧任务兼容保留，新帖文一律归为 5 合成图。
-const PUBLISH_MODE_LABELS = {text:'1 文字帖',image:'2 图文帖',text_image:'2 图文帖',bg_text:'3 彩帖',bg_text_image:'5 合成图（旧彩色背景图文）',video:'4 视频帖',local_composite:'5 合成图',reels:'6 Reels'};
+//   local_composite = 仅当用户显式指定“本地拼接 / 拼接图”时才使用本地拼图
+const PUBLISH_MODE_LABELS = {text:'1 文字帖',image:'2 图文帖',text_image:'2 图文帖',bg_text:'3 彩帖',bg_text_image:'5 合成图（背景ID+原图）',video:'4 视频帖',local_composite:'5 合成图（本地拼接）',reels:'6 Reels'};
 const PUBLISH_MODE_ALIASES = {
   text:['1','①','1文字帖','①普通文字','普通文字','文字','文字帖','文字贴','纯文字','纯文','textpost'],
   image:['图片','图片帖','图片贴','纯图','纯图片','单图','多图','photo','imagepost'],
   text_image:['2','②','2图文帖','2图文贴','③普通图文','普通图文','图文','图文帖','图文贴','图文并茂','图片加文字','图片+文字','图片＋文字','文字+图片','文字＋图片','textimage'],
   bg_text:['3','③','3彩帖','3彩贴','彩帖','彩贴','彩色帖','彩色贴','④彩色背景文字','彩色背景文字','彩色背景','背景文字','彩背文字','彩色背景帖','bgtext'],
   video:['4','④','4视频帖','4视频贴','⑥视频','视频','视频帖','视频贴','普通视频','专页视频','videopost'],
-  local_composite:['5','⑤','5合成图','⑦本地图片拼接','本地图片拼接','合成图','合成','拼图','本地拼接','拼接图','composite','localcomposite','bgtextimage','⑤彩色背景文案+原始图片','⑤彩色背景文案＋原始图片','彩色背景图文','彩色背景文案+原始图片','彩色背景文案＋原始图片','背景图文','彩帖图文','彩帖加图'],
+  bg_text_image:['5','⑤','5合成图','合成图','bgtextimage','⑤彩色背景文案+原始图片','⑤彩色背景文案＋原始图片','彩色背景图文','彩色背景文案+原始图片','彩色背景文案＋原始图片','背景图文','彩帖图文','彩帖加图','彩底图文'],
+  local_composite:['⑦本地图片拼接','本地图片拼接','合成','拼图','本地拼接','拼接图','composite','localcomposite'],
   reels:['6','⑥','6reels','⑧reels短视频','reels','reel','reels帖文','reels帖','reels贴','reels短视频','reels视频','短视频','短视频帖','短视频贴']
 };
 function normalizePublishModeInput(value) {
   const raw = text(value);
   if (!raw) return '';
-  if (raw === 'bg_text_image') return 'local_composite';
   if (PUBLISH_MODES.includes(raw)) return raw;
   const key = raw.replace(/[（(].*?[）)]/g, '').replace(/[\s_·•\-—–/.、]+/g, '').toLowerCase();
-  if (key === 'bgtextimage') return 'local_composite';
   if (PUBLISH_MODES.includes(key)) return key;
   for (const [mode, list] of Object.entries(PUBLISH_MODE_ALIASES)) {
     if (list.includes(key)) return mode;
@@ -111,11 +110,11 @@ function hasOriginalMedia(post) { return !!((post||{}).mediaId || (post||{}).dri
 function resolvePublishMode(post = {}, explicit) {
   const p = post || {};
   if (explicit && PUBLISH_MODES.includes(explicit)) return explicit;
-  if (typeof p.publishMode === 'string' && PUBLISH_MODES.includes(p.publishMode) && p.publishModeSource === 'manual') return p.publishMode === 'bg_text_image' ? 'local_composite' : p.publishMode;
-  // V8.1.23: 视频永远是视频帖（即使误填了背景图 ID）；背景图 ID＋图片＝5 合成图；
-  // 背景图 ID＋纯文字＝3 彩帖；没有背景图 ID 的文字/图文永远不加彩色背景。
+  if (typeof p.publishMode === 'string' && PUBLISH_MODES.includes(p.publishMode) && p.publishModeSource === 'manual') return p.publishMode;
+  // V8.1.95: 视频永远是视频帖；背景图 ID＋图片＝Facebook 原生彩底图文（bg_text_image：上方彩底卡+下方原图，绝非本地拼接）；
+  // 背景图 ID＋纯文字＝3 彩帖（bg_text）；仅当无背景图 ID 但已有本地拼接图，或显式手动选 local_composite 时才走本地拼接。
   if (String(p.mediaMime || '').startsWith('video/')) return 'video';
-  if (p.bgId) return hasOriginalMedia(p) ? 'local_composite' : 'bg_text';
+  if (p.bgId) return hasOriginalMedia(p) ? 'bg_text_image' : 'bg_text';
   if (p.compositeMedia) return 'local_composite';
   if (hasOriginalMedia(p)) return String(p.foreign || '').trim() ? 'text_image' : 'image';
   return 'text';

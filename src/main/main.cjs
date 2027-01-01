@@ -661,7 +661,7 @@ async function dispatch(method,p){
     case 'jobs:create':return domain.createJobs(p);
     case 'jobs:update':return domain.updateJob(p.id,p.patch);
     case 'jobs:run':return scheduler.start(p.ids);
-    case 'jobs:run-now':return scheduler.startNow(p.ids,p.intervalMinutes);
+    case 'jobs:run-now':return scheduler.startNow(p.ids,p.intervalMinutes,{bypassInterval:p.bypassInterval===true});
     // V8.1.7: 调度器状态与历史任务激活。preview 只算不写, activate 须
     // 用户在界面确认后才调用; 两者都不碰待核查 / 已提交过的任务。
     // scheduler:status 返回面板派生形状 (schedulerStatusForState, 与
@@ -1131,9 +1131,22 @@ async function dispatch(method,p){
       });
       if(res.canceled||!Array.isArray(res.filePaths)||!res.filePaths.length)return {canceled:true,files:[]};
       const files=[];
+      let previewCount=0;
       for(const fp of res.filePaths.slice(0,100)){
         const info=classifyLocalMediaPath(fp);
-        if(info.ok)files.push({path:info.path,name:info.name,size:info.size,kind:info.kind});
+        if(!info.ok)continue;
+        let previewUrl='';
+        if(info.kind==='image'&&previewCount<30){
+          try{
+            const bytes=fs.readFileSync(info.path);
+            const thumbBuf=imageTools.thumbnail(bytes);
+            if(thumbBuf&&thumbBuf.length){
+              previewUrl='data:image/jpeg;base64,'+Buffer.from(thumbBuf).toString('base64');
+              previewCount++;
+            }
+          }catch{}
+        }
+        files.push({path:info.path,name:info.name,size:info.size,kind:info.kind,previewUrl});
       }
       return {canceled:false,files};
     }
@@ -1361,7 +1374,7 @@ else{
     registerProtocol({protocol,appPath:app.getAppPath(),media});
     musePool=createMusePoolService({store,vault,BrowserWindow,session,emit:notify,logger});
     // V8.1.89: 默认全部走纯本地内置多路由 Facebook 引擎，不再自动预热 Muse 网页账号池、不再把 Muse 账号池挂入日常发帖/改帖调用链。
-    ai=new AIService({store,vault,musePool:null});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,onTaskDone:(task)=>{if(task?.type==='publish'&&task?.status==='succeeded'&&task?.publishedRecordId&&postEditScheduler&&typeof postEditScheduler.autoEnrollPublishedRecord==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.autoEnrollPublishedRecord(task.publishedRecordId)).catch(()=>{});});if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>scheduler.tick()).catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>nurtureScheduler.tick()).catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>sheetAutomation.onBrowserTaskDone(task)).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch(()=>{});});}});
+    ai=new AIService({store,vault,musePool:null});browser=createBrowserService({store,vault,dataDir,media,logger,ai,emit:notify,writeClipboard:(txt)=>{try{clipboard.writeText(String(txt||''));}catch{}},onTaskDone:(task)=>{if(task?.type==='publish'&&task?.status==='succeeded'&&task?.publishedRecordId&&postEditScheduler&&typeof postEditScheduler.autoEnrollPublishedRecord==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.autoEnrollPublishedRecord(task.publishedRecordId)).catch(()=>{});});if(scheduler&&typeof scheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>scheduler.tick()).catch(()=>{});});if(nurtureScheduler&&typeof nurtureScheduler.tick==='function')setImmediate(()=>{Promise.resolve().then(()=>nurtureScheduler.tick()).catch(()=>{});});if(sheetAutomation&&typeof sheetAutomation.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>sheetAutomation.onBrowserTaskDone(task)).catch(()=>{});});if(postEditScheduler&&typeof postEditScheduler.onBrowserTaskDone==='function')setImmediate(()=>{Promise.resolve().then(()=>postEditScheduler.onBrowserTaskDone(task)).catch(()=>{});});}});
     museMcp=createMuseMcpServer({store,vault,browser,musePool,dataDir,resourcesPath:process.resourcesPath||'',version:app.getVersion(),logger,emit:notify});
     scheduler=createScheduler({store,browser,emit:schedulerEmit,intervalMs:5000,autoTick:true,logger,version:app.getVersion()});nurtureScheduler=createNurtureScheduler({store,browser,domain,emit:notify,logger,intervalMs:10000,autoTick:true});sheetAutomation=createSheetAutomation({store,domain,google,media,browser,scheduler,emit:notify,logger,rankHealthyAccountsForPage:domainModule.rankHealthyAccountsForPage,tickIntervalMs:15000,autoTick:true});postEditScheduler=createPostEditScheduler({store,browser,emit:notify,logger,rankHealthy:domainModule.rankHealthyAccountsForPage,intervalMs:5000,autoTick:true});backups=createBackups({store,dataDir,vault,isBusy:busy});
     const defaultUpdateRepo=(()=>{try{const pkg=JSON.parse(fs.readFileSync(path.join(app.getAppPath(),'package.json'),'utf8'));return String(pkg?.nexoraUpdate?.repo||'').trim();}catch{return '';}})();

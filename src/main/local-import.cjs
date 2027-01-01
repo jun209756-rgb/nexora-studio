@@ -141,7 +141,8 @@ async function importLocalMediaFiles({
   }
 
   const rowsToCreate = [];
-  const imgPublishMode = cleanBgId ? 'local_composite' : (cleanForeign.trim() ? 'text_image' : 'image');
+  // V8.1.95: 背景图 ID + 本地原图 = Facebook 原生彩底图文（bg_text_image：上方彩底卡+下方原图，绝非本地拼接），完整保留单图多传次数与真实原图缩略图！
+  const imgPublishMode = cleanBgId ? 'bg_text_image' : (cleanForeign.trim() ? 'text_image' : 'image');
   if (mode === 'combine' && savedImages.length > 0) {
     const first = savedImages[0];
     const names = savedImages.map(x => x.name).join('、');
@@ -158,9 +159,9 @@ async function importLocalMediaFiles({
       mediaMimes: savedImages.map(x => x.mime),
       thumbMedia: first.thumbId || first.id,
       thumbSource: first.id,
-      mediaRepeatCount: cleanBgId ? 1 : repeatNum,
+      mediaRepeatCount: repeatNum,
       ...hasFlagPatch,
-      note: (`本地导入（${savedImages.length} 图${cleanBgId ? ` · 背景 ${cleanBgId}` : ''}）：` + names).slice(0, 300),
+      note: (`本地导入（${savedImages.length} 图${cleanBgId ? ` · 背景ID ${cleanBgId}` : ''}）：` + names).slice(0, 300),
     });
   } else {
     for (const img of savedImages) {
@@ -177,9 +178,9 @@ async function importLocalMediaFiles({
         mediaMimes: [img.mime],
         thumbMedia: img.thumbId || img.id,
         thumbSource: img.id,
-        mediaRepeatCount: cleanBgId ? 1 : repeatNum,
+        mediaRepeatCount: repeatNum,
         ...hasFlagPatch,
-        note: (`本地导入${cleanBgId ? `（背景 ${cleanBgId}）` : ''}：` + img.name).slice(0, 300),
+        note: (`本地导入${cleanBgId ? `（背景ID ${cleanBgId}）` : ''}：` + img.name).slice(0, 300),
       });
     }
   }

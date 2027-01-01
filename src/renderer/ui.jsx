@@ -42,16 +42,16 @@ export function imageFor(post) {
 export const PUBLISH_MODES = ['text','image','text_image','bg_text','bg_text_image','video','local_composite','reels'];
 // V8.1.23: 帖文类型只有 6 种 (1 文字帖 / 2 图文帖 / 3 彩帖 / 4 视频帖 / 5 合成图 / 6 Reels)。
 // image 与 text_image 都显示为“2 图文帖”; bg_text_image 只为旧任务兼容。
-export const SELECTABLE_PUBLISH_MODES = ['text','text_image','bg_text','video','local_composite','reels'];
-export const PUBLISH_MODE_LABELS = {text:'1 文字帖',image:'2 图文帖',text_image:'2 图文帖',bg_text:'3 彩帖',bg_text_image:'5 合成图（旧彩色背景图文）',video:'4 视频帖',local_composite:'5 合成图',reels:'6 Reels'};
-export const selectablePublishMode = mode => mode === 'image' ? 'text_image' : mode === 'bg_text_image' ? 'local_composite' : mode;
+export const SELECTABLE_PUBLISH_MODES = ['text','text_image','bg_text','video','bg_text_image','local_composite','reels'];
+export const PUBLISH_MODE_LABELS = {text:'1 文字帖',image:'2 图文帖',text_image:'2 图文帖',bg_text:'3 彩帖',bg_text_image:'5 合成图（背景ID+原图）',video:'4 视频帖',local_composite:'5 合成图（本地拼接）',reels:'6 Reels'};
+export const selectablePublishMode = mode => mode === 'image' ? 'text_image' : mode;
 export const publishModeLabel = mode => PUBLISH_MODE_LABELS[mode] || mode || '未指定';
 export const isBackgroundMode = mode => mode === 'bg_text' || mode === 'bg_text_image';
 export function resolvePublishModeForView(post = {}) {
   const p = post || {};
-  if (typeof p.publishMode === 'string' && PUBLISH_MODES.includes(p.publishMode)) return p.publishMode === 'bg_text_image' ? 'local_composite' : p.publishMode;
+  if (typeof p.publishMode === 'string' && PUBLISH_MODES.includes(p.publishMode)) return p.publishMode;
   if (String(p.mediaMime || '').startsWith('video/')) return 'video';
-  if (p.bgId) return (p.mediaId || p.drive) ? 'local_composite' : 'bg_text';
+  if (p.bgId) return (p.mediaId || p.drive) ? 'bg_text_image' : 'bg_text';
   if (p.compositeMedia) return 'local_composite';
   if (p.mediaId || p.drive) return String(p.foreign || '').trim() ? 'text_image' : 'image';
   return 'text';

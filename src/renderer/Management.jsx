@@ -486,9 +486,24 @@ export function AccountsView({query='',openModal}) {
 
   function renderIdentityPopover(account, boundPages, task){
     const cardAvatarEntity=activeIdentityAvatarEntity(account,state.pages);
+    const isSwitchedIdentity=Boolean(account.currentIdentity&&account.currentIdentity.type!=='personal'&&!(account.fbid&&sameId(account.currentIdentity.id,account.fbid)));
+    const mainSize=viewMode==='list'?38:48;
+    const switchedSize=viewMode==='list'?30:38;
     return <div className="identity-menu-wrap">
-      <button className="identity-avatar-button" title="点头像切换发帖身份" disabled={!!task} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();setMenu(menu?.accountId===account.id?null:{accountId:account.id,top:r.bottom+6,left:Math.max(8,Math.min(r.left,window.innerWidth-350))})}}>
-        <Avatar entity={cardAvatarEntity} size={viewMode==='list'?38:52}/>
+      <button className={`identity-avatar-button ${isSwitchedIdentity?'is-dual':''}`} title={isSwitchedIdentity?`账号：${account.name} → 当前身份：${cardAvatarEntity.name}（点击切换发帖身份）`:'点头像切换发帖身份'} disabled={!!task} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();setMenu(menu?.accountId===account.id?null:{accountId:account.id,top:r.bottom+6,left:Math.max(8,Math.min(r.left,window.innerWidth-350))})}}>
+        {isSwitchedIdentity?(
+          <span className="identity-dual-avatars">
+            <span className="identity-dual-primary" title={`账号头像：${account.name}`}>
+              <Avatar entity={account} size={mainSize}/>
+            </span>
+            <span className="identity-dual-arrow" aria-hidden="true">→</span>
+            <span className="identity-dual-switched" title={`当前专页身份头像：${cardAvatarEntity.name}`}>
+              <Avatar entity={cardAvatarEntity} size={switchedSize}/>
+            </span>
+          </span>
+        ):(
+          <Avatar entity={account} size={viewMode==='list'?38:52}/>
+        )}
         <span className="identity-avatar-caret">▾</span>
       </button>
       {menu?.accountId===account.id&&<>

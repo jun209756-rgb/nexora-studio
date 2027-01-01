@@ -23,9 +23,9 @@ const {
 } = require('../src/main/browser-post-actions.cjs');
 
 test('V8.1.94 版本号、CHANGELOG、行内指标标签、红钉置顶留言按钮与预加载白名单校验', () => {
-  assert.equal(pkg.version, '8.1.94');
-  assert.equal(lock.version, '8.1.94');
-  assert.equal(lock.packages[''].version, '8.1.94');
+  assert.equal(pkg.version, '8.1.95');
+  assert.equal(lock.version, '8.1.95');
+  assert.equal(lock.packages[''].version, '8.1.95');
 
   const changelog = read('CHANGELOG.md');
   assert.match(changelog, /^## v8\.1\.94\b/m);

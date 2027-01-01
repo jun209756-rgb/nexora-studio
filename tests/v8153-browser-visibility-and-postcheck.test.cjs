@@ -47,7 +47,7 @@ function makeStubContext(onClose) {
 }
 
 test('V8.1.88: version is 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.94');
+  assert.equal(pkg.version, '8.1.95');
 });
 
 test('V8.1.88: switching showBrowserWindow OFF -> ON closes leftover headless context and relaunches visible window', async () => {

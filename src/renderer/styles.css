@@ -1554,3 +1554,22 @@ td.metric .rec-cell-stack{align-items:center}
 .records-pin-btn{display:inline-flex!important;align-items:center;gap:4px;background:#fef2f2!important;border-color:#fca5a5!important;color:#b91c1c!important;font-weight:600!important;white-space:nowrap}
 .records-pin-btn:hover:not(:disabled){background:#fee2e2!important;border-color:#ef4444!important;color:#991b1b!important}
 .red-pin-ico{display:inline-block;flex-shrink:0;vertical-align:middle}
+
+/* V8.1.95: 本地文件缩略图、账号+专页双头像、采集分组快选与单帖改帖卡片独立展开 */
+.lib-local-file-thumb{width:38px;height:38px;object-fit:cover;border-radius:7px;border:1px solid #dbe6f5;flex-shrink:0;background:#f1f5f9}
+.lib-local-file-thumb-ph{width:38px;height:38px;border-radius:7px;border:1px solid #dbe6f5;background:#f1f5f9;color:#64748b;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.identity-avatar-button.is-dual{padding:2px 6px 2px 2px;border-radius:16px;background:#f8fbff;border:1px solid #dbe6f5}
+.identity-avatar-button.is-dual:hover:not(:disabled){border-color:#93c5fd;background:#eff6ff}
+.identity-dual-avatars{display:inline-flex;align-items:center;gap:4px}
+.identity-dual-primary,.identity-dual-switched{display:inline-flex;align-items:center;justify-content:center}
+.identity-dual-switched .avatar{border:2px solid #2563eb;border-radius:11px;box-shadow:0 1px 4px rgba(37,99,235,.18)}
+.identity-dual-arrow{font-size:11px;font-weight:700;color:#2563eb;line-height:1}
+.collect-group-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 0}
+.collect-group-chip{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-size:12px;font-weight:550;cursor:pointer;transition:all .14s ease}
+.collect-group-chip:hover:not(:disabled){border-color:#60a5fa;background:#eff6ff;color:#1d4ed8}
+.collect-group-chip.on{border-color:#2563eb;background:#2563eb;color:#fff}
+.collect-group-chip.on small{color:#dbeafe}
+.collect-group-chip.partial{border-color:#60a5fa;background:#eff6ff;color:#1d4ed8}
+.pe-history-chevron{display:inline-block;font-size:10px;color:#64748b;width:12px;text-align:center}
+.pe-expand-one-btn{padding:2px 9px!important;border-radius:999px!important;border:1px solid #bfdbfe!important;background:#eff6ff!important;color:#1d4ed8!important;font-weight:600!important}
+.pe-expand-one-btn:hover{background:#dbeafe!important;border-color:#60a5fa!important}

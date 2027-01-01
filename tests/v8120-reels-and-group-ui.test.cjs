@@ -48,10 +48,10 @@ test('V8.1.20: PUBLISH_MODES includes reels and normalizePublishModeInput maps a
   assert.equal(normalizePublishModeInput('文字贴'), 'text');
   assert.equal(normalizePublishModeInput('文字帖'), 'text');
   assert.equal(normalizePublishModeInput('纯文字'), 'text');
-  assert.equal(normalizePublishModeInput('合成图'), 'local_composite');
+  assert.equal(normalizePublishModeInput('合成图'), 'bg_text_image');
   assert.equal(normalizePublishModeInput('本地拼接'), 'local_composite');
   assert.equal(normalizePublishModeInput('彩色背景文字'), 'bg_text');
-  assert.equal(normalizePublishModeInput('彩色背景图文'), 'local_composite');
+  assert.equal(normalizePublishModeInput('彩色背景图文'), 'bg_text_image');
   assert.equal(normalizePublishModeInput(''), '');
   assert.equal(normalizePublishModeInput('unknown_mode_xyz'), null);
 });
@@ -82,7 +82,7 @@ test('V8.1.20: Google Sheet with 分组 / 帖文类型 / 封面 / 备注 parses 
   assert.equal(parsed.rows[1].publishMode, 'video');
   assert.equal(parsed.rows[2].publishMode, 'text_image');
   assert.equal(parsed.rows[3].publishMode, 'text');
-  assert.equal(parsed.rows[4].publishMode, 'local_composite');
+  assert.equal(parsed.rows[4].publishMode, 'bg_text_image');
 });
 
 test('V8.1.20: Reels requires video material for scheduling & validates cover link', () => {

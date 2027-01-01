@@ -25,9 +25,9 @@ const {
 } = require('../src/main/browser-post-actions.cjs');
 
 test('V8.1.91 版本号与源码完整性校验', () => {
-  assert.equal(pkg.version, '8.1.94');
-  assert.equal(lock.version, '8.1.94');
-  assert.equal(lock.packages[''].version, '8.1.94');
+  assert.equal(pkg.version, '8.1.95');
+  assert.equal(lock.version, '8.1.95');
+  assert.equal(lock.packages[''].version, '8.1.95');
 });
 
 test('V8.1.91 改帖保存后出现「发布原帖」提示不再误点且直接判定保存成功', async () => {

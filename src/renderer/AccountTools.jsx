@@ -122,12 +122,13 @@ export function ExtensionSyncModal({ onClose }) {
       footer={<div className="row wrap" style={{ gap: 8, width: '100%' }}>
         <small className="muted" style={{ alignSelf: 'center' }}>{source ? `源：${source.name}（${source.extensions.length} 个插件） → 目标 ${targets.length} 个账号` : '请先选择装好插件的源账号'}</small>
         <span className="spacer" />
+        <Button icon="refresh" disabled={busy} onClick={load}>刷新插件列表</Button>
         <Button onClick={onClose}>关闭</Button>
         <Button variant="primary" icon="copy" disabled={busy || !source || !source.extensions.length || !targets.length} onClick={run}>{busy ? '同步中…' : `同步到所选账号（${targets.length}）`}</Button>
       </div>}>
       <div className="stack" style={{ gap: 12 }}>
         {rows && !rows.some(r => r.extensions.length) && (
-          <Note tone="warning">还没有任何账号的浏览器装了插件。请先在「账号管理」点某个账号的「打开浏览器」，到 Chrome 应用商店装好插件、设置好，然后关闭浏览器再回来。</Note>
+          <Note tone="warning">还没有检测到任何账号浏览器安装的插件（同时支持 Chrome 应用商店插件与开发者模式「加载已解压的扩展程序」）。请先在「账号管理」点某个账号的「打开浏览器」装好插件，关闭浏览器后点下方「刷新插件列表」。</Note>
         )}
         <label className="field">
           <span>① 源账号（插件装在这个账号的浏览器里）</span>
@@ -137,7 +138,7 @@ export function ExtensionSyncModal({ onClose }) {
           </select>
         </label>
         {source?.extensions.length > 0 && (
-          <div className="bp-chips">{source.extensions.map(x => <span key={x.id} className="bp-chip on">{x.name}{x.version ? ` v${x.version}` : ''}</span>)}</div>
+          <div className="bp-chips">{source.extensions.map(x => <span key={x.id} className="bp-chip on">{x.name}{x.version ? ` v${x.version}` : ''}{x.unpacked ? ' · 开发者模式' : ''}</span>)}</div>
         )}
         {source?.busy && <Note tone="warning">源账号正在执行任务，请等它结束后再同步。</Note>}
 

@@ -35,7 +35,7 @@ function makeRng(seed = 79) {
 }
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.94');
+  assert.equal(pkg.version, '8.1.95');
 });
 
 test('V8.1.88 爆款跑量保护：1小时内点赞达标跳过不改、未达标正常改、增速达标也保护、达最终引流阈值仍正常挂链接', () => {

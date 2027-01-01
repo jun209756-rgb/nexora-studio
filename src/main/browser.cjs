@@ -12,7 +12,7 @@ const {parseFacebookCookies} = require('./cookie-import.cjs');
 const path = require('node:path');
 const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFromURL, groupKnownOwners, onPublishTarget, onPublishTargetOrComposer, scanComposer} = require('./browser-identity.cjs');
 const {createFacebookPageInBrowser} = require('./browser-page-create.cjs');
-const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser, dismissFacebookObstructions} = require('./browser-post-actions.cjs');
+const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser, dismissFacebookObstructions, probeExtensionPasteIdButton, applyExtensionPasteIdInComposer} = require('./browser-post-actions.cjs');
 const {normalizeMetricsSnapshot} = require('./post-edit-summary.cjs');
 const {evaluateAutoEditDecision, mergeGlobalDecisionRule} = require('./auto-edit-rules.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
@@ -20,6 +20,7 @@ const {normalizeNurtureState, isInTimeWindows} = require('./nurture.cjs');
 const {runPreflightStages, checkPreflightContent, clampPreflightPageLoadWaitMs, clampPreflightContentWaitMs, clampPreflightContentCheckCount, clampPostPublishCheckWaitMs, DEFAULT_POST_PUBLISH_CHECK_WAIT_MS, waitForPageLoad, shouldKeepScrolling, PREFLIGHT_CONTENT_CHECK_MAX_ARTICLES, PREFLIGHT_MAX_BASELINE_SCROLLS, validateCompositeAsset, sniffImageMime, clampManualWaitMs, createManualWaiter, decidePostCheck, isLegalPhaseTransition, assessColorBgPreflight, FACEBOOK_HOME_URL, clampPrePublishStageWaitMs, clampPostPublishDisplayWaitMs, assessHomeCheck, assessPageHomeCheck, assessGroupCheck, assessPublishedDisplay, buildPostPublishCheckItems, pollCreateEntry, runManualBrowse} = require('./browser-preflight.cjs');
 const {publishColorPost, fetchLiveActorId, formatAdapterLog, ADAPTER_RISK_NOTICE, validateImageFile, clearTokenCache, redactToken} = require('./color-post-adapter.cjs');
 const {buildLinkBackfill} = require('./color-bg-publish.cjs');
+const {readSyncedLoadExtensionDirs} = require('./extension-sync.cjs');
 const {intervalReadyAtMs} = require('./scheduler.cjs');
 const {
   validateBrowserExecutablePath,
@@ -50,7 +51,7 @@ const nowISO = () => new Date().toISOString();
 
 class UserActionError extends Error { constructor(message, code = 'needs_user') { super(message); this.code = code; } }
 class TaskCanceled extends Error { constructor() { super('任务已停止'); this.code = 'canceled'; } }
-class AbortCollect extends Error { constructor() { super('采集已停止'); this.code = 'aborted'; } }
+class AbortCollect extends Error { constructor(message = '采集已停止') { super(message); this.code = 'aborted'; } }
 
 // V8.1.30: 提交前账号异常判定 —— 账号封禁/受限、登录失效、无法切换专页身份、
 // 无专页或小组发帖权限时，绝不直接判发布失败，而是自动随机切换同专页其他绑定账号继续发帖。
@@ -1006,7 +1007,7 @@ function discoverBrowser(configured, platform = process.platform, env = process.
 // 1. 可见窗口使用 viewport: null + 真实窗口尺寸（不启用 CDP 虚拟视口覆盖）；
 // 2. 去掉测试框架专用的 --enable-automation / --enable-unsafe-swiftshader / --use-mock-keychain / --password-store=basic，
 //    让 GPU 渲染、凭据存储与浏览器环境更贴近本机日常 Chrome，减少 Facebook 登录反复跳回密码页的问题。
-function buildPersistentLaunchOptions({ wantHeadless = false, chromiumSandbox = true } = {}) {
+function buildPersistentLaunchOptions({ wantHeadless = false, chromiumSandbox = true, loadExtensionDirs = [] } = {}) {
   if (wantHeadless) {
     return {
       headless: true,
@@ -1016,6 +1017,17 @@ function buildPersistentLaunchOptions({ wantHeadless = false, chromiumSandbox = 
       timeout: 30000,
       ignoreDefaultArgs: ['--enable-automation'],
     };
+  }
+  const extraExtDirs = Array.isArray(loadExtensionDirs)
+    ? loadExtensionDirs.map(d => String(d || '').trim()).filter(Boolean)
+    : [];
+  const args = [
+    '--window-size=1360,920',
+    '--no-first-run',
+    '--no-default-browser-check',
+  ];
+  if (extraExtDirs.length) {
+    args.push(`--load-extension=${extraExtDirs.join(',')}`);
   }
   return {
     headless: false,
@@ -1032,11 +1044,7 @@ function buildPersistentLaunchOptions({ wantHeadless = false, chromiumSandbox = 
       '--disable-extensions',
       '--disable-component-extensions-with-background-pages',
     ],
-    args: [
-      '--window-size=1360,920',
-      '--no-first-run',
-      '--no-default-browser-check',
-    ],
+    args,
   };
 }
 
@@ -1576,7 +1584,7 @@ function expandRepeatedImageFiles(files, repeatCount = 1, { jobId = '', dataDir 
   };
 }
 
-function createBrowserService({store, vault, dataDir, media, emit = () => {}, logger, ai = null, onTaskDone = null, launchContext, allowLiveNavFallback = !launchContext, sleep = delay, clock = Date.now, delayedCloseRangeMs = [DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS], rng = Math.random}) {
+function createBrowserService({store, vault, dataDir, media, emit = () => {}, logger, ai = null, onTaskDone = null, writeClipboard = null, launchContext, allowLiveNavFallback = !launchContext, sleep = delay, clock = Date.now, delayedCloseRangeMs = [DEFAULT_DELAYED_CLOSE_MIN_MS, DEFAULT_DELAYED_CLOSE_MAX_MS], rng = Math.random}) {
   const tasks = new Map(), contexts = new Map(), contextHeadless = new Map(), generations = new Map(), activePages = new Map(), draftPages = new Map(), accountActivatedAt = new Map();
   let activationSeq = 0;
   function touchAccountWindow(accountId) {
@@ -2160,9 +2168,11 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     }
     const folder = profilePath(dataDir, id); fs.mkdirSync(folder, {recursive: true, mode: 0o700});
     const preferChrome = acc?.browserEngine === 'chrome';
+    const syncedExtDirs = !wantHeadless ? readSyncedLoadExtensionDirs(folder) : [];
     const options = buildPersistentLaunchOptions({
       wantHeadless,
       chromiumSandbox: process.env.MUSE_DISABLE_CHROMIUM_SANDBOX === '1' ? false : true,
+      loadExtensionDirs: syncedExtDirs,
     });
     let context;
     if (launchContext) context = await launchContext(folder, options, id);
@@ -2495,8 +2505,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       const result = await loginOne(task, a.id);
       if (!result.verified) {
         session.loginFailed = true;
-        change(task, {status: 'needs_user', message: result.message || '请先验证采集账号'});
-        throw new AbortCollect();
+        throw new AbortCollect(result.message || '请先验证采集账号');
       }
       verifiedPersonalAccount = true;
     }
@@ -2556,8 +2565,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         updateAccount(a.id, {status: 'needs_user', message, verified: false});
         store.update('采集等待登录', s => { const row = s.records.find(r => r.id === id && r.link === original.link); if (row) { row.collectionMessage = message; row.collectStatus = 'needs_user'; } });
         logger?.error('互动采集等待登录', JSON.stringify({taskId: task.id, recordId: id, accountId: a.id, phase, loginState: authState, requested: diagnosticRoute(original.link), final: diagnosticRoute(page.url()), message}));
-        change(task, {status: 'needs_user', message});
-        throw new AbortCollect();
+        throw new AbortCollect(message);
       }
       phase = 'article-match';
       await dismissFacebookObstructions(page, { logger, sleep }).catch(() => {});
@@ -2786,7 +2794,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       return res;
     } catch (err) {
       if (err instanceof TaskCanceled) throw err;
-      if (err instanceof AbortCollect) return fail(task.message || '账号未通过验证，请先在账号管理中登录验证。', checked.url);
+      if (err instanceof AbortCollect) return fail(err.message || task.message || '账号未通过验证，请先在账号管理中登录验证。', checked.url);
       return fail(safeError(err), checked.url);
     }
   }
@@ -2795,16 +2803,76 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     const opts = {...(task.collectOptions || {}), ...(options || {})};
     const range = opts.range || 'all';
     const timezone = state().settings.timezone || 'Europe/Athens';
-    const a = task.accountId ? account(task.accountId) : null;
+    const initialAcc = task.accountId ? account(task.accountId) : null;
     // V8.1.12 B 路：账号浏览器是唯一采集路径，账号必选。未选账号
     // 时任务进 needs_user 并明确提示，不静默跳过、不写 0、不动旧数据。
-    if (!a) {
+    if (!initialAcc) {
       change(task, {status: 'needs_user', message: '请先选择用于采集的 Facebook 账号。'});
       return;
     }
-    const session = createCollectSession();
+    let currentAccount = initialAcc;
+    let session = createCollectSession();
+    const failedAccountIds = new Set();
+    const retriedRecords = new Set();
+    const switchedHistory = [];
+    let consecutiveFailures = 0;
+
+    const isCollectorEligible = acc => Boolean(
+      acc
+      && !failedAccountIds.has(acc.id)
+      && acc.cooldown !== true
+      && !['account_restricted', 'disabled', 'banned', 'needs_user'].includes(String(acc.status || ''))
+    );
+
+    const pickNextBackupCollector = () => {
+      if (opts.autoFailover === false) return null;
+      const sNow = state();
+      const all = Array.isArray(sNow.accounts) ? sNow.accounts : [];
+      const byId = new Map(all.map(x => [x.id, x]));
+      const sortVerifiedFirst = list => [...list].sort((x, y) => {
+        const vx = x.status === 'verified' ? 0 : 1;
+        const vy = y.status === 'verified' ? 0 : 1;
+        return vx - vy;
+      });
+      // 优先级 1：用户本次同时勾选的其他采集账号
+      const explicitPool = (Array.isArray(opts.fallbackAccountIds) ? opts.fallbackAccountIds : [])
+        .map(fid => byId.get(String(fid || '').trim()))
+        .filter(isCollectorEligible);
+      if (explicitPool.length) return sortVerifiedFirst(explicitPool)[0];
+      // 优先级 2：同一账号分组下的其他正常账号
+      const curGroup = String(currentAccount?.group || '').trim();
+      if (curGroup) {
+        const sameGroupPool = all.filter(x => x.id !== currentAccount.id && String(x.group || '').trim() === curGroup && isCollectorEligible(x));
+        if (sameGroupPool.length) return sortVerifiedFirst(sameGroupPool)[0];
+      }
+      // 优先级 3：工作区中其他已验证或正常可用账号
+      const workspacePool = all.filter(x => x.id !== currentAccount.id && isCollectorEligible(x));
+      if (workspacePool.length) return sortVerifiedFirst(workspacePool)[0];
+      return null;
+    };
+
+    const switchToBackupCollector = async (reasonText = '账号登出或异常') => {
+      const prev = currentAccount;
+      failedAccountIds.add(prev.id);
+      session = createCollectSession();
+      if (!hasDraft(prev.id)) {
+        try { await closeContextOnly(prev.id); } catch {}
+      }
+      const nextAcc = pickNextBackupCollector();
+      if (!nextAcc) return null;
+      currentAccount = nextAcc;
+      consecutiveFailures = 0;
+      task.accountId = nextAcc.id;
+      task.collectBrowserAccountId = nextAcc.id;
+      switchedHistory.push({from: prev.id, fromName: prev.name || prev.id, to: nextAcc.id, toName: nextAcc.name || nextAcc.id, reason: reasonText});
+      logger?.info('互动采集账号异常自动切换', JSON.stringify({taskId: task.id, fromAccountId: prev.id, fromAccountName: prev.name || prev.id, toAccountId: nextAcc.id, toAccountName: nextAcc.name || nextAcc.id, reason: reasonText, sourceFile: 'src/main/browser.cjs', sourceFunction: 'collectRecords'}));
+      change(task, {status: 'running', message: `采集账号「${prev.name || prev.id}」${reasonText}，已自动切换至「${nextAcc.name || nextAcc.id}」继续采集…`});
+      return nextAcc;
+    };
+
     let good = 0, partial = 0, failed = 0, skipped = 0, browserOk = 0;
-    for (const id of ids) {
+    for (let idx = 0; idx < ids.length; idx++) {
+      const id = ids[idx];
       checkCanceled(task);
       const curState = state();
       const original = curState.records.find(r => r.id === id);
@@ -2820,21 +2888,48 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         skipped++; task.results.push({recordId: id, status: 'skipped', message: '不在所选采集时间范围内，已跳过。'});
         change(task, {completed: task.completed + 1}); continue;
       }
-      change(task, {message: `正在更新 ${task.completed + 1} / ${task.total} 条帖文`});
+      change(task, {message: `正在更新 ${task.completed + 1} / ${task.total} 条帖文（${currentAccount.name || currentAccount.id}）`});
       let result;
       try {
-        result = await collectViaBrowser(task, a, session, id, original);
-        if (result.status === 'succeeded') { good++; browserOk++; }
-        else if (result.status === 'partial') { partial++; browserOk++; }
-        else failed++;
+        result = await collectViaBrowser(task, currentAccount, session, id, original);
+        if (result.status === 'succeeded') { good++; browserOk++; consecutiveFailures = 0; }
+        else if (result.status === 'partial') { partial++; browserOk++; consecutiveFailures = 0; }
+        else {
+          consecutiveFailures++;
+          const msgStr = String(result.message || '');
+          const looksAccountBroken = /账号受限|已被封禁|已被停用|登录|checkpoint|验证身份|浏览器已关闭|Target closed|无法打开|会话已关闭/i.test(msgStr);
+          if ((looksAccountBroken || consecutiveFailures >= 3) && !retriedRecords.has(id)) {
+            const switched = await switchToBackupCollector(looksAccountBroken ? '状态异常' : '连续采集失败');
+            if (switched) {
+              retriedRecords.add(id);
+              idx--;
+              continue;
+            }
+          }
+          failed++;
+        }
       } catch (e) {
-        if (e instanceof AbortCollect) return;
+        if (e instanceof AbortCollect) {
+          const abortMsg = (e.message && e.message !== '采集已停止') ? e.message : (task.message || '账号登出或验证未通过');
+          const switched = await switchToBackupCollector('登录已失效/需验证');
+          if (switched) {
+            store.update('切换备用采集账号重试', s => {
+              const row = s.records.find(r => r.id === id && r.link === original.link);
+              if (row && row.collectStatus === 'needs_user') { row.collectStatus = ''; row.collectionMessage = ''; }
+            });
+            idx--;
+            continue;
+          }
+          change(task, {status: 'needs_user', message: abortMsg});
+          return;
+        }
         throw e;
       }
       task.results.push(result); change(task, {completed: task.completed + 1});
       if (task.completed < task.total) await sleep(500);
     }
-    change(task, {status: failed || partial ? good || partial ? 'partial' : 'failed' : 'succeeded', message: `更新结束：账号浏览器采集 ${browserOk} 条 · 三项完整 ${good} · 部分可读 ${partial} · 失败 ${failed}${skipped ? ` · 超出时间范围 ${skipped}` : ''}`});
+    const switchNote = switchedHistory.length ? ` · 已自动切换账号 ${switchedHistory.length} 次` : '';
+    change(task, {status: failed || partial ? good || partial ? 'partial' : 'failed' : 'succeeded', message: `更新结束：账号浏览器采集 ${browserOk} 条 · 三项完整 ${good} · 部分可读 ${partial} · 失败 ${failed}${skipped ? ` · 超出时间范围 ${skipped}` : ''}${switchNote}`});
   }
 
   function jobResources(id) {
@@ -6507,6 +6602,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // 发布后检查、人工查看、终态。失败立即停下进 needs_review, 绝不
     // 重发、绝不退回拼接图。'review' 执行方式 (submit=false) 不走
     // 直接适配 —— 需人工确认的任务应在创建时选人工插件辅助。
+    let pendingExtensionPasteBgId = '';
     if (job.colorBg === true && job.publishMethod === 'color-bg-direct') {
       if (!submit) {
         setJob(id, {status: 'awaiting_manual', error: '彩色背景直接适配只支持自动提交；“浏览器准备”模式请改走人工插件辅助（取消后重新排帖时选人工方式）。'}, '彩色背景任务等待人工操作');
@@ -6516,13 +6612,6 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       // 关掉已打开的空编辑器, 保持浏览器干净; 失败也不影响发布。
       try { await page.keyboard?.press('Escape'); } catch {}
       setJobPhase(id, 'publishing');
-      // V8.1.11 (P0-2 根因修复): submissionAttemptedAt 绝不能在发帖
-      // 之前写。V8.1.10 在调适配器之前就写了它, 传图失败 (GraphQL
-      // 根本没调) 也被记成“已进入提交阶段”, 详情日志再按“无链接
-      // 即已提交”写 submitted-link-unconfirmed —— 12:22 那单
-      // job_5f906f2c 的错误标签就是这么来的。新顺序: 先校验文件
-      // → 调适配器 → 按 adapterResult.submitted 三态写状态; 只有
-      // 确认已提交或结果无法确认时才写提交标记。
       stages.enter('adapter-publish');
       const imageFiles = [];
       for (const localFile of files) {
@@ -6677,36 +6766,58 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       stages.exit('adapter-publish', adapterResult.ok, {stage: adapterResult.stage || '', kind: adapterResult.kind || '', submitted: adapterResult.submitted || 'no'});
       logger?.info('彩色背景直接适配结果', JSON.stringify(formatAdapterLog({jobId: id, stage: adapterResult.stage || 'done', ok: adapterResult.ok, kind: adapterResult.kind || '', detail: adapterResult.ok ? '已取得真实链接' : redact(redactToken(adapterResult.error))})));
       if (!adapterResult.ok) {
-        const detail = redact(redactToken(String(adapterResult.error || '直接适配发布失败'))) + '；' + ADAPTER_RISK_NOTICE;
-        if (adapterResult.submitted === 'unknown') {
-          // 结果无法确认: 保守按“可能已提交”处理 —— 写提交标记
-          // 防重发, 进待核查, 绝不自动重发。
-          task.publishSubmission = {state: 'submitted-unknown', confirmed: true, method: 'color-post-adapter', at: stamp()};
-          task.submissionAttempted = true;
-          setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), error: detail.slice(0, 280)}, '彩色背景直接适配结果未确认待核查');
-          registerReviewWindow(id, {accountId: a.id, url: ''});
-          change(task, {status: 'needs_user', completed: 1, message: detail});
-        } else {
-          // 确认尚未提交 (submitted='no': 输入无效 / 取令牌失败 /
-          // 传图失败 / 接口明确拒绝): 提交前失败, 不写提交标记,
-          // 任务记 failed + 明确原因, 可重新安排; 详情日志的
-          // publishResult 由此写 'not-submitted', 绝不写
-          // submitted-link-unconfirmed。
-          task.publishSubmission = {state: 'not-submitted', confirmed: false, method: 'color-post-adapter', at: stamp()};
-          setJob(id, {status: 'failed', error: '提交前失败，未提交：' + detail.slice(0, 280)}, '彩色背景直接适配提交前失败');
-          change(task, {status: 'failed', completed: 1, message: '提交前失败，未提交：' + detail});
+        // V8.1.95: 若直连在提交前明确未发出（submitted === 'no'），且浏览器已安装背景图「粘贴ID」插件，
+        // 自动打开网页发帖窗口，填文案+传原图+点「粘贴ID」后正常发布（绝不本地拼接、绝不重复提交）！
+        let switchedToExtensionPaste = false;
+        if (adapterResult.submitted === 'no' && /^\d{5,30}$/.test(String(job.bgId || '').trim())) {
+          try {
+            if (!onPublishTarget(page.url(), jobMatch, pageEntity)) {
+              await page.goto(targetURL, {waitUntil: 'domcontentloaded', timeout: 45000}).catch(() => {});
+              await sleep(700);
+            }
+            composer = await getComposer(page, task);
+            const verifiedComp = await verifyComposer(composer.dialog, context, pageEntity);
+            if (verifiedComp.verified) {
+              const pasteProbe = await probeExtensionPasteIdButton(page);
+              if (pasteProbe?.found) {
+                pendingExtensionPasteBgId = String(job.bgId).trim();
+                switchedToExtensionPaste = true;
+                logger?.info('彩色背景直连未通过，已检测到浏览器「粘贴ID」插件并自动接力', JSON.stringify({taskId: task.id, jobId: id, bgId: pendingExtensionPasteBgId, buttonText: pasteProbe.text || '粘贴ID'}));
+                await step(task, page, `直连通道未通过，已检测到浏览器插件「${pasteProbe.text || '粘贴ID'}」，自动切换插件粘贴背景 ID 发布…`);
+              } else {
+                try { await page.keyboard?.press('Escape'); } catch {}
+              }
+            }
+          } catch {}
         }
+        if (!switchedToExtensionPaste) {
+          const detail = redact(redactToken(String(adapterResult.error || '直接适配发布失败'))) + '；' + ADAPTER_RISK_NOTICE;
+          if (adapterResult.submitted === 'unknown') {
+            task.publishSubmission = {state: 'submitted-unknown', confirmed: true, method: 'color-post-adapter', at: stamp()};
+            task.submissionAttempted = true;
+            setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), error: detail.slice(0, 280)}, '彩色背景直接适配结果未确认待核查');
+            registerReviewWindow(id, {accountId: a.id, url: ''});
+            change(task, {status: 'needs_user', completed: 1, message: detail});
+          } else {
+            const pluginTip = '（若已在账号浏览器安装「选择背景图 / 粘贴ID」插件，软件将自动点击「粘贴ID」兜底发布。）';
+            task.publishSubmission = {state: 'not-submitted', confirmed: false, method: 'color-post-adapter', at: stamp()};
+            setJob(id, {status: 'failed', error: ('提交前失败，未提交：' + detail + pluginTip).slice(0, 320)}, '彩色背景直接适配提交前失败');
+            change(task, {status: 'failed', completed: 1, message: '提交前失败，未提交：' + detail + pluginTip});
+          }
+          return;
+        }
+      }
+      if (!pendingExtensionPasteBgId) {
+        // 只有确认已提交并取到真实链接后, 才写提交标记 (供
+        // savePublishedResult 的防重写入校验)。
+        task.publishSubmission = {state: 'submitted', confirmed: true, method: 'color-post-adapter', at: stamp()};
+        task.submissionAttempted = true;
+        setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), error: '已提交发布，正在确认链接与核查结果。'}, '发布提交标记');
+        const backfill = buildLinkBackfill({jobId: id, pageId: String(pageEntity.id || ''), target: group ? String(group.id || '') : '@page', postId: adapterResult.postId, accountId: String(task.postingAccountId || task.accountId || ''), link: adapterResult.url, photoAttachmentIds: adapterResult.photoIds, publishMethod: 'color-post-adapter', source: 'color-post-adapter'});
+        logger?.info('彩色背景直接适配链接回填', JSON.stringify({jobId: id, pendingApproval: !!adapterResult.pendingApproval, warnings: adapterResult.warnings || undefined, ...backfill}));
+        await completePublishedPost(task, id, {page, link: adapterResult.url, method: adapterResult.pendingApproval ? 'pending-approval-published' : 'color-post-adapter', pageEntity, caption, file, files, accountId: a.id});
         return;
       }
-      // 只有确认已提交并取到真实链接后, 才写提交标记 (供
-      // savePublishedResult 的防重写入校验)。
-      task.publishSubmission = {state: 'submitted', confirmed: true, method: 'color-post-adapter', at: stamp()};
-      task.submissionAttempted = true;
-      setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), error: '已提交发布，正在确认链接与核查结果。'}, '发布提交标记');
-      const backfill = buildLinkBackfill({jobId: id, pageId: String(pageEntity.id || ''), target: group ? String(group.id || '') : '@page', postId: adapterResult.postId, accountId: String(task.postingAccountId || task.accountId || ''), link: adapterResult.url, photoAttachmentIds: adapterResult.photoIds, publishMethod: 'color-post-adapter', source: 'color-post-adapter'});
-      logger?.info('彩色背景直接适配链接回填', JSON.stringify({jobId: id, pendingApproval: !!adapterResult.pendingApproval, warnings: adapterResult.warnings || undefined, ...backfill}));
-      await completePublishedPost(task, id, {page, link: adapterResult.url, method: adapterResult.pendingApproval ? 'pending-approval-published' : 'color-post-adapter', pageEntity, caption, file, files, accountId: a.id});
-      return;
     }
     await step(task,page,'当前发帖身份已正确，直接填写正文（'+identity.method+'）');
     ensureOfficial(page); checkCanceled(task);
@@ -6877,6 +6988,13 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
       stages.exit('verify-submit-ready', false, {error: 'submit-button-disabled'});
       throw new UserActionError('发布按钮当前不可用，已停止。');
     }
+    if (pendingExtensionPasteBgId) {
+      await step(task, page, `正在写入背景图 ID（${pendingExtensionPasteBgId}）并点击插件「粘贴ID」按钮…`);
+      const pasteRes = await applyExtensionPasteIdInComposer(page, pendingExtensionPasteBgId, { context, writeClipboard, sleep, logger });
+      if (!pasteRes.ok) {
+        throw new UserActionError(`点击浏览器插件「粘贴ID」失败：${pasteRes.error || '未找到按钮'}`, 'failed');
+      }
+    }
     stages.exit('verify-submit-ready', true, {captionVerified: true, buttonEnabled: true});
     checkCanceled(task);
     // V8.1.11: 网页路径的提交标记仍在点发布按钮之前写 (点按本身
@@ -6884,7 +7002,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     // 状态机信号是 task.publishSubmission, 点按成功后才算提交完成
     // 的一部分 —— 链接核对仍在后面, 标记 + 信号两者缺一不可。
     task.submissionAttempted = true;
-    task.publishSubmission = {state: 'submitted', confirmed: true, method: 'web-composer', at: stamp()};
+    task.publishSubmission = {state: 'submitted', confirmed: true, method: pendingExtensionPasteBgId ? 'extension-paste-id' : 'web-composer', at: stamp()};
     const preSubmitBaselineLinks = [...new Set(beforeLinks.map(l => cleanPublishedLink(l)).filter(Boolean))].slice(0, 120);
     setJob(id, {status: 'needs_review', submissionAttemptedAt: stamp(), preSubmitBaselineLinks, error: '已进入提交阶段，结果未确认前不会自动重发。'}, '发布提交前标记');
     // Never dismiss or navigate the verified composer at the submit boundary.
@@ -6892,8 +7010,14 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
     stages.enter('submit-publish');
     await step(task, page, '点击 Facebook 发布按钮');
     checkCanceled(task);ensureOfficial(page);
-    await withStageTimeout(click(page, postButton, '发布帖文'), PUBLISH_STAGE_TIMEOUTS_MS['submit-publish'], 'submit-publish');
-    stages.exit('submit-publish', true, {method: 'web-composer'});
+    // 若插件的「粘贴ID」按钮本身已直接触发提交并关闭发帖框，则直接进入链接核对，绝不重复点按
+    const postBtnStillVisible = pendingExtensionPasteBgId
+      ? await postButton.isVisible?.().catch(() => false)
+      : true;
+    if (postBtnStillVisible) {
+      await withStageTimeout(click(page, postButton, '发布帖文'), PUBLISH_STAGE_TIMEOUTS_MS['submit-publish'], 'submit-publish');
+    }
+    stages.exit('submit-publish', true, {method: pendingExtensionPasteBgId ? 'extension-paste-id' : 'web-composer'});
     // V8.1.46/V8.1.52: 视频上传与后台转码处理耗时较长；默认 8 分钟（480 次），若检测到 Facebook
     // “正在处理视频，处理完毕后我们会给你发送通知”横幅则自动延长至 15 分钟；期间定期通过只读探针页
     // 检查按时间排序小组流、本专页小组发帖页、通知列表与待审核列表，并在“正在处理视频”消失后立即探测。
@@ -10239,16 +10363,17 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
         range: options.range || 'all',
         silent: options.silent === true,
         auto: options.auto === true,
+        autoFailover: options.autoFailover !== false,
       };
       if (accountIds.length === 1) {
-        return submit('collect', accountIds[0], {recordIds: pageOnlyIds, collectOptions});
+        return submit('collect', accountIds[0], {recordIds: pageOnlyIds, collectOptions: {...collectOptions, fallbackAccountIds: []}});
       }
       const buckets = accountIds.map(() => []);
       pageOnlyIds.forEach((recId, idx) => buckets[idx % accountIds.length].push(recId));
       const submitted = [];
       accountIds.forEach((accId, idx) => {
         if (!buckets[idx].length) return;
-        submitted.push(submit('collect', accId, {recordIds: buckets[idx], collectOptions}));
+        submitted.push(submit('collect', accId, {recordIds: buckets[idx], collectOptions: {...collectOptions, fallbackAccountIds: accountIds.filter(x => x !== accId)}}));
       });
       return {
         ...submitted[0],

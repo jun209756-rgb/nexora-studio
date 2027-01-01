@@ -459,10 +459,13 @@ function formatEditCountdown(scheduledAt, nowMs) {
 
 const EDIT_PREVIEW_OPEN_KEY = 'nexora-edit-preview-open-v1';
 
-export function RecordEditHistoryList({ record, edits = [], onCollectOne, compact = false, defaultHidden = false }) {
+export function RecordEditHistoryList({ record, edits = [], onCollectOne, compact = false, defaultHidden = false, globalHidden = false, globalHiddenSeq = 0 }) {
   const { state, run, perform, notify } = useMuse();
   const tz = state.settings?.timezone || 'Europe/Athens';
-  const [hidden, setHidden] = useState(Boolean(defaultHidden));
+  const [hidden, setHidden] = useState(Boolean(defaultHidden || globalHidden));
+  useEffect(() => {
+    if (globalHiddenSeq > 0) setHidden(Boolean(globalHidden));
+  }, [globalHidden, globalHiddenSeq]);
   const [expanded, setExpanded] = useState(false);
   const [allPreviewsOpen, setAllPreviewsOpen] = useState(() => {
     try { return localStorage.getItem(EDIT_PREVIEW_OPEN_KEY) === '1'; } catch { return false; }
@@ -581,9 +584,10 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
     <div className={`pe-history-list pe-cards-strip ${hidden ? 'pe-history-collapsed' : ''}`}>
       <div className="pe-history-head">
         <button type="button" className="pe-history-toggle" onClick={() => setHidden(v => !v)}>
+          <span className="pe-history-chevron" aria-hidden="true">{hidden ? '▶' : '▼'}</span>
           <Icon name="chart" size={13} />
           <span>逐轮改帖进度与阶段净增（共 {counts.total} 轮{summaryBits ? ` · ${summaryBits}` : ''}）</span>
-          <small className="muted">{hidden ? '点击展开' : '点击隐藏'}</small>
+          <small className="muted">{hidden ? '点击单独展开本帖' : '点击隐藏'}</small>
         </button>
         <span className="spacer" />
         {record?.captured && <small className="muted">最新采集同步：{displayDateTime(record.captured, tz)}</small>}
@@ -597,8 +601,8 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
             {expanded ? `收起多余轮次` : `展开全部 ${cards.length} 轮`}
           </button>
         )}
-        <button type="button" className="sa-link-btn" onClick={() => setHidden(v => !v)}>
-          {hidden ? '显示' : '隐藏'}
+        <button type="button" className={`sa-link-btn ${hidden ? 'pe-expand-one-btn' : ''}`} onClick={() => setHidden(v => !v)}>
+          {hidden ? '展开改帖卡片' : '隐藏'}
         </button>
       </div>
 
@@ -984,12 +988,12 @@ export function PinCommentModal({ record, onClose }) {
   );
 }
 
-export function RecordEditHistoryRow({ record, edits = [], colSpan = 12, onCollectOne, defaultHidden = false }) {
+export function RecordEditHistoryRow({ record, edits = [], colSpan = 12, onCollectOne, defaultHidden = false, globalHidden = false, globalHiddenSeq = 0 }) {
   if (!edits.length) return null;
   return (
     <tr className="pe-subrow">
       <td colSpan={colSpan}>
-        <RecordEditHistoryList record={record} edits={edits} onCollectOne={onCollectOne} compact defaultHidden={defaultHidden} />
+        <RecordEditHistoryList record={record} edits={edits} onCollectOne={onCollectOne} compact defaultHidden={defaultHidden} globalHidden={globalHidden} globalHiddenSeq={globalHiddenSeq} />
       </td>
     </tr>
   );

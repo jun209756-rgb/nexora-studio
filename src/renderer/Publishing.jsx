@@ -285,6 +285,7 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
       if(!targets.length)throw Error('请至少选择一个发布位置（专页主页或绑定小组）。');
       if(!boundAccounts.length)throw Error('所选专页尚未绑定可用账号，请先在「专页与账号绑定」中为该专页绑定账号。');
       if(publishTiming==='scheduled'&&!scheduledAt)throw Error('请选择定时发布时间或点击快捷倒计时按钮。');
+      if(canUseBg&&cleanBgId&&!foreign.trim())throw Error('使用 Facebook 背景图 ID 发布需要填写「统一引导语 / 发布正文」（上方显示彩底正文，下方显示原图）。');
     }
     const r=await perform('posts:import-local-files',{
       filePaths:files.map(f=>f.path),
@@ -292,7 +293,7 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
       foreign,
       zh,
       pinnedComment,
-      mediaRepeatCount:imageFiles.length&&!cleanBgId?mediaRepeatCount:1,
+      mediaRepeatCount:imageFiles.length?mediaRepeatCount:1,
       mode:imageFiles.length>1?mode:'separate',
       videoPublishMode,
       fbAiLabel,
@@ -300,22 +301,15 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
       bgId:canUseBg?cleanBgId:'',
     });
     const createdIds=Array.isArray(r?.ids)?r.ids:[];
-    const createdPosts=Array.isArray(r?.posts)?r.posts:[];
     const skipText=r?.skipped?.length?`（另有 ${r.skipped.length} 个不支持或异常文件已跳过）`:'';
 
     if(actionMode!=='publish'){
-      notify(`已导入 ${r?.count||createdIds.length} 条帖文${group?`至分组「${group}」`:''}${skipText}，素材与配置已就绪！`);
+      notify(`已导入 ${r?.count||createdIds.length} 条帖文${group?`至分组「${group}」`:''}${skipText}，原图缩略图与配置已就绪！`);
       onClose();
       return;
     }
 
-    // 导入并直接选择专页发布：若为 5 合成图先自动生成合成图
-    for(const post of createdPosts){
-      if(post?.publishMode==='local_composite'&&!post.compositeMedia){
-        notify('正在按所选背景图自动生成合成图…');
-        await perform('media:generate-composite',{postId:post.id},'');
-      }
-    }
+    // V8.1.95: 背景图 ID + 原图直接走 Facebook 原生彩底图文（bg_text_image：上方彩底卡 + 下方原图，支持多传，绝不本地拼接！）
     const chosenAccounts=accountId?[accountId]:boundAccounts.map(a=>a.id);
     const entries=[];
     for(const pid of createdIds){
@@ -324,11 +318,12 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
       }
     }
     const safeInterval=Math.max(0,Math.min(1440,Math.round(Number(publishInterval)||0)));
+    const effectiveInterval=publishTiming==='now'&&entries.length<=1?0:safeInterval;
     const startISO=publishTiming==='now'?new Date().toISOString():scheduledAt;
     const createdJobs=await perform('jobs:create',{
       entries,
       startAt:startISO,
-      intervalMinutes:safeInterval,
+      intervalMinutes:effectiveInterval,
       mode:'automatic',
       draft:false,
       randomizeTimes:entries.length>1&&publishTiming!=='now',
@@ -339,8 +334,8 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
     }
     const jobIds=Array.isArray(createdJobs)?createdJobs.map(j=>j.id).filter(Boolean):[];
     if(publishTiming==='now'&&jobIds.length){
-      await perform('jobs:run-now',{ids:jobIds,intervalMinutes:safeInterval});
-      notify(`已导入 ${createdIds.length} 条帖文并立即启动发布（共 ${jobIds.length} 条任务）${skipText}！`);
+      await perform('jobs:run-now',{ids:jobIds,intervalMinutes:effectiveInterval,bypassInterval:true});
+      notify(`已导入 ${createdIds.length} 条帖文并立即弹出账号浏览器开始发布（共 ${jobIds.length} 条任务）${skipText}！`);
     }else{
       const timeLabel=countdownMinutes?`${formatOffsetLabel(countdownMinutes)}（${displayDateTime(startISO,tz)}）`:displayDateTime(startISO,tz);
       notify(`已导入 ${createdIds.length} 条帖文并安排定时发布：${timeLabel}（共 ${jobIds.length} 条任务）${skipText}！`);
@@ -379,6 +374,9 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
       {files.length>0
         ?<div className="lib-local-file-list">
           {files.map(f=><div key={f.path} className="lib-local-file-row">
+            {f.previewUrl
+              ?<img src={f.previewUrl} alt="" className="lib-local-file-thumb"/>
+              :<span className="lib-local-file-thumb-ph"><Icon name={f.kind==='video'?'video':'image'} size={18}/></span>}
             <Badge tone={f.kind==='video'?'purple':'blue'}>{f.kind==='video'?'视频':'图片'}</Badge>
             <span className="lib-local-file-name" title={f.path}>{f.name}</span>
             {f.size!=null&&<small className="muted">{formatFileSize(f.size)}</small>}
@@ -405,14 +403,14 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
         <Field label="导入到帖文分组（可选）" hint="自动沿用当前筛选分组，也可新建或切换到其他分组。">
           <SmartGroupSelect value={group} onChange={setGroup} groups={postGroups} counts={postGroupCounts} includeAll={false} variant="field" ariaLabel="本地导入指定分组" onQuickCreate={quickCreateGroup}/>
         </Field>
-        {imageFiles.length>0&&<Field label="单帖图片上传次数（1–10 次）" hint={cleanBgId?'已选用背景图 ID 时将生成单张合成图；清除背景图 ID 可恢复同图多传。':'设为 2 即一条帖文把同一张图上传 2 次（双图并排效果）。'}>
+        {imageFiles.length>0&&<Field label="单帖图片上传次数（1–10 次）" hint={cleanBgId?'可自由自定义：即使选了背景图 ID，也会在上方彩底文字下方把同一张原图上传多次（非本地拼接）。':'设为 2 即一条帖文把同一张图上传 2 次（双图并排效果）。'}>
           <div className="row wrap" style={{gap:8,alignItems:'center'}}>
             <div className="target-qty-stepper">
-              <button type="button" className="target-qty-btn" disabled={Boolean(cleanBgId)||mediaRepeatCount<=1} onClick={()=>setMediaRepeatCount(v=>Math.max(1,v-1))}>−</button>
-              <input type="number" className="target-qty-input" min="1" max="10" step="1" disabled={Boolean(cleanBgId)} aria-label="本地导入图片上传次数" value={cleanBgId?1:mediaRepeatCount} onChange={e=>setMediaRepeatCount(Math.min(10,Math.max(1,Math.trunc(Number(e.target.value)||1))))}/>
-              <button type="button" className="target-qty-btn" disabled={Boolean(cleanBgId)||mediaRepeatCount>=10} onClick={()=>setMediaRepeatCount(v=>Math.min(10,v+1))}>+</button>
+              <button type="button" className="target-qty-btn" disabled={mediaRepeatCount<=1} onClick={()=>setMediaRepeatCount(v=>Math.max(1,v-1))}>−</button>
+              <input type="number" className="target-qty-input" min="1" max="10" step="1" aria-label="本地导入图片上传次数" value={mediaRepeatCount} onChange={e=>setMediaRepeatCount(Math.min(10,Math.max(1,Math.trunc(Number(e.target.value)||1))))}/>
+              <button type="button" className="target-qty-btn" disabled={mediaRepeatCount>=10} onClick={()=>setMediaRepeatCount(v=>Math.min(10,v+1))}>+</button>
             </div>
-            <small className="muted">{cleanBgId?'合成图模式（1 张）':`同图单帖上传 ${mediaRepeatCount} 次`}</small>
+            <small className="muted">{cleanBgId?`彩底下方上传原图 ${mediaRepeatCount} 次`:`同图单帖上传 ${mediaRepeatCount} 次`}</small>
           </div>
         </Field>}
         {imageFiles.length>1&&<Field className="span2" label="多张图片导入方式">
@@ -429,7 +427,7 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
         </Field>}
 
         {/* 背景图 ID + 点按钮直观选图自动填入 ID */}
-        {canUseBg&&<Field className="span2" label="背景图 ID（可选 · 点按钮直接看图选背景并自动填入 ID）" hint={imageFiles.length>0?'选填背景图 ID 后，软件会自动按「5 合成图」把背景图＋文案＋本地图片合成为一张发布；留空则按普通图文帖发布。':'选填背景图 ID 并填写正文，可不选媒体文件直接创建/发布「3 彩帖」。'}>
+        {canUseBg&&<Field className="span2" label="背景图 ID（可选 · Facebook 原生彩底，绝非本地拼接）" hint={imageFiles.length>0?'选填背景图 ID 后，软件按 Facebook 原生「上方背景图文字卡 + 下方原图附件」直接发布（并支持单图多传与浏览器「粘贴ID」插件自动兜底），绝不做本地拼接！':'选填背景图 ID 并填写正文，可不选媒体文件直接创建/发布「3 彩帖」。'}>
           <div className="row wrap" style={{gap:8,alignItems:'center'}}>
             <input
               style={{flex:'1 1 190px'}}
@@ -458,13 +456,14 @@ function LocalFilesImportModal({initialFiles=[],defaultGroup='',onClose}){
                 <div className="row wrap" style={{gap:6,alignItems:'center'}}>
                   <strong>{selectedBg?.name||'已选背景图样式'}</strong>
                   <Badge tone="green">ID: {cleanBgId}</Badge>
-                  <Badge tone="blue">{imageFiles.length>0?'5 合成图（背景+文案+图片）':'3 彩帖（背景+文案）'}</Badge>
+                  <Badge tone="blue">{imageFiles.length>0?`上方彩底 + 下方原图 ×${mediaRepeatCount}（非拼接）`:'3 彩帖（背景+文案）'}</Badge>
                 </div>
                 <small className="muted">
                   {selectedBg
-                    ?'上方即为当前所选背景图效果；可点「选择背景图」随时更换，或点「清除」恢复普通图文发布。'
+                    ?'Facebook 原生渲染：上方显示该背景图与引导语，下方附带原始图片（不本地拼接）；若直连受阻且浏览器装有「粘贴ID」插件会自动点击粘贴 ID。'
                     :'已填写背景图 ID；点击「显示背景图」即可读取并展示该 ID 对应的背景图案。'}
                 </small>
+                {!foreign.trim()&&<small className="bp-short">提示：使用背景图 ID 时请在下方填写「统一引导语 / 发布正文」，Facebook 会把文字显示在彩色背景卡片上。</small>}
               </div>
             </div>
           )}
@@ -728,7 +727,13 @@ export function LibraryView({query='',openModal,navigate}) {
       const fp=window.muse?.getPathForFile?window.muse.getPathForFile(f):(typeof f.path==='string'?f.path:'');
       const name=f.name||(fp?fp.split(/[\\/]/).pop():'');
       const kind=LOCAL_VID_EXT_RE.test(name)?'video':(LOCAL_IMG_EXT_RE.test(name)?'image':'');
-      if(fp&&kind)valid.push({path:fp,name,size:f.size,kind});
+      if(fp&&kind){
+        let previewUrl='';
+        if(kind==='image'&&typeof URL!=='undefined'&&typeof URL.createObjectURL==='function'){
+          try{previewUrl=URL.createObjectURL(f);}catch{}
+        }
+        valid.push({path:fp,name,size:f.size,kind,previewUrl,isBlobPreview:Boolean(previewUrl)});
+      }
       else ignored++;
     }
     if(!valid.length){

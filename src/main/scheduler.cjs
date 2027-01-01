@@ -354,7 +354,7 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
   log.info('调度器初始化成功', JSON.stringify({version: version || '', intervalMs, autoTick, restoredArmed, interrupted: interrupted.length, jobId: interrupted.map(j => j.id).join(',') || undefined}));
 
   const scheduler = {
-    start(ids, {immediate = false, intervalMinutes = undefined} = {}) {
+    start(ids, {immediate = false, intervalMinutes = undefined, bypassInterval = false} = {}) {
       if (closed) throw Error('排帖调度器已关闭。');
       const wanted = [...new Set(ids || [])]; if (!wanted.length) throw Error('请选择要启动的排帖。');
       const s = store.read(), selected = wanted.map(id => s.jobs.find(j => j.id === id));
@@ -411,27 +411,38 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
       // 同专页首条取现在, 后续按默认专页间隔延后; 不同专页各自从
       // 现在起算。非立即启动 (定时启动) 不改时间。
       if (immediate && armed.length) {
-        // V8.1.6/V8.1.43: 界面显式传入 intervalMinutes 时优先使用；未传时优先尊重每条
-        // 任务自带的 intervalMinutes，再回落配置中心默认值。
+        // V8.1.6/V8.1.43/V8.1.95: 界面显式传入 intervalMinutes 时优先使用；未传时优先尊重每条
+        // 任务自带的 intervalMinutes，再回落配置中心默认值。若为立即发布且要求 bypassInterval，
+        // 为首波立即任务打上一次性跳过历史间隔标记，确保点击「立即发布」立刻弹浏览器执行。
         const snap = store.read();
         const hasExplicit = intervalMinutes !== undefined && intervalMinutes !== null && Number.isFinite(Number(intervalMinutes));
         const fallbackInterval = resolveDefaultPageInterval(snap.settings || {});
         const concMap = new Map();
         for (const p of snap.pages || []) concMap.set(String(p.id), resolvePageMaxConcurrent(p.id, snap));
-        const planned = planStartNowTimes(snap.jobs.filter(j => armed.includes(j.id)), now(), hasExplicit ? Number(intervalMinutes) : null, concMap, {fallbackIntervalMinutes: fallbackInterval});
+        const startNowMs = now();
+        const planned = planStartNowTimes(snap.jobs.filter(j => armed.includes(j.id)), startNowMs, hasExplicit ? Number(intervalMinutes) : null, concMap, {fallbackIntervalMinutes: fallbackInterval});
         const byId = new Map(planned.map(p => [p.jobId, p]));
-        store.update('立即执行按专页间隔排开', state => { for (const j of state.jobs) { const p = byId.get(j.id); if (p) j.time = p.time; } });
+        store.update('立即执行按专页间隔排开', state => {
+          for (const j of state.jobs) {
+            const p = byId.get(j.id);
+            if (!p) continue;
+            j.time = p.time;
+            if (bypassInterval && p.timeMs <= startNowMs + 1000) {
+              j.bypassPageIntervalOnce = true;
+            }
+          }
+        });
       }
       if (failed.length) store.update('排帖启动未通过', state => { for (const f of failed) { const row = state.jobs.find(j => j.id === f.id); if (row) row.error = f.error; } });
-      log.info('排帖已启动', JSON.stringify({jobIds: armed, failed: failed.map(f => f.id)}));
-      emit({type: 'scheduler'}); queueMicrotask(() => scheduler.tick());
+      log.info('排帖已启动', JSON.stringify({jobIds: armed, failed: failed.map(f => f.id), bypassInterval: Boolean(bypassInterval)}));
+      emit({type: 'scheduler'}); queueMicrotask(() => scheduler.tick(bypassInterval ? {forceImmediateIds: armed} : undefined));
       if (!armed.length) throw Error(failed[0]?.error || '所选排帖无法启动。');
       return {started: armed.length, failed};
     },
-    startNow(ids, intervalMinutes) {
+    startNow(ids, intervalMinutes, opts = {}) {
       const all = store.read().jobs.filter(j => (ids || []).includes(j.id));
       if (all.some(j => j.mode !== 'automatic')) throw Error('立即执行只适用于自动发布任务；请先明确修改旧人工确认任务。');
-      return scheduler.start(ids, {immediate: true, intervalMinutes});
+      return scheduler.start(ids, {immediate: true, intervalMinutes, bypassInterval: Boolean(opts && opts.bypassInterval)});
     },
     pause(ids) {
       const wanted = new Set(ids || []);
@@ -489,9 +500,12 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
     // 仅供测试 / 诊断: 暴露内存 in-flight 集合大小 (不暴露任务 ID 列表
     // 以外的状态; getStatus 已有 inFlightCount)。
     inFlightIds() { return [...inFlight]; },
-    async tick() {
+    async tick(tickOpts = {}) {
       if (closed || ticking) return;
       ticking = true;
+      const forceImmediateSet = Array.isArray(tickOpts?.forceImmediateIds) && tickOpts.forceImmediateIds.length
+        ? new Set(tickOpts.forceImmediateIds.map(String))
+        : null;
       const tickStartedMs = now();
       tickCount += 1;
       try {
@@ -506,7 +520,8 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
         const s = store.read();
         const settings = s.settings || {};
         const scan = {at: new Date(tickStartedMs).toISOString(), due: 0, dispatched: 0, failed: 0, blockedPage: 0, blockedInterval: 0, blockedAccount: 0, blockedSlots: 0, overdueConfirm: 0, overdueReschedule: 0, overdueSkip: 0, overdueNever: 0, skipped: 0, disabled: false};
-        if (!effectiveEnabled(settings)) {
+        const schedulerDisabled = !effectiveEnabled(settings);
+        if (schedulerDisabled && !forceImmediateSet) {
           scan.disabled = true;
           lastScan = scan;
           lastTickAt = scan.at;
@@ -514,7 +529,7 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
           if (!disabledLogged) { disabledLogged = true; log.info('调度器已暂停 (总开关关闭)', JSON.stringify({intervalMs})); }
           return;
         }
-        disabledLogged = false;
+        if (!schedulerDisabled) disabledLogged = false;
         const nowMs = tickStartedMs;
         const overdueSettings = resolveOverdueSettings(settings);
         // --- 逾期处理 (先于派发; 已提交过的任务绝不自动重发) ---
@@ -608,7 +623,7 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
           }
         } catch (error) { log.warn('失败排帖重试倒计时检查异常', String(error?.message || error)); }
         // --- 派发: 到期、已启用、从未提交过的任务 ---
-        const due = store.read().jobs.filter(j => isDispatchableJob(j, nowMs)).sort(compareJobOrder);
+        const due = store.read().jobs.filter(j => isDispatchableJob(j, nowMs) && (!schedulerDisabled || (forceImmediateSet && forceImmediateSet.has(String(j.id))))).sort(compareJobOrder);
         scan.due = due.length;
         // Block only the account that is actually busy. A login or publish
         // task on one account must never starve a different account's jobs,
@@ -651,7 +666,9 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
             log.info('到期任务等待同专页队列', JSON.stringify({jobId: job.id, blockedBy: blocker.id, blockedByStatus: blocker.status, pageMaxConcurrent}));
             continue;
           }
-          const intervalBlocker = findPageIntervalBlocker(job, liveState.jobs, nowMs, jobPageInterval, {maxConcurrent: pageMaxConcurrent});
+          const intervalBlocker = job.bypassPageIntervalOnce === true
+            ? null
+            : findPageIntervalBlocker(job, liveState.jobs, nowMs, jobPageInterval, {maxConcurrent: pageMaxConcurrent});
           if (intervalBlocker) {
             scan.blockedInterval += 1;
             intervalBlocked.push({id: job.id, page: job.page, blockedBy: intervalBlocker.blockedBy.id, readyAt: new Date(intervalBlocker.readyAtMs).toISOString()});
@@ -733,7 +750,7 @@ function createScheduler({store, browser, emit = () => {}, now = Date.now, inter
           }
           inFlight.add(job.id);
           try {
-            setJobFields(job.id, {status: 'armed', startedAt: new Date(now()).toISOString(), armedAt: job.armedAt || new Date(now()).toISOString(), retryPending: false, retryAt: '', delayReason: '', delayUntil: ''});
+            setJobFields(job.id, {status: 'armed', startedAt: new Date(now()).toISOString(), armedAt: job.armedAt || new Date(now()).toISOString(), retryPending: false, retryAt: '', delayReason: '', delayUntil: '', bypassPageIntervalOnce: false});
             const prepareOpts = {submit: job.mode === 'automatic'};
             if (freeAccount && freeAccount !== job.account) prepareOpts.accountId = freeAccount;
             browser.prepare(job.id, prepareOpts);

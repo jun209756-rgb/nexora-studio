@@ -28,9 +28,9 @@ const TINY_PNG = Buffer.from(
 );
 
 test('V8.1.93 版本号、CHANGELOG 与源码回归校验', () => {
-  assert.equal(pkg.version, '8.1.94');
-  assert.equal(lock.version, '8.1.94');
-  assert.equal(lock.packages[''].version, '8.1.94');
+  assert.equal(pkg.version, '8.1.95');
+  assert.equal(lock.version, '8.1.95');
+  assert.equal(lock.packages[''].version, '8.1.95');
 
   const changelog = read('CHANGELOG.md');
   assert.match(changelog, /^## v8\.1\.93\b/m);
@@ -150,7 +150,7 @@ test('V8.1.93 本地导入支持 AI 标签、WhatsApp 按钮、背景图 ID（�
   assert.equal(post1.mediaRepeatCount, 2);
   assert.equal(post1.publishMode, 'text_image');
 
-  // 2) 本地图片 + 背景图 ID -> 自动归为 5 合成图（local_composite）并保存 bgId
+  // 2) 本地图片 + 背景图 ID -> 自动归为 Facebook 原生彩底图文（bg_text_image，非本地拼接）并保存 bgId 与原图缩略图
   const r2 = await importLocalMediaFiles({
     filePaths: [imgPath],
     domain,
@@ -158,6 +158,7 @@ test('V8.1.93 本地导入支持 AI 标签、WhatsApp 按钮、背景图 ID（�
     group: 'RS-测试组',
     foreign: '带背景图合成帖',
     bgId: '168094414044546',
+    mediaRepeatCount: 2,
     fbAiLabel: false,
     whatsappButton: false,
   });
@@ -165,7 +166,9 @@ test('V8.1.93 本地导入支持 AI 标签、WhatsApp 按钮、背景图 ID（�
   assert.equal(r2.bgId, '168094414044546');
   const post2 = store.read().posts.find(p => p.id === r2.ids[0]);
   assert.equal(post2.bgId, '168094414044546');
-  assert.equal(post2.publishMode, 'local_composite');
+  assert.equal(post2.publishMode, 'bg_text_image');
+  assert.equal(post2.mediaRepeatCount, 2);
+  assert.ok(post2.thumbMedia);
   assert.equal(post2.fbAiLabel, false);
   assert.equal(post2.whatsappButton, false);
 
