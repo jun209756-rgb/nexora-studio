@@ -7,6 +7,7 @@ import {
   DEFAULT_EMOJI_TABLE,
   parseEmojiPaste,
   parseCaptionLines,
+  parseCaptionEntries,
   generateFrontLoadedRoute,
   normalizeAutoEditConfig,
   formatOffsetLabel,
@@ -38,6 +39,7 @@ export function AutoEditRuleEditor({
   const [customVal, setCustomVal] = useState('4');
   const [customUnit, setCustomUnit] = useState('hour'); // 'min' | 'hour'
   const [captionInput, setCaptionInput] = useState('');
+  const [captionZh, setCaptionZh] = useState('');
   const [captionLabel, setCaptionLabel] = useState('');
   const [batchCaptionText, setBatchCaptionText] = useState('');
   const [emojiInput, setEmojiInput] = useState('');
@@ -152,14 +154,15 @@ export function AutoEditRuleEditor({
   }
 
   function addCaptionsToTable(rawSource = captionInput, clearBatch = false) {
-    const parsed = parseCaptionLines(rawSource);
+    const parsed = parseCaptionEntries(rawSource);
     if (!parsed.length) return;
     const existingSet = new Set((cfg.captionTable || []).map(x => x.text));
     const additions = parsed
-      .filter(txt => !existingSet.has(txt))
-      .map((txt, idx) => ({
+      .filter(entry => !existingSet.has(entry.text))
+      .map((entry, idx) => ({
         id: `cap_u_${Date.now()}_${idx}`,
-        text: txt,
+        text: entry.text,
+        zh: entry.zh || (!clearBatch ? captionZh.trim().slice(0, 2000) : ''),
         label: captionLabel.trim().slice(0, 32) || '随机文案',
         enabled: true,
       }));
@@ -167,8 +170,17 @@ export function AutoEditRuleEditor({
       patch({ captionTable: [...(cfg.captionTable || []), ...additions] });
     }
     if (clearBatch) setBatchCaptionText('');
-    else setCaptionInput('');
+    else {
+      setCaptionInput('');
+      setCaptionZh('');
+    }
     setCaptionLabel('');
+  }
+
+  function updateCaptionZh(id, zh) {
+    patch({
+      captionTable: (cfg.captionTable || []).map(row => row.id === id ? { ...row, zh: zh.slice(0, 2000) } : row),
+    });
   }
 
   function updateCaptionLabel(id, label) {
@@ -485,8 +497,20 @@ export function AutoEditRuleEditor({
                       )}
                     </div>
                     {!isEditingThis && <div className="ae-preview-caption">{st.nextCaption}</div>}
+                    {!isEditingThis && st.captionZh && (
+                      <div className="ae-preview-zh">
+                        <span>中文对照</span>
+                        <div>{st.captionZh}</div>
+                      </div>
+                    )}
                     {isEditingThis && (
                       <div className="ae-step-editor">
+                        {st.captionZh && (
+                          <div className="ae-preview-zh">
+                            <span>中文对照</span>
+                            <div>{st.captionZh}</div>
+                          </div>
+                        )}
                         <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
                           <small className="muted">执行时间：</small>
                           <input
@@ -632,7 +656,7 @@ export function AutoEditRuleEditor({
         </div>
       </div>
 
-      {/* 3. 文案池表格（文案 + 符号组合；如果原帖已有文案则保留正文仅追加符号） */}
+      {/* 3. 文案池表格（文案 + 符号组合；支持中文对照，不发到 FB，路线预览与手动改帖推荐里同步显示） */}
       <div className="ae-section">
         <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
           <strong>③ 随机改帖文案库（无正文抽文案+表情；已有正文保留正文只追加表情）</strong>
@@ -641,14 +665,21 @@ export function AutoEditRuleEditor({
 
         <div className="row wrap" style={{ gap: 8 }}>
           <input
-            style={{ flex: '1 1 260px' }}
+            style={{ flex: '1.2 1 220px' }}
             value={captionInput}
             onChange={e => setCaptionInput(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && captionInput.trim()) { e.preventDefault(); addCaptionsToTable(captionInput, false); } }}
-            placeholder="输入一条改帖文案（像表情一样一行一条添加，按回车快速添加）"
+            placeholder="输入一条改帖文案（外文/发布正文，按回车快速添加）"
           />
           <input
-            style={{ width: 140 }}
+            style={{ flex: '1 1 190px' }}
+            value={captionZh}
+            onChange={e => setCaptionZh(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && captionInput.trim()) { e.preventDefault(); addCaptionsToTable(captionInput, false); } }}
+            placeholder="中文对照（选填，不发到 FB，路线预览与手动推荐可见）"
+          />
+          <input
+            style={{ width: 120 }}
             value={captionLabel}
             onChange={e => setCaptionLabel(e.target.value)}
             placeholder="分类/备注（选填）"
@@ -659,14 +690,14 @@ export function AutoEditRuleEditor({
         </div>
 
         <details className="ae-route-custom">
-          <summary>需要一次粘贴多条文案？点这里批量导入（每行一条）</summary>
+          <summary>需要一次粘贴多条文案？点这里批量导入（每行一条，支持「外文 || 中文对照」或表格两列粘贴）</summary>
           <div className="row wrap" style={{ gap: 8, marginTop: 8, alignItems: 'flex-start' }}>
             <textarea
               rows={3}
               style={{ flex: '1 1 280px' }}
               value={batchCaptionText}
               onChange={e => setBatchCaptionText(e.target.value)}
-              placeholder={'每行一条备选文案，例如：\n愿今天的温暖与平安常伴你左右\n点击收藏这份好运，记得评论留言'}
+              placeholder={'每行一条备选文案，可选用 || 或表格 Tab 附带中文对照，例如：\nMay peace be with you today || 愿今日平安常伴你左右\nComment Amen if you agree || 认同请留言阿门'}
             />
             <Button variant="small primary" icon="plus" disabled={!batchCaptionText.trim()} onClick={() => addCaptionsToTable(batchCaptionText, true)}>
               批量导入文案
@@ -679,10 +710,11 @@ export function AutoEditRuleEditor({
             <table className="data-table ae-emoji-table">
               <thead>
                 <tr>
-                  <th>随机文案内容（可点击微调）</th>
-                  <th style={{ width: 130 }}>备注 / 标签</th>
-                  <th style={{ width: 90 }}>参与抽选</th>
-                  <th style={{ width: 68, textAlign: 'right' }}>移除</th>
+                  <th>随机文案内容（外文/发布用）</th>
+                  <th style={{ width: '32%' }}>中文对照（本地识别用，不发到 FB）</th>
+                  <th style={{ width: 112 }}>备注 / 标签</th>
+                  <th style={{ width: 86 }}>参与抽选</th>
+                  <th style={{ width: 62, textAlign: 'right' }}>移除</th>
                 </tr>
               </thead>
               <tbody>
@@ -693,6 +725,14 @@ export function AutoEditRuleEditor({
                         className="ae-inline-input"
                         value={row.text || ''}
                         onChange={e => updateCaptionText(row.id, e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ae-inline-input ae-zh-input"
+                        value={row.zh || ''}
+                        onChange={e => updateCaptionZh(row.id, e.target.value)}
+                        placeholder="点此输入中文对照…"
                       />
                     </td>
                     <td>

@@ -18,11 +18,11 @@ const {
   buildSmartRandomCaption,
 } = require('../src/main/auto-edit-rules.cjs');
 
-test('V8.1.84 版本号为 8.1.84', () => {
-  assert.equal(pkg.version, '8.1.84');
+test('V8.1.85 版本号为 8.1.85', () => {
+  assert.equal(pkg.version, '8.1.85');
 });
 
-test('V8.1.84 静默开关严格隔离：静默采集不影响改帖，静默改帖独立开关控制改帖无头且不影响发帖', async t => {
+test('V8.1.85 静默开关严格隔离：静默采集不影响改帖，静默改帖独立开关控制改帖无头且不影响发帖', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-v8182-silent-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = await openStore({ dataDir: dir });
@@ -136,7 +136,7 @@ test('V8.1.84 静默开关严格隔离：静默采集不影响改帖，静默改
   assert.equal(launches[1].headless, true, '开启独立静默改帖开关后，改帖应走无头静默不弹窗口');
 });
 
-test('V8.1.84 改帖总览增长汇总 + 自定义分钟/小时/天跨度 + 真随机文案与表情无规律', () => {
+test('V8.1.85 改帖总览增长汇总 + 自定义分钟/小时/天跨度 + 真随机文案与表情无规律', () => {
   // 1) summarizeRecordEditGrowth：首次改前 -> 当前最新净增长
   const rec = { id: 'r1', views: 15800, likes: 340, comments: 52, shares: 28, captured: '2026-12-31T22:30:00.000Z' };
   const edits = [
@@ -179,7 +179,7 @@ test('V8.1.84 改帖总览增长汇总 + 自定义分钟/小时/天跨度 + 真�
   assert.ok(outputs.size >= 8, `12 轮随机改帖应产生高度多样无规律结果，实际 ${outputs.size} 种`);
 });
 
-test('V8.1.84 界面精简校验：纯手输频率/推迟时长、跨度数字+单位、独立静默改帖开关与改帖总览页面', () => {
+test('V8.1.85 界面精简校验：纯手输频率/推迟时长、跨度数字+单位、独立静默改帖开关与改帖总览页面', () => {
   const insightsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'Insights.jsx'), 'utf8');
   assert.ok(!insightsSrc.includes('aria-label="自动采集频率"'), '自动采集频率应去掉冗余下拉，只保留单个手动输入框');
   assert.ok(insightsSrc.includes('aria-label="自动采集间隔（分钟）"'));

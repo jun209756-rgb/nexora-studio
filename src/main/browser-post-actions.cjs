@@ -105,10 +105,13 @@ async function findVisibleCommentBox(page) {
   }, { boxReSrc: COMMENT_BOX_RE.source }).catch(() => ({ found: false }));
 }
 
-async function clickVisibleButtonMatching(page, patternSources, { scopeSelector = '', excludeSelector = '', minY = 0 } = {}) {
-  return page.evaluate(({ patternSources, scopeSelector, excludeSelector, minY }) => {
+const SAVE_EDIT_EXCLUDE_RE = /保存帖子|收藏帖子|保存视频|保存链接|保存草稿|儲存貼文|儲存影片|save\s+(?:post|video|reel|link|draft)|bookmark/i;
+
+async function clickVisibleButtonMatching(page, patternSources, { scopeSelector = '', excludeSelector = '', minY = 0, excludeLabelReSrc = '' } = {}) {
+  return page.evaluate(({ patternSources, scopeSelector, excludeSelector, minY, excludeLabelReSrc }) => {
     /*CLICK_MATCHING_BTN*/
     const regexes = patternSources.map(s => new RegExp(s, 'i'));
+    const excludeLabelRe = excludeLabelReSrc ? new RegExp(excludeLabelReSrc, 'i') : null;
     const isVis = el => {
       if (!el) return false;
       const r = el.getBoundingClientRect();
@@ -133,6 +136,7 @@ async function clickVisibleButtonMatching(page, patternSources, { scopeSelector 
           if (excludeSelector && el.closest(excludeSelector)) continue;
           const txt = String(el.innerText || '').replace(/\s+/g, ' ').trim();
           const aria = String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          if (excludeLabelRe && (excludeLabelRe.test(txt) || excludeLabelRe.test(aria))) continue;
           const label = (re.test(aria) ? aria : re.test(txt) ? txt : '');
           if (!label || label.length > 100) continue;
           const isDisabled = el.disabled === true || el.getAttribute('aria-disabled') === 'true';
@@ -151,7 +155,7 @@ async function clickVisibleButtonMatching(page, patternSources, { scopeSelector 
       }
     }
     return disabledMatch ? { clicked: false, disabledMatch: true, text: disabledMatch.text, bx: disabledMatch.bx, by: disabledMatch.by } : { clicked: false };
-  }, { patternSources, scopeSelector, excludeSelector, minY }).catch(() => ({ clicked: false }));
+  }, { patternSources, scopeSelector, excludeSelector, minY, excludeLabelReSrc }).catch(() => ({ clicked: false }));
 }
 
 async function findPostedCommentAndMenu(page, snippet) {
@@ -520,7 +524,17 @@ async function locateEditDialogEditor(page) {
       if (!(await ed.isVisible().catch(() => false))) continue;
       const aria = String((await ed.getAttribute('aria-label').catch(() => '')) || '');
       if (/搜索|search|写评论|发表评论|write a comment|comment/i.test(aria)) continue;
-      return { dialog, editor: ed, inline: false, fullPageEdit: false, mbsEdit: isMbsComposerPage };
+      const taggedDialog = await dialog.evaluate?.(el => {
+        if (!el || typeof el.setAttribute !== 'function') return false;
+        try {
+          document.querySelectorAll('[data-nexora-edit-dialog="1"]').forEach(n => n.removeAttribute('data-nexora-edit-dialog'));
+          el.setAttribute('data-nexora-edit-dialog', '1');
+          return true;
+        } catch {
+          return false;
+        }
+      }).catch(() => false);
+      return { dialog, editor: ed, inline: false, fullPageEdit: false, mbsEdit: isMbsComposerPage, taggedDialog: Boolean(taggedDialog) };
     }
   }
   // 兜底：Facebook 新版「编辑 Reels」（/post/edit/）与 Meta Business Suite「编辑已发布的帖子」（/latest/composer/）
@@ -783,10 +797,32 @@ async function readEditorText(editor, placeholder = '') {
   return cleanEditorText(raw, placeholder);
 }
 
-// V8.1.80: 彻底清空编辑框（适配多行/表情/长文案改短文案场景）并以真实键盘优先写入，避免 Lexical fill() 不触发脏状态
+// V8.1.85: 毫秒级精准聚焦编辑框（优先通过 boundingBox 真实鼠标点入 + DOM focus，彻底避免 Facebook 占位符层拦截 editor.click() 卡 5 秒！）
+async function focusEditorForEdit(page, editor, sleep = defaultSleep) {
+  if (!editor) return;
+  try { await editor.scrollIntoViewIfNeeded?.({ timeout: 1500 }); } catch {}
+  let clicked = false;
+  if (typeof editor.boundingBox === 'function' && typeof page.mouse?.click === 'function') {
+    const box = await editor.boundingBox().catch(() => null);
+    if (box && box.width >= 12 && box.height >= 12) {
+      const tx = Math.round(box.x + Math.min(box.width * 0.5, 140));
+      const ty = Math.round(box.y + Math.min(box.height * 0.5, 36));
+      await page.mouse.click(tx, ty).catch(() => {});
+      clicked = true;
+    }
+  }
+  if (!clicked && typeof editor.click === 'function') {
+    await editor.click({ timeout: 2000, force: true }).catch(() => editor.click({ timeout: 1500 }).catch(() => {}));
+  }
+  if (typeof editor.evaluate === 'function') {
+    await editor.evaluate(el => { try { el?.focus?.(); } catch {} }).catch(() => {});
+  }
+  await sleep(140);
+}
+
+// V8.1.80 / V8.1.85: 彻底清空编辑框（适配多行/表情/长文案改短文案场景）并以真实键盘优先写入，避免 Lexical fill() 不触发脏状态
 async function clearEditorThoroughly(page, editor, placeholder = '', sleep = defaultSleep) {
-  await editor.click?.({ timeout: 5000 }).catch(() => {});
-  await sleep(180);
+  await focusEditorForEdit(page, editor, sleep);
   for (let round = 0; round < 3; round++) {
     if (page.keyboard?.press) {
       await page.keyboard.press('Control+a').catch(() => {});
@@ -845,22 +881,27 @@ async function replaceEditorCaption(page, editor, targetCaption, placeholder = '
   if (page.keyboard?.insertText) {
     await clearEditorThoroughly(page, editor, placeholder, sleep);
     await typeMultilineText(page, targetCaption, editor);
-    await sleep(420);
+    await sleep(380);
     if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) return true;
   }
 
-  // 路径 2：兜底使用 editor.fill（兼容 mock 或特殊输入控件）
+  // 路径 2：兜底使用 editor.fill，并立即补一次无损真实键击激活 Facebook Group Lexical 脏状态！
   if (typeof editor.fill === 'function') {
-    await editor.click?.({ timeout: 4000 }).catch(() => {});
-    await editor.fill(targetCaption, { timeout: 25000 }).catch(() => {});
-    await sleep(400);
-    if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) return true;
+    await focusEditorForEdit(page, editor, sleep);
+    await editor.fill(targetCaption, { timeout: 15000 }).catch(() => {});
+    await sleep(350);
+    if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) {
+      if (!isNativeTextarea) {
+        await nudgeEditorDirtyState(page, editor, targetCaption, placeholder, { captionsMatch, sleep, fullRetype: false });
+      }
+      return true;
+    }
   }
 
   // 路径 3：再次全选键盘输入兜底
   await clearEditorThoroughly(page, editor, placeholder, sleep);
   await typeMultilineText(page, targetCaption, editor);
-  await sleep(480);
+  await sleep(420);
   return captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch);
 }
 
@@ -1246,6 +1287,32 @@ async function editFacebookPostInBrowser({
         }
       }
 
+      // V8.1.85: 小组帖若菜单仅出现「收藏帖子 / 举报帖子 / 向小组管理员举报帖子」而没有「编辑帖子」，
+      // 往往是浏览器进入小组页时身份回退成了个人号（非发帖专页）。自动重新切换目标专页身份并重载一次重试！
+      if (
+        !editClick.clicked
+        && isGroupPost
+        && pageEntity
+        && typeof ensurePageIdentity === 'function'
+        && allSeenItems.some(it => /举报|檢舉|report|向小组管理员|向社團管理員/i.test(String(it || '')))
+      ) {
+        await step(task, page, `小组帖菜单未见编辑选项，正在重新核对专页「${pageEntity.name || pageEntity.id}」身份并重试…`);
+        const reSw = await ensurePageIdentity(page, context, pageEntity, task).catch(() => null);
+        if (reSw?.verified) {
+          await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+          await sleep(2200);
+          const retryMenu = await openPostActionMenu(page, { isReel: false, skipIndex: 0 });
+          if (retryMenu.clicked) {
+            await sleep(900);
+            const retryEdit = await clickEditInPostMenu(page);
+            if (retryEdit.clicked) {
+              editClick = retryEdit;
+              lastMenuClick = retryMenu;
+            }
+          }
+        }
+      }
+
       // 普通专页帖若菜单没看到「编辑帖子」，也再尝试一次「查看成效分析 -> ... -> 编辑帖子」
       if (!editClick.clicked && !isReel) {
         const insFallback = await tryOpenEditViaInsights();
@@ -1292,7 +1359,7 @@ async function editFacebookPostInBrowser({
     throw actionError('点击编辑选项后未能定位到正文输入框，请检查该帖是否支持在网页端编辑。');
   }
 
-  const { dialog, editor, inline, fullPageEdit } = found;
+  const { dialog, editor, inline, fullPageEdit, taggedDialog } = found;
   const edPlaceholder = String((await editor.getAttribute?.('aria-placeholder').catch(() => '')) || (await editor.getAttribute?.('placeholder').catch(() => '')) || '');
   const beforeText = await readEditorText(editor, edPlaceholder);
 
@@ -1313,23 +1380,32 @@ async function editFacebookPostInBrowser({
   }
 
   // 7. 点击「保存 / Save」并等待弹窗关闭或 /post/edit/ 页面跳转离开
-  // V8.1.80: 无论目标文案比原文更短、纯表情还是更长，只要「保存」按钮暂未激活（灰置），立刻用真实键击激活 Lexical 脏状态并重试点击。
+  // V8.1.85: 严格限定在已标记的编辑弹窗 [data-nexora-edit-dialog="1"] 内寻找保存按钮（排除「保存帖子/收藏」），
+  // 并辅以真实鼠标点击 + 弹窗真实关闭/审批确认检测 + 失败自动激活脏状态重试与 Muse 接管兜底！
   await step(task, page, '文案核对一致，正在点击保存…');
   let saveClick = { clicked: false };
-  const saveScope = dialog ? '[role="dialog"]' : '';
+  const primarySaveScope = taggedDialog ? '[data-nexora-edit-dialog="1"]' : (dialog ? '[role="dialog"]' : '');
   const savePattern = found.mbsEdit ? MBS_SAVE_EDIT_RE.source : SAVE_EDIT_RE.source;
+  const saveExclude = SAVE_EDIT_EXCLUDE_RE.source;
   const alreadyUnchanged = captionsMatchForEdit(beforeText, targetCaption, captionsMatch);
+
+  const clickSaveButtonOnce = async () => {
+    let hit = await clickVisibleButtonMatching(page, [savePattern], { scopeSelector: primarySaveScope, excludeLabelReSrc: saveExclude });
+    if (!hit.clicked && primarySaveScope && primarySaveScope !== '[role="dialog"]' && !hit.disabledMatch) {
+      hit = await clickVisibleButtonMatching(page, [savePattern], { scopeSelector: '[role="dialog"]', excludeLabelReSrc: saveExclude });
+    }
+    if (!hit.clicked && primarySaveScope && !hit.disabledMatch) {
+      hit = await clickVisibleButtonMatching(page, [savePattern], { excludeLabelReSrc: saveExclude });
+    }
+    if (!hit.clicked && !hit.disabledMatch) {
+      hit = await clickVisibleButtonMatching(page, [MBS_SAVE_EDIT_RE.source], { scopeSelector: primarySaveScope || undefined, excludeLabelReSrc: saveExclude });
+    }
+    return hit;
+  };
+
   for (let waitSave = 0; waitSave < 7; waitSave++) {
-    saveClick = await clickVisibleButtonMatching(page, [savePattern], { scopeSelector: saveScope });
+    saveClick = await clickSaveButtonOnce();
     if (saveClick.clicked) break;
-    if (saveScope && !saveClick.disabledMatch) {
-      saveClick = await clickVisibleButtonMatching(page, [savePattern]);
-      if (saveClick.clicked) break;
-    }
-    if (waitSave >= 3 && !saveClick.disabledMatch) {
-      saveClick = await clickVisibleButtonMatching(page, [MBS_SAVE_EDIT_RE.source]);
-      if (saveClick.clicked) break;
-    }
     if (!alreadyUnchanged) {
       if ((waitSave === 0 && saveClick.disabledMatch) || waitSave === 1) {
         await nudgeEditorDirtyState(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
@@ -1366,21 +1442,127 @@ async function editFacebookPostInBrowser({
   }
 
   if (dialog) {
+    // 检查真正的编辑弹窗是否已关闭（避免小组帖灯箱/通知弹窗/审核提示占着 [role="dialog"].nth(0) 造成假未关闭！）
+    const checkEditDialogState = async () => {
+      const stillVisible = await dialog.isVisible?.().catch(() => false);
+      if (!stillVisible) return { closed: true, reason: 'dialog-hidden' };
+      const domState = await page.evaluate(({ tagged, saveReSrc }) => {
+        /*CHECK_EDIT_DIALOG_STATE*/
+        const saveRe = new RegExp(saveReSrc, 'i');
+        const isVis = el => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 12 || r.height < 12) return false;
+          const st = getComputedStyle(el);
+          return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+        };
+        const targetDlg = tagged ? document.querySelector('[data-nexora-edit-dialog="1"]') : null;
+        if (tagged && (!targetDlg || !isVis(targetDlg))) {
+          return { closed: true, reason: 'tagged-dialog-gone' };
+        }
+        const scope = targetDlg || [...document.querySelectorAll('[role="dialog"]')].filter(isVis).pop() || null;
+        if (!scope) return { closed: true, reason: 'no-visible-dialog' };
+        const dlgText = String(scope.innerText || '').replace(/\s+/g, ' ').trim();
+        // 小组帖编辑提交后常见“等待管理员批准 / 已保存更改”确认弹窗
+        const pendingApprovalNotice = /等待管理员批准|等待管理員核准|待审核|pending approval|submitted for approval|changes saved|已保存更改|已儲存變更/i.test(dlgText);
+        const editors = [...scope.querySelectorAll('[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea')]
+          .filter(el => isVis(el) && !/搜索|search|写评论|发表评论|write a comment|comment/i.test(String(el.getAttribute('aria-label') || '')));
+        if (pendingApprovalNotice && !editors.length) {
+          return { closed: true, reason: 'approval-or-saved-notice', notice: dlgText.slice(0, 120) };
+        }
+        if (tagged && !editors.length) {
+          return { closed: true, reason: 'editor-gone-in-dialog' };
+        }
+        const saveBtns = [...scope.querySelectorAll('button, [role="button"], input[type="submit"]')].filter(b => {
+          if (!isVis(b)) return false;
+          const lbl = String(b.getAttribute('aria-label') || b.innerText || '').replace(/\s+/g, ' ').trim();
+          return saveRe.test(lbl);
+        });
+        const saveBtn = saveBtns[saveBtns.length - 1] || null;
+        const saveBtnDisabled = saveBtn ? (saveBtn.disabled === true || saveBtn.getAttribute('aria-disabled') === 'true') : null;
+        const saveRect = saveBtn ? saveBtn.getBoundingClientRect() : null;
+        const errorText = /(?:出错了|发生错误|无法保存|请稍后再试|未能保存|something went wrong|couldn't save|unable to edit|try again later|temporarily blocked)/i.test(dlgText)
+          ? dlgText.slice(0, 180)
+          : '';
+        return {
+          closed: false,
+          hasEditor: editors.length > 0,
+          hasSaveBtn: Boolean(saveBtn),
+          saveBtnDisabled,
+          saveBx: saveRect ? Math.round(saveRect.left + saveRect.width / 2) : 0,
+          saveBy: saveRect ? Math.round(saveRect.top + saveRect.height / 2) : 0,
+          errorText,
+        };
+      }, { tagged: Boolean(taggedDialog), saveReSrc: savePattern }).catch(() => null);
+      if (domState && typeof domState === 'object') return domState;
+      return { closed: false, hasEditor: true, hasSaveBtn: true };
+    };
+
     let closed = false;
-    for (let i = 0; i < 25; i++) {
+    let lastState = null;
+
+    // 阶段 1：快速观察 4.2 秒（多数正常改帖 1~3 秒就关闭）
+    for (let i = 0; i < 7; i++) {
       await sleep(600);
-      const stillOpen = await dialog.isVisible?.().catch(() => false);
-      if (!stillOpen) { closed = true; break; }
+      lastState = await checkEditDialogState();
+      if (lastState?.closed) { closed = true; break; }
     }
-    if (!closed && page.mouse?.click && saveClick.bx > 0) {
-      await page.mouse.click(saveClick.bx, saveClick.by).catch(() => {});
+
+    // 阶段 2：若编辑框仍开着，先用实时坐标真实鼠标点一次「保存」（解决 Facebook Group 弹窗忽略纯 DOM el.click() 的问题！）
+    if (!closed && page.mouse?.click) {
+      const rx = lastState?.saveBx > 0 ? lastState.saveBx : (saveClick.bx || 0);
+      const ry = lastState?.saveBy > 0 ? lastState.saveBy : (saveClick.by || 0);
+      if (rx > 0 && ry > 0) {
+        await page.mouse.move?.(rx, ry).catch(() => {});
+        await sleep(90);
+        await page.mouse.click(rx, ry).catch(() => {});
+      }
       for (let i = 0; i < 10; i++) {
         await sleep(600);
-        if (!(await dialog.isVisible?.().catch(() => false))) { closed = true; break; }
+        lastState = await checkEditDialogState();
+        if (lastState?.closed) { closed = true; break; }
       }
     }
+
+    // 阶段 3：若仍未关闭且无 Facebook 明确报错，主动刷新一次 Lexical 脏状态 + 重新定位点击保存（解决 fill() 兜底导致小组保存无响应！）
+    if (!closed && !lastState?.errorText) {
+      await step(task, page, '保存后编辑框仍在，正在激活输入框状态并重试点击保存…');
+      await nudgeEditorDirtyState(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
+      const retrySave = await clickSaveButtonOnce();
+      const rx = retrySave?.bx > 0 ? retrySave.bx : (lastState?.saveBx || 0);
+      const ry = retrySave?.by > 0 ? retrySave.by : (lastState?.saveBy || 0);
+      if (page.mouse?.click && rx > 0 && ry > 0) {
+        await page.mouse.click(rx, ry).catch(() => {});
+      }
+      for (let i = 0; i < 10; i++) {
+        await sleep(600);
+        lastState = await checkEditDialogState();
+        if (lastState?.closed) { closed = true; break; }
+      }
+    }
+
+    // 阶段 4：若仍未关闭且启用了 Muse AI，直接交给 Muse 看当前编辑弹窗完成点击保存或确认提示框！
     if (!closed) {
-      throw actionError('点击「保存」后编辑弹窗未关闭，未能确认改帖是否保存成功，请检查原帖。');
+      const museSaveRes = await tryMuseAutonomousEdit('save-dialog-not-closed');
+      if (museSaveRes) return museSaveRes;
+    }
+
+    // 若确认框（如「待审核」）出现，顺手关闭确认提示
+    if (closed && lastState?.reason === 'approval-or-saved-notice') {
+      await clickVisibleButtonMatching(page, [/^(?:确定|確定|好的|完成|关闭|關閉|ok|done|close|got it)$/i.source], { scopeSelector: '[role="dialog"]' }).catch(() => {});
+    }
+
+    if (!closed) {
+      const extraHint = lastState?.errorText ? `（页面提示：${lastState.errorText.slice(0, 90)}）` : '';
+      logger?.warn?.('改帖保存后编辑弹窗未关闭诊断', JSON.stringify({
+        link,
+        isGroupPost,
+        taggedDialog: Boolean(taggedDialog),
+        saveBtnDisabled: lastState?.saveBtnDisabled,
+        hasEditor: lastState?.hasEditor,
+        errorText: lastState?.errorText || '',
+      }));
+      throw actionError(`点击「保存」后编辑弹窗未关闭，未能确认改帖是否保存成功，请检查原帖。${extraHint}`);
     }
   } else if (fullPageEdit) {
     // 整页 /post/edit/：等待跳转离开编辑页或保存按钮消失

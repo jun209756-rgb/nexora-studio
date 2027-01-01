@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useMuse, Modal, Button, Badge, Field, Note, Avatar, DateTimePicker, Icon, number } from './ui.jsx';
 import { displayDateTime } from './time.mjs';
 import { EDIT_STATUS_LABELS, computeEditMetricsDelta, formatDeltaSigned } from './post-edits.mjs';
-import { normalizeAutoEditConfig, formatOffsetLabel } from './auto-edit-rules.mjs';
+import { normalizeAutoEditConfig, formatOffsetLabel, generateManualEditRecommendations } from './auto-edit-rules.mjs';
 import { AutoEditRuleEditor } from './AutoEditPanel.jsx';
 
 const EDIT_STATUS_TONE = {
@@ -118,9 +118,35 @@ export function PostEditModal({ records = [], initialTab = 'manual', onClose }) 
   const [countdownMinutes, setCountdownMinutes] = useState(null);
   const [accountId, setAccountId] = useState('');
   const [autoDraft, setAutoDraft] = useState(() => normalizeAutoEditConfig(state.autoEditConfig));
+  const [recSeed, setRecSeed] = useState(0);
   const [baseTimeMode, setBaseTimeMode] = useState('now'); // 'now' | 'publish'
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const manualRecs = useMemo(() => {
+    void recSeed;
+    return generateManualEditRecommendations({
+      rule: autoDraft,
+      currentCaption: single ? currentCaptionOf(single) : '',
+      count: 4,
+    });
+  }, [autoDraft, single, recSeed]);
+
+  async function copyRecText(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    try {
+      await perform('clipboard:copy', { text: clean });
+      notify('已复制推荐改帖组合，可直接粘贴使用。');
+    } catch {
+      try {
+        await navigator.clipboard.writeText(clean);
+        notify('已复制推荐改帖组合，可直接粘贴使用。');
+      } catch {
+        notify('复制失败，请手动选中复制。', 'error');
+      }
+    }
+  }
 
   const uniquePageIds = useMemo(() => [...new Set(list.map(r => String(r.page || '')).filter(Boolean))], [list]);
   const selectableAccounts = useMemo(() => {
@@ -300,6 +326,46 @@ export function PostEditModal({ records = [], initialTab = 'manual', onClose }) 
                 {newCaption && <Button variant="small ghost" onClick={() => setNewCaption('')}>清空内容</Button>}
               </div>
             </Field>
+
+            <div className="pe-rec-box">
+              <div className="pe-rec-head">
+                <strong style={{ fontSize: 13 }}>✨ 随机改帖推荐组合</strong>
+                <small className="muted">点「一键填入」直接替换上方内容，或点「复制」直接使用（自动从你的文案库与表情池组合）</small>
+                <span className="spacer" />
+                <Button variant="small" icon="spark" onClick={() => setRecSeed(s => s + 1)}>
+                  🎲 换一批推荐
+                </Button>
+              </div>
+              <div className="pe-rec-grid">
+                {manualRecs.map(rec => (
+                  <div key={rec.id} className="pe-rec-card">
+                    <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                      <Badge tone={rec.sourceCaption ? 'purple' : 'blue'}>{rec.tag}</Badge>
+                      <span className="spacer" />
+                      <Button
+                        variant="small primary"
+                        onClick={() => {
+                          setNewCaption(rec.caption);
+                          notify('已填入推荐改帖组合');
+                        }}
+                      >
+                        一键填入
+                      </Button>
+                      <Button variant="small" icon="copy" onClick={() => copyRecText(rec.caption)}>
+                        复制
+                      </Button>
+                    </div>
+                    <div className="pe-rec-text">{rec.caption}</div>
+                    {rec.zh && (
+                      <div className="pe-rec-zh">
+                        <span>中文对照</span>
+                        <div>{rec.zh}</div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
 
             <div className="pe-timing-box">
               <strong>改帖时机</strong>

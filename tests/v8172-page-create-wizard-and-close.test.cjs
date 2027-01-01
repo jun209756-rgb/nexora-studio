@@ -13,11 +13,11 @@ const { isWizardStep2Surface, createFacebookPageInBrowser } = require('../src/ma
 const { createBrowserService } = require('../src/main/browser.cjs');
 const { SELECTORS } = require('../src/main/browser-selectors.cjs');
 
-test('V8.1.84 version bumped', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '8.1.84');
+test('V8.1.85 version bumped', () => {
+  assert.equal(JSON.parse(read('package.json')).version, '8.1.85');
 });
 
-test('V8.1.84 recognizes Facebook "选择公共主页类型 / 你的公共主页已创建 / 下一页" wizard step (and never false-positives on Step 1)', () => {
+test('V8.1.85 recognizes Facebook "选择公共主页类型 / 你的公共主页已创建 / 下一页" wizard step (and never false-positives on Step 1)', () => {
   assert.equal(isWizardStep2Surface({
     url: 'https://www.facebook.com/pages/creation/',
     bodyText: '公共主页 > 把 WhatsApp 绑定到你的公共主页 > 选择公共主页类型\n选择公共主页类型\n🎉 你的公共主页已创建！请选择公共主页类型\n商企\n创作者\n下一页',
@@ -44,7 +44,7 @@ test('V8.1.84 recognizes Facebook "选择公共主页类型 / 你的公共主页
   }), true);
 });
 
-test('V8.1.84 createFacebookPageInBrowser advances through "选择公共主页类型 (下一页)" with mouse-click fallback and skips WhatsApp to finish cleanly', async () => {
+test('V8.1.85 createFacebookPageInBrowser advances through "选择公共主页类型 (下一页)" with mouse-click fallback and skips WhatsApp to finish cleanly', async () => {
   const personalId = '10000000000099';
   let currentUrl = 'https://www.facebook.com/';
   let stage = 'form'; // form -> page-type -> whatsapp -> done
@@ -189,7 +189,7 @@ async function runCreateTask(t, outcome) {
   return { task, fake, logs };
 }
 
-test('V8.1.84 create-page automatically closes the browser on success AND on rate-limit, while keeping it open for manual verification', async t => {
+test('V8.1.85 create-page automatically closes the browser on success AND on rate-limit, while keeping it open for manual verification', async t => {
   const okRun = await runCreateTask(t, 'adopt-existing');
   assert.equal(okRun.task.status, 'succeeded');
   assert.equal(okRun.task.pageCreateResult.pageId, '61588811122299');

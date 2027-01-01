@@ -151,11 +151,27 @@ function extractBalancedJsonObjects(rawText) {
   return found;
 }
 
-function pickReplyJsonFromText(rawText, excludeSet = null) {
+const TEMPLATE_REASON_RE = /^(?:中文原因|中文简述|中文说明|简述原因|一句话说明|具体实际障碍|原因|说明|<[^>]{1,32}>)$/;
+
+function isTemplateEchoJson(parsed) {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const reason = String(parsed.reason || '').trim();
+  if (reason && TEMPLATE_REASON_RE.test(reason)) return true;
+  if (parsed.action === 'click' || parsed.action === 'type') {
+    const mid = parsed.markId ?? parsed.mark_id ?? parsed.id;
+    const hasMark = Number.isInteger(Number(mid)) && Number(mid) >= 1;
+    const hasBox = Array.isArray(parsed.box) && parsed.box.length === 4;
+    if (!hasMark && !hasBox) return true;
+  }
+  return false;
+}
+
+function pickReplyJsonFromText(rawText, excludeSet = null, { ignoreTemplates = true } = {}) {
   const objs = extractBalancedJsonObjects(rawText);
   for (let i = objs.length - 1; i >= 0; i--) {
     const { text, parsed } = objs[i];
     if (excludeSet && excludeSet.has(text)) continue;
+    if (ignoreTemplates && isTemplateEchoJson(parsed)) continue;
     if (
       Object.hasOwn(parsed, 'action')
       || Object.hasOwn(parsed, 'found')
@@ -1095,23 +1111,32 @@ function createMusePoolService({
       );
     }
 
-    // 5. 全 DOM 无关的高速回复监听（每 350ms 扫描 body.innerText 尾标后文本 + 广谱气泡节点；UI JSON 限时 24 秒，秒出即返！）
-    const waitMs = Math.max(10000, Number(timeoutMs) || (expectJson ? 24000 : 95000));
-    const deadline = Date.now() + waitMs;
+    // 5. 全 DOM 无关的高速回复监听（V8.1.85 彻底根除提示词回显：只接受严格位于 [T:xxxxxx] 尾标之后的 DOM 节点，并排除自身提示词里的全部 JSON 与行文本）
+    const waitMs = Math.max(10000, Number(timeoutMs) || (expectJson ? 28000 : 95000));
+    const maxGraceMs = expectJson ? 10000 : 15000;
+    const baseDeadline = Date.now() + waitMs;
+    const hardDeadline = baseDeadline + maxGraceMs;
     const promptHead = String(sanitizedPrompt || '').slice(0, 60);
+    const promptJsonSet = new Set(extractBalancedJsonObjects(wirePrompt).map(x => x.text));
+    const excludeJsonSet = new Set([...beforeJsonSet, ...promptJsonSet]);
+    const promptLineSet = new Set(
+      wirePrompt.split('\n').map(l => l.trim()).filter(l => l.length >= 6)
+    );
     let lastReply = '';
     let stableTicks = 0;
-    let lastDiag = { streaming: false, afterLen: 0, tail: '' };
+    let lastDiag = { streaming: false, afterLen: 0, tail: '', foundTurnNode: false };
 
-    while (Date.now() < deadline) {
+    while (Date.now() < hardDeadline) {
+      if (Date.now() >= baseDeadline && !lastDiag.streaming) break;
       await new Promise(r => setTimeout(r, 350));
       const snap = await wc.executeJavaScript(`(({ expectJson, promptHead, turnTag }) => {
         const list = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"]')]
           .map(el => ({ el, r: el.getBoundingClientRect(), ph: String(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '') }))
           .filter(({ r, ph }) => r.width >= 80 && r.height >= 18 && !/email|phone|password|手机号|邮箱|密码|搜索|search/i.test(ph));
         list.sort((a, b) => (b.r.bottom + b.r.width * 0.25) - (a.r.bottom + a.r.width * 0.25));
-        const compText = list[0]?.el
-          ? String(list[0].el.tagName === 'TEXTAREA' || list[0].el.tagName === 'INPUT' ? list[0].el.value : (list[0].el.innerText || list[0].el.textContent || '')).trim()
+        const composerEl = list[0]?.el || null;
+        const compText = composerEl
+          ? String(composerEl.tagName === 'TEXTAREA' || composerEl.tagName === 'INPUT' ? composerEl.value : (composerEl.innerText || composerEl.textContent || '')).trim()
           : '';
         const body = String(document.body?.innerText || '');
         const rateLimited = /too many requests|rate limit|try again later|请求过于频繁|额度已用完|稍后再试/i.test(body.slice(-900));
@@ -1120,7 +1145,20 @@ function createMusePoolService({
           return /stop\s*(?:generating|response)?|停止生成|停止回复/i.test(lbl);
         });
 
-        // 通道 A：直接从本轮唯一尾标 [T:xxxxxx] 之后截取整页可见文字（不依赖任何 <main>/<article> 标签！）
+        // 定位我方最后一次提问气泡里的唯一尾标 [T:xxxxxx] DOM 节点，绝不扫描它之前或内部（避免读到我方提示词段落！）
+        let turnNode = null;
+        const allCandidates = [...document.querySelectorAll('p, div, span, pre, code, li, article, [dir="auto"], [data-testid*="message"]')];
+        for (let i = allCandidates.length - 1; i >= 0; i--) {
+          const el = allCandidates[i];
+          if (composerEl && (el === composerEl || composerEl.contains(el) || el.contains(composerEl))) continue;
+          const t = String(el.textContent || '');
+          if (t.includes(turnTag) && t.length <= 16000) {
+            turnNode = el;
+            break;
+          }
+        }
+
+        // 通道 A：直接从本轮唯一尾标 [T:xxxxxx] 之后截取整页可见文字（100% 跳过我方整条提问气泡！）
         let afterMarker = '';
         const idx = body.lastIndexOf(turnTag);
         if (idx >= 0) {
@@ -1128,18 +1166,27 @@ function createMusePoolService({
           if (compText && afterMarker.endsWith(compText)) {
             afterMarker = afterMarker.slice(0, afterMarker.length - compText.length).trim();
           }
-          // 清理底部常见免责提示或空输入框占位词
           afterMarker = afterMarker.replace(/(?:Muse\s*(?:可能会出错|can make mistakes|AI)|Ask anything|输入消息|发送消息|按 Enter 发送)[\s\S]{0,80}$/i, '').trim();
         }
 
-        // 通道 B：广谱文本节点增量扫描（覆盖 div[dir="auto"] / p / pre / code / [role="log"] / [data-testid*="message"]）
+        // 通道 B：仅采集在 DOM 文档顺序上严格位于 turnNode 之后的新回复气泡节点（绝不回头扫我方提示词 <p>！）
         const maxLen = expectJson ? 6000 : 30000;
-        const nodes = [...document.querySelectorAll('article, [data-testid*="message"], [role="listitem"], [role="log"] *, [dir="auto"], pre, code, p, main *')]
-          .map(el => String(el.innerText || '').trim())
-          .filter(t => t.length >= 6 && t.length <= maxLen && !t.includes(turnTag) && !t.includes('【严格隔离') && (!promptHead || !t.startsWith(promptHead)))
-          .slice(-24);
+        const nodes = [];
+        for (const el of allCandidates) {
+          if (composerEl && (el === composerEl || composerEl.contains(el) || el.contains(composerEl))) continue;
+          if (turnNode) {
+            if (el === turnNode || turnNode.contains(el) || el.contains(turnNode)) continue;
+            const pos = turnNode.compareDocumentPosition(el);
+            if (!(pos & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+          }
+          const t = String(el.innerText || '').trim();
+          if (t.length < 6 || t.length > maxLen) continue;
+          if (compText && t === compText) continue;
+          if (t.includes(turnTag) || t.includes('【严格隔离') || (promptHead && t.startsWith(promptHead))) continue;
+          nodes.push(t);
+        }
 
-        return { rateLimited, streaming, afterMarker: afterMarker.slice(0, maxLen), nodes };
+        return { rateLimited, streaming, foundTurnNode: Boolean(turnNode), afterMarker: afterMarker.slice(0, maxLen), nodes: nodes.slice(-24) };
       })(${JSON.stringify({ expectJson: Boolean(expectJson), promptHead, turnTag })})`, true).catch(() => null);
 
       if (!snap) continue;
@@ -1148,26 +1195,27 @@ function createMusePoolService({
       }
 
       const afterText = String(snap.afterMarker || '').trim();
-      const freshNodes = (snap.nodes || []).filter(t => !beforeSet.has(t));
+      const freshNodes = (snap.nodes || []).filter(t => !beforeSet.has(t) && !promptLineSet.has(t) && !wirePrompt.includes(t));
       lastDiag = {
         streaming: Boolean(snap.streaming),
+        foundTurnNode: Boolean(snap.foundTurnNode),
         afterLen: afterText.length,
         tail: (afterText || freshNodes[freshNodes.length - 1] || '').replace(/\s+/g, ' ').slice(-110),
       };
 
       if (expectJson) {
-        const hitA = afterText ? pickReplyJsonFromText(afterText, beforeJsonSet) : '';
+        const hitA = afterText ? pickReplyJsonFromText(afterText, excludeJsonSet) : '';
         if (hitA) return hitA;
         for (let i = freshNodes.length - 1; i >= 0; i--) {
-          const hitB = pickReplyJsonFromText(freshNodes[i], beforeJsonSet);
+          const hitB = pickReplyJsonFromText(freshNodes[i], excludeJsonSet);
           if (hitB) return hitB;
         }
         // 若非 JSON 纯文本稳定输出（如 Muse 解释拒绝），不继续傻等到超时
         const nonJsonCand = afterText || freshNodes[freshNodes.length - 1] || '';
         if (nonJsonCand && nonJsonCand === lastReply && !snap.streaming) {
           stableTicks++;
-          if (stableTicks >= 4) {
-            const looseJson = pickReplyJsonFromText(nonJsonCand, null);
+          if (stableTicks >= 5) {
+            const looseJson = pickReplyJsonFromText(nonJsonCand, promptJsonSet);
             if (looseJson) return looseJson;
           }
         } else {
@@ -1189,7 +1237,7 @@ function createMusePoolService({
     }
 
     if (!expectJson && lastReply.length >= 50) return lastReply;
-    const diagStr = `submitted=true input=${inputMethod}(${insertedLen}) btn=${btnInfo?.label || 'enter'} streaming=${lastDiag.streaming} afterLen=${lastDiag.afterLen}${lastDiag.tail ? ` tail="${lastDiag.tail}"` : ''}`;
+    const diagStr = `submitted=true input=${inputMethod}(${insertedLen}) btn=${btnInfo?.label || 'enter'} turnNode=${lastDiag.foundTurnNode} streaming=${lastDiag.streaming} afterLen=${lastDiag.afterLen}${lastDiag.tail ? ` tail="${lastDiag.tail}"` : ''}`;
     throw Object.assign(new Error(`等待 Muse 网页回复超时（${Math.round(waitMs / 1000)} 秒）。`), { code: 'timeout', diagnostic: diagStr });
   }
 
@@ -1383,7 +1431,8 @@ function createMusePoolService({
       return { ok: false, needsLogin: true, message: msg, pool: getSnapshot() };
     }
     try {
-      const reply = await askViaWindow(acc, sanitizePromptForMuse('连通性健康检查：请只输出纯 JSON {"ok":true}'), { timeoutMs: 24000 });
+      const nonce = crypto.randomBytes(2).toString('hex');
+      const reply = await askViaWindow(acc, sanitizePromptForMuse(`连通性健康检查：请回复一个标准 JSON 对象，字段 ok 设为 true、字段 pong 设为 "${nonce}"，不要输出其他文字。`), { timeoutMs: 26000 });
       const latencyMs = Math.max(1, clock() - startedAt);
       updatePool('Muse 账号测试通过', p => {
         const idx = p.accounts.findIndex(a => a.id === id);
@@ -1491,6 +1540,7 @@ module.exports = {
   validateProxyUrl,
   sanitizePromptForMuse,
   extractBalancedJsonObjects,
+  isTemplateEchoJson,
   pickReplyJsonFromText,
   normalizeMuseCallLog,
   normalizeMuseAccount,

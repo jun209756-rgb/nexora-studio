@@ -113,32 +113,51 @@ function normalizeCaptionRow(row, index = 0) {
   if (typeof row === 'string') {
     const text = row.replace(/\r\n/g, '\n').trim().slice(0, 2000);
     if (!text) return null;
-    return { id: `cap_${index + 1}`, text, label: '', enabled: true };
+    return { id: `cap_${index + 1}`, text, zh: '', label: '', enabled: true };
   }
   if (!row || typeof row !== 'object') return null;
   const text = String(row.text ?? row.caption ?? '').replace(/\r\n/g, '\n').trim().slice(0, 2000);
   if (!text) return null;
+  const zh = String(row.zh ?? row.translation ?? row.cn ?? '').replace(/\r\n/g, '\n').trim().slice(0, 2000);
   return {
     id: String(row.id || `cap_${index + 1}`).trim().slice(0, 64),
     text,
+    zh,
     label: String(row.label || '').trim().slice(0, 40),
     enabled: row.enabled !== false,
   };
 }
 
-// 批量解析用户粘贴的多条改帖文案（每行一条，自动去重）
-function parseCaptionLines(input) {
+// 批量解析用户粘贴的多条改帖文案（每行一条，支持「外文 || 中文对照」或 Tab 两列粘贴，自动去重）
+function parseCaptionEntries(input) {
   const raw = String(input || '').replace(/\r\n/g, '\n');
   if (!raw.trim()) return [];
   const seen = new Set();
   const out = [];
   for (const line of raw.split('\n')) {
-    const t = line.trim();
-    if (!t || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t.slice(0, 2000));
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let text = trimmed;
+    let zh = '';
+    if (trimmed.includes('||')) {
+      const idx = trimmed.indexOf('||');
+      text = trimmed.slice(0, idx).trim();
+      zh = trimmed.slice(idx + 2).trim();
+    } else if (trimmed.includes('\t')) {
+      const idx = trimmed.indexOf('\t');
+      text = trimmed.slice(0, idx).trim();
+      zh = trimmed.slice(idx + 1).trim();
+    }
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push({ text: text.slice(0, 2000), zh: zh.slice(0, 2000) });
   }
   return out;
+}
+
+// 批量解析用户粘贴的多条改帖文案（每行一条，自动去重；兼容纯字符串调用）
+function parseCaptionLines(input) {
+  return parseCaptionEntries(input).map(item => item.text);
 }
 
 // 先密后疏（指数衰减）随机改帖路线生成器：
@@ -683,6 +702,22 @@ function hasSubstantiveText(text, poolEmojis = []) {
   return /[\p{L}\p{N}]/u.test(rest);
 }
 
+function lookupCaptionZh(captionTable, text, poolEmojis = []) {
+  const rows = Array.isArray(captionTable) ? captionTable : [];
+  if (!rows.length) return '';
+  const clean = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return '';
+  const { core } = extractTrailingPoolEmojis(clean, '', poolEmojis);
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const rt = String(row.text || '').replace(/\r\n/g, '\n').trim();
+    const zh = String(row.zh || '').trim();
+    if (!rt || !zh) continue;
+    if (rt === clean || (core && rt === core) || clean.startsWith(rt)) return zh;
+  }
+  return '';
+}
+
 // 组合「文案表 + 表情表」随机改帖：
 // 1) 如果原帖已经自带正文文案（且不是从文案表抽出来的），严格保留原正文，仅追加/加减 3–5 个表情符号！
 // 2) 如果原帖无正文（如空白文案 Reels/视频）或正文来自文案表，且文案表不为空：
@@ -701,9 +736,11 @@ function buildSmartRandomCaption({
     .filter(x => x && x.enabled !== false && String(x.emoji || '').trim())
     .map(x => String(x.emoji).trim());
   const pool = enabledPool.length ? enabledPool : DEFAULT_EMOJI_TABLE.map(x => x.emoji);
-  const enabledCaptions = (Array.isArray(captionTable) ? captionTable : [])
+  const enabledCaptionRows = (Array.isArray(captionTable) ? captionTable : [])
     .filter(x => x && x.enabled !== false && String(x.text || '').trim())
-    .map(x => String(x.text).trim());
+    .map(x => ({ text: String(x.text).trim(), zh: String(x.zh || '').trim(), label: String(x.label || '').trim() }));
+  const enabledCaptions = enabledCaptionRows.map(x => x.text);
+  const captionZhMap = new Map(enabledCaptionRows.map(x => [x.text, x.zh]));
 
   const cleanBase = String(baseCaption || '').replace(/\r\n/g, '\n').trim();
   const cleanCur = String(currentCaption || '').replace(/\r\n/g, '\n').trim();
@@ -718,10 +755,12 @@ function buildSmartRandomCaption({
   // 规则核心：如果已经是文案了 -> 保留原正文，仅追加/加减 3-5 个表情符号！
   if (captionStrategy === 'emoji_only' || !enabledCaptions.length || alreadyHasOwnCaption) {
     const adj = buildEmojiAdjustedCaption({ baseCaption: cleanBase, currentCaption: cleanCur, emojiTable, minCount, maxCount, rng });
+    const matchedZh = lookupCaptionZh(captionTable, curCore || baseCore, pool);
     return {
       ...adj,
       action: 'emoji_adjust',
       usedCaptionFromPool: false,
+      chosenCaptionZh: matchedZh,
       summary: alreadyHasOwnCaption ? `已有正文，保留原内容并${adj.summary}` : adj.summary,
     };
   }
@@ -739,6 +778,8 @@ function buildSmartRandomCaption({
       ...adj,
       action: 'emoji_adjust',
       usedCaptionFromPool: false,
+      chosenCaption: curCore,
+      chosenCaptionZh: captionZhMap.get(curCore) || lookupCaptionZh(captionTable, curCore, pool),
       summary: `随机保留当前文案并${adj.summary}`,
     };
   }
@@ -746,6 +787,7 @@ function buildSmartRandomCaption({
   const otherCaptions = enabledCaptions.filter(c => c !== curCore);
   const shuffledCaptions = fisherYatesShuffle(otherCaptions.length ? otherCaptions : enabledCaptions, r);
   const chosenCaption = shuffledCaptions[0];
+  const chosenCaptionZh = captionZhMap.get(chosenCaption) || '';
   const emojis = pickRandomDistinct(pool, emojiCount, new Set(), r);
   const tailStr = formatRandomEmojiTail(emojis, r);
   const joiner = chosenCaption.includes('\n') || r() < 0.3 ? '\n' : ' ';
@@ -761,8 +803,94 @@ function buildSmartRandomCaption({
     activeEmojis: emojis,
     usedCaptionFromPool: true,
     chosenCaption,
+    chosenCaptionZh,
     summary: `随机文案 + ${emojis.length} 个随机表情（${emojis.join('')}）`,
   };
+}
+
+// V8.1.85: 为「手动改帖」弹窗生成可直接一键填入/复制的随机改帖推荐组合（附中文对照）
+function generateManualEditRecommendations({
+  rule = {},
+  currentCaption = '',
+  count = 4,
+  rng = Math.random,
+} = {}) {
+  const cfg = normalizeAutoEditConfig(rule);
+  const r = resolveRng(rng);
+  const total = Math.max(1, Math.min(8, Math.round(Number(count) || 4)));
+  const enabledPool = (cfg.emojiTable || DEFAULT_EMOJI_TABLE)
+    .filter(x => x && x.enabled !== false && String(x.emoji || '').trim())
+    .map(x => String(x.emoji).trim());
+  const pool = enabledPool.length ? enabledPool : DEFAULT_EMOJI_TABLE.map(x => x.emoji);
+  const enabledCaptions = (cfg.captionTable || [])
+    .filter(x => x && x.enabled !== false && String(x.text || '').trim())
+    .map(x => ({ text: String(x.text).trim(), zh: String(x.zh || '').trim(), label: String(x.label || '').trim() }));
+
+  const lo = Math.max(1, Math.min(15, cfg.emojiMinCount || 3));
+  const hi = Math.max(lo, Math.min(15, cfg.emojiMaxCount || 5));
+  const pickEmojiCount = () => lo + Math.floor(Math.max(0, Math.min(0.999999, r())) * (hi - lo + 1));
+
+  const recs = [];
+  const seen = new Set();
+  const pushRec = (rec) => {
+    const cap = String(rec.caption || '').trim();
+    if (!cap || seen.has(cap)) return false;
+    seen.add(cap);
+    recs.push({ id: `rec_${recs.length + 1}`, ...rec, caption: cap });
+    return true;
+  };
+
+  const cleanCur = String(currentCaption || '').replace(/\r\n/g, '\n').trim();
+  const { core: curCore } = extractTrailingPoolEmojis(cleanCur, '', pool);
+  const hasOwn = hasSubstantiveText(curCore, pool);
+
+  // 1) 若原帖已有正文，先给 1 组「保留原正文 + 随机表情」方便直接微调
+  if (hasOwn && recs.length < total) {
+    const emojis = pickRandomDistinct(pool, pickEmojiCount(), new Set(), r);
+    const tailStr = formatRandomEmojiTail(emojis, r);
+    const joiner = curCore.includes('\n') ? '\n' : ' ';
+    pushRec({
+      tag: '原文 + 表情',
+      caption: `${curCore}${joiner}${tailStr}`,
+      zh: lookupCaptionZh(cfg.captionTable, curCore, pool),
+      emojis,
+      sourceCaption: curCore,
+    });
+  }
+
+  // 2) 从文案库真随机抽取不同文案 + 随机表情组合（附带中文对照）
+  const shuffledCaps = fisherYatesShuffle(enabledCaptions, r);
+  const capQuota = Math.max(0, total - recs.length - 1);
+  for (let i = 0; i < shuffledCaps.length && recs.length < (hasOwn ? 1 : 0) + capQuota; i++) {
+    const item = shuffledCaps[i];
+    const emojis = pickRandomDistinct(pool, pickEmojiCount(), new Set(), r);
+    const tailStr = formatRandomEmojiTail(emojis, r);
+    const joiner = item.text.includes('\n') || r() < 0.25 ? '\n' : ' ';
+    pushRec({
+      tag: item.label ? `文案+表情 · ${item.label}` : '文案 + 表情',
+      caption: `${item.text}${joiner}${tailStr}`,
+      zh: item.zh || '',
+      emojis,
+      sourceCaption: item.text,
+    });
+  }
+
+  // 3) 若还有名额且文案库还有未用条目，留 1 个名额给纯表情，其余补文案+表情或纯表情
+  let guard = 0;
+  while (recs.length < total && guard < 20) {
+    guard++;
+    const emojis = pickRandomDistinct(pool, pickEmojiCount(), new Set(), r);
+    const tailStr = formatRandomEmojiTail(emojis, r);
+    pushRec({
+      tag: '纯表情组合',
+      caption: tailStr,
+      zh: '',
+      emojis,
+      sourceCaption: '',
+    });
+  }
+
+  return recs;
 }
 
 // V8.1.79: 爆款跑量保护判断 —— 如果帖文发布后短时间内（如 1 小时内）点赞/观看/互动已经快速起量，
@@ -902,6 +1030,10 @@ function evaluateAutoEditDecision({
   const hasPromo = Boolean(cfg.promoCtaText.trim());
   const reached = Boolean(hasPromo && thresholdValue > 0 && liveVal != null && liveVal >= thresholdValue);
 
+  const enabledEmojiStrs = (cfg.emojiTable || DEFAULT_EMOJI_TABLE)
+    .filter(x => x && x.enabled !== false && String(x.emoji || '').trim())
+    .map(x => String(x.emoji).trim());
+
   if (reached) {
     const promo = buildThresholdPromoCaption({
       baseCaption,
@@ -910,6 +1042,7 @@ function evaluateAutoEditDecision({
       position: cfg.promoCtaPosition,
       emojiTable: cfg.emojiTable,
     });
+    const promoCaptionZh = lookupCaptionZh(cfg.captionTable, currentCaption || baseCaption, enabledEmojiStrs);
     if (promo.alreadyHasCta && !cfg.stopAfterThreshold) {
       // V8.1.79: 达标加完引导语后，依然保留引导语并继续追加/微调表情符号改帖！
       const adj = buildEmojiAdjustedCaption({
@@ -931,6 +1064,7 @@ function evaluateAutoEditDecision({
         emojiDelta: adj.emojiDelta,
         changedEmojis: adj.changedEmojis,
         nextCaption: adj.nextCaption,
+        captionZh: promoCaptionZh,
         stopRemaining: false,
         summary: `已达标且已含引导语（${metricLabel} ${liveVal.toLocaleString('en-US')}），保留引导语并继续${adj.summary}`,
       };
@@ -944,6 +1078,7 @@ function evaluateAutoEditDecision({
       thresholdValue,
       emojiDelta: 0,
       nextCaption: promo.nextCaption,
+      captionZh: promoCaptionZh,
       alreadyHasCta: promo.alreadyHasCta,
       stopRemaining: cfg.stopAfterThreshold === true,
       summary: promo.alreadyHasCta
@@ -986,6 +1121,7 @@ function evaluateAutoEditDecision({
       thresholdValue,
       emojiDelta: 0,
       nextCaption: manualStepText,
+      captionZh: lookupCaptionZh(cfg.captionTable, manualStepText, enabledEmojiStrs),
       stopRemaining: false,
       summary: '按你在「改帖路线预览」中手动编辑的文案执行',
     };
@@ -1031,12 +1167,14 @@ function evaluateAutoEditDecision({
     emojiDelta: adj.emojiDelta,
     changedEmojis: adj.changedEmojis,
     nextCaption: adj.nextCaption,
+    chosenCaption: adj.chosenCaption || '',
+    captionZh: adj.chosenCaptionZh || '',
     stopRemaining: false,
     summary: `未达标（${metricLabel} ${valText}），${adj.summary}`,
   };
 }
 
-// 供前端预览：模拟整条改帖路线（支持最高 60 轮 + 手动编辑步骤回显 + 达标挂链接效果预览）
+// 供前端预览：模拟整条改帖路线（支持最高 60 轮 + 手动编辑步骤回显 + 中文对照 + 达标挂链接效果预览）
 function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = null } = {}) {
   const cfg = normalizeAutoEditConfig(rule);
   let cur = String(sampleCaption ?? '').trim();
@@ -1092,6 +1230,7 @@ module.exports = {
   splitGraphemes,
   parseEmojiPaste,
   parseCaptionLines,
+  parseCaptionEntries,
   normalizeEmojiRow,
   normalizeCaptionRow,
   normalizeOffsetsMinutes,
@@ -1104,6 +1243,7 @@ module.exports = {
   ruleMatchesRecord,
   buildEmojiAdjustedCaption,
   buildSmartRandomCaption,
+  generateManualEditRecommendations,
   buildThresholdPromoCaption,
   checkGrowthDefer,
   checkHotPostVelocity,
