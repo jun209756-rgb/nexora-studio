@@ -14,7 +14,7 @@ const {profileKey, pageKnownIds, profileMatches, pageAuthorMatches, groupSlugFro
 const {createFacebookPageInBrowser} = require('./browser-page-create.cjs');
 const {commentAndPinOnPostInBrowser, editFacebookPostInBrowser, dismissFacebookObstructions} = require('./browser-post-actions.cjs');
 const {normalizeMetricsSnapshot} = require('./post-edit-summary.cjs');
-const {evaluateAutoEditDecision} = require('./auto-edit-rules.cjs');
+const {evaluateAutoEditDecision, mergeGlobalDecisionRule} = require('./auto-edit-rules.cjs');
 const {warmUpBrowse, nurtureAccountBrowse, clampWarmUpDurationMs, DEFAULT_WARMUP_DURATION_MS} = require('./browser-warmup.cjs');
 const {normalizeNurtureState, isInTimeWindows} = require('./nurture.cjs');
 const {runPreflightStages, checkPreflightContent, clampPreflightPageLoadWaitMs, clampPreflightContentWaitMs, clampPreflightContentCheckCount, clampPostPublishCheckWaitMs, DEFAULT_POST_PUBLISH_CHECK_WAIT_MS, waitForPageLoad, shouldKeepScrolling, PREFLIGHT_CONTENT_CHECK_MAX_ARTICLES, PREFLIGHT_MAX_BASELINE_SCROLLS, validateCompositeAsset, sniffImageMime, clampManualWaitMs, createManualWaiter, decidePostCheck, isLegalPhaseTransition, assessColorBgPreflight, FACEBOOK_HOME_URL, clampPrePublishStageWaitMs, clampPostPublishDisplayWaitMs, assessHomeCheck, assessPageHomeCheck, assessGroupCheck, assessPublishedDisplay, buildPostPublishCheckItems, pollCreateEntry, runManualBrowse} = require('./browser-preflight.cjs');
@@ -9534,7 +9534,8 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
           const resolveCaption = isAutoRule ? ({ liveMetrics, liveEditorText }) => {
             const latestState = state();
             const liveRec = (latestState.records || []).find(r => r.id === editRow.recordId) || rec;
-            const rule = editRow.ruleSnapshot || latestState.autoEditConfig || {};
+            // V8.1.92: 「② 改前采数判定（增长好先推迟 · 达标自动加引导语）」全局生效，优先于历史旧快照
+            const rule = mergeGlobalDecisionRule(editRow.ruleSnapshot, latestState.autoEditConfig);
             const baseCaption = editRow.baseCaption || (liveRec.contentSnapshot?.known !== false ? (liveRec.contentSnapshot?.caption || '') : '');
             const currentCaption = typeof liveEditorText === 'string'
               ? liveEditorText
@@ -9640,9 +9641,18 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                 source: live ? '改帖前现场采集' : fallbackSnap.source,
               });
               if (row) {
-                if (decision?.deferEdit) {
-                  // V8.1.81: 改前采数增长达标 -> 本次先不改，保持 scheduled 状态并自动往后推迟用户设定的时长，同时更新基线并顺延碰撞的后续轮次
-                  const delayMin = Math.max(5, Math.min(10080, Math.round(Number(decision.deferDelayMinutes) || 60)));
+                if (decision?.deferEdit || decision?.action === 'hot_skip') {
+                  // V8.1.92: 改前采数增长良好 / 跑量保护命中 -> 只推迟绝不跳过！保持 scheduled 状态按全局推迟时长往后推迟，更新基线并顺延碰撞的后续轮次
+                  const globalCfg = s.autoEditConfig || null;
+                  const globalDelayRaw = Number(globalCfg?.deferDelayMinutes);
+                  const decisionDelayRaw = Number(decision?.deferDelayMinutes);
+                  const delayMin = Math.max(5, Math.min(10080, Math.round(
+                    (globalCfg?.globalRuleUpdatedAt && Number.isFinite(globalDelayRaw) && globalDelayRaw >= 5)
+                      ? globalDelayRaw
+                      : (Number.isFinite(decisionDelayRaw) && decisionDelayRaw >= 5
+                        ? decisionDelayRaw
+                        : (Number.isFinite(globalDelayRaw) && globalDelayRaw >= 5 ? globalDelayRaw : 60))
+                  )));
                   const delayMs = delayMin * 60000;
                   const nextScheduledMs = clock() + delayMs;
                   const nextScheduledIso = new Date(nextScheduledMs).toISOString();
@@ -9656,7 +9666,7 @@ function createBrowserService({store, vault, dataDir, media, emit = () => {}, lo
                   row.accountId = a.id;
                   row.accountName = a.name || a.email || a.id;
                   row.triggeredAction = 'growth_defer';
-                  row.triggerSummary = `${decision.summary || '增长良好，已自动推迟'}（累计推迟 ${row.deferCount} 次）`;
+                  row.triggerSummary = `${decision.summary || `增长良好，已自动推迟 ${delayMin} 分钟`}（累计推迟 ${row.deferCount} 次）`;
                   // 顺延同帖文后续尚未执行的自动改帖轮次，避免与刚推迟的本轮重叠撞车
                   const laterPending = (s.postEdits || [])
                     .filter(other => other && other.id !== editRow.id && other.recordId === editRow.recordId && other.editKind === 'auto_rule' && other.status === 'scheduled')

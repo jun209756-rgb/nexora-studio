@@ -374,6 +374,8 @@ function createPostEditScheduler({
 
   function saveAutoEditConfig(patch = {}) {
     let saved = null;
+    let syncedPending = 0;
+    const nowIso = new Date(clock()).toISOString();
     store.update('更新自动改帖规则配置', s => {
       const prev = normalizeAutoEditConfig(s.autoEditConfig);
       const merged = { ...prev, ...(patch && typeof patch === 'object' ? patch : {}) };
@@ -388,14 +390,42 @@ function createPostEditScheduler({
         }
         merged.perPostRandomize = false;
       }
+      // V8.1.92: 保存全局「② 改前采数判定」时，清理旧版 hotGuardEnabled 避免误触发跳过，并立即同步全局生效到所有待改轮次！
+      if (!(patch && typeof patch === 'object' && Object.hasOwn(patch, 'hotGuardEnabled'))) {
+        merged.hotGuardEnabled = false;
+      }
+      merged.globalRuleUpdatedAt = nowIso;
       saved = normalizeAutoEditConfig(merged);
       s.autoEditConfig = saved;
+      for (const row of s.postEdits || []) {
+        if (!row || row.editKind !== 'auto_rule' || !['scheduled', 'queued'].includes(row.status)) continue;
+        row.ruleSnapshot = {
+          ...(row.ruleSnapshot && typeof row.ruleSnapshot === 'object' ? row.ruleSnapshot : {}),
+          deferOnGrowthEnabled: saved.deferOnGrowthEnabled,
+          deferWindowMinutes: saved.deferWindowMinutes,
+          deferGrowthMetric: saved.deferGrowthMetric,
+          deferGrowthDelta: saved.deferGrowthDelta,
+          deferDelayMinutes: saved.deferDelayMinutes,
+          thresholdMetric: saved.thresholdMetric,
+          thresholdValue: saved.thresholdValue,
+          promoCtaText: saved.promoCtaText,
+          promoCtaPosition: saved.promoCtaPosition,
+          stopAfterThreshold: saved.stopAfterThreshold,
+          overdueSkipMinutes: saved.overdueSkipMinutes,
+          hotGuardEnabled: saved.hotGuardEnabled,
+          globalRuleUpdatedAt: saved.globalRuleUpdatedAt,
+        };
+        syncedPending++;
+      }
     });
     logger?.info?.('post-edit:auto-config', JSON.stringify({
       enabled: saved.enabled,
       offsets: saved.offsetsMinutes,
       thresholdMetric: saved.thresholdMetric,
       thresholdValue: saved.thresholdValue,
+      deferOnGrowthEnabled: saved.deferOnGrowthEnabled,
+      deferDelayMinutes: saved.deferDelayMinutes,
+      syncedPending,
       emojiCount: saved.emojiTable.filter(x => x.enabled !== false).length,
     }));
     emit();
@@ -526,6 +556,8 @@ function createPostEditScheduler({
               hotGuardMetric: cfg.hotGuardMetric,
               hotGuardThreshold: cfg.hotGuardThreshold,
               hotGuardCheckRate: cfg.hotGuardCheckRate,
+              overdueSkipMinutes: cfg.overdueSkipMinutes,
+              globalRuleUpdatedAt: cfg.globalRuleUpdatedAt || '',
               captionStrategy: cfg.captionStrategy,
               emojiMinCount: cfg.emojiMinCount,
               emojiMaxCount: cfg.emojiMaxCount,

@@ -33,7 +33,7 @@ const TINY_MP4 = Buffer.from([
 
 test('V8.1.88 版本号与前端 PostThumb / 中文内容展示代码就位', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.91');
+  assert.equal(pkg.version, '8.1.92');
 
   const uiSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ui.jsx'), 'utf8');
   assert.ok(uiSrc.includes('export function isLegacyCoverThumb'));

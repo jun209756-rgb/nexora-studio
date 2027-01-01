@@ -557,10 +557,13 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
       if (edit.triggeredAction === 'promo_emoji_adjust') return <Badge tone="green">✨ 达标后表情</Badge>;
       return null;
     }
+    if (edit.status === 'scheduled' && Number(edit.deferCount) > 0) {
+      return <Badge tone="orange">⏩ 已自动推迟({edit.deferCount}次)</Badge>;
+    }
     if (edit.status === 'skipped') {
       if (edit.triggeredAction === 'overdue_skip') return <Badge tone="orange">⏭️ 离线错过已跳过</Badge>;
       if (edit.triggeredAction === 'growth_defer') return <Badge tone="orange">⏩ 增长推迟{edit.deferCount > 0 ? `(${edit.deferCount})` : ''}</Badge>;
-      if (edit.triggeredAction === 'hot_skip') return <Badge tone="orange">🔥 跑量暂不改</Badge>;
+      if (edit.triggeredAction === 'hot_skip') return <Badge tone="orange">⏩ 跑量暂缓</Badge>;
       return <Badge tone="orange">已跳过</Badge>;
     }
     return <Badge tone={EDIT_STATUS_TONE[edit.status] || ''}>{EDIT_STATUS_LABELS[edit.status] || edit.status}</Badge>;

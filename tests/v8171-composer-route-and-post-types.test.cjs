@@ -11,7 +11,7 @@ const { isComposerRoute, onPublishTarget, onPublishTargetOrComposer } = require(
 const { planOwnPostsBatch, postTypeKey, POST_TYPE_KEYS } = require('../src/main/batch-post.cjs');
 
 test('V8.1.88 version bumped', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '8.1.91');
+  assert.equal(JSON.parse(read('package.json')).version, '8.1.92');
 });
 
 test('V8.1.88 Facebook /post/create composer route is accepted as the composer location (not "left the target")', () => {

@@ -552,9 +552,12 @@ export function AutoEditRuleEditor({
         </div>
       </div>
 
-      {/* 2. 改前采数判定（极简核心）：距离上次改帖时间窗口内增长达标就推迟 + 点赞/互动达标自动加引导语 */}
+      {/* 2. 改前采数判定（全局生效）：距离上次改帖时间窗口内增长达标只推迟绝不跳过 + 点赞/互动达标自动加引导语 */}
       <div className="ae-section">
-        <strong>② 改前采数判定（增长好先推迟 · 达标自动加引导语）</strong>
+        <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+          <strong>② 改前采数判定（增长好先推迟 · 达标自动加引导语）</strong>
+          <Badge tone="green">🌍 全局生效 · 只推迟不跳过</Badge>
+        </div>
 
         <div className="ae-defer-box">
           <label className="check">
@@ -563,7 +566,7 @@ export function AutoEditRuleEditor({
               checked={cfg.deferOnGrowthEnabled === true}
               onChange={e => patch({ deferOnGrowthEnabled: e.target.checked })}
             />
-            <span><strong>⏩ 增长良好先不改，自动往后推迟</strong></span>
+            <span><strong>⏩ 增长良好先不改，自动往后推迟（绝不跳过）</strong></span>
           </label>
           <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
             <small className="muted">距离上次改帖</small>
@@ -609,7 +612,7 @@ export function AutoEditRuleEditor({
             <small className="muted">分钟</small>
           </div>
           <small className="muted" style={{ display: 'block', marginTop: 6 }}>
-            改前先采集最新数据：若在设定时间内增长达到阈值（超过窗口按同比例折算流速），本次先不改并自动推迟，同时刷新基线与顺延后续轮次；总数据达下方引导语阈值时优先挂带链接引导语。
+            全局生效：此处设置的增长推迟时长、达标阈值与引导语保存后会同步应用到所有待改与新排程帖文；跑量快的帖文只会按你设定的时间往后推迟并顺延后续轮次，绝不直接跳过；总数据达下方引导语阈值时优先挂带链接引导语。
           </small>
         </div>
 

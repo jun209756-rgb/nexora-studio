@@ -119,18 +119,44 @@ jobs:
           $blockmapPath = "release/NexoraStudio-Setup-$($env:RELEASE_VERSION).exe.blockmap"
           $sumsPath = "release/SHA256SUMS.txt"
           $sumsContent = Get-Content -LiteralPath $sumsPath -Raw
+          $changelogBody = ""
+          if (Test-Path -LiteralPath "CHANGELOG.md") {
+            $clLines = Get-Content -LiteralPath "CHANGELOG.md" -Encoding utf8
+            $inSection = $false
+            $buf = [System.Collections.Generic.List[string]]::new()
+            $headerPattern = "^##\s+v?$([regex]::Escape($env:RELEASE_VERSION))\b"
+            foreach ($line in $clLines) {
+              if ($line -match $headerPattern) {
+                $inSection = $true
+                continue
+              }
+              if ($inSection) {
+                if ($line -match "^##\s+") { break }
+                $buf.Add($line)
+              }
+            }
+            $changelogBody = ($buf -join "`n").Trim()
+          }
           $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
-          @(
-            "## Nexora Studio $($env:RELEASE_TAG)",
-            "",
-            "- Windows x64 安装包：``NexoraStudio-Setup-$($env:RELEASE_VERSION).exe``",
-            "- 完整性校验文件：``SHA256SUMS.txt``（软件内置在线更新器会自动核验 SHA-256 摘要）",
-            "",
-            "### SHA-256 校验值",
-            "``````text",
-            $sumsContent.Trim(),
-            "``````"
-          ) | Set-Content -LiteralPath $notesFile -Encoding utf8
+          $noteLines = [System.Collections.Generic.List[string]]::new()
+          $noteLines.Add("## Nexora Studio $($env:RELEASE_TAG)")
+          $noteLines.Add("")
+          if ($changelogBody) {
+            $noteLines.Add("### 本次更新说明")
+            $noteLines.Add("")
+            $noteLines.Add($changelogBody)
+            $noteLines.Add("")
+          }
+          $noteLines.Add("### 安装包与完整性校验")
+          $noteLines.Add("")
+          $noteLines.Add("- Windows x64 安装包：``NexoraStudio-Setup-$($env:RELEASE_VERSION).exe``")
+          $noteLines.Add("- 完整性校验文件：``SHA256SUMS.txt``（软件内置在线更新器会自动核验 SHA-256 摘要）")
+          $noteLines.Add("")
+          $noteLines.Add("### SHA-256 校验值")
+          $noteLines.Add("``````text")
+          $noteLines.Add($sumsContent.Trim())
+          $noteLines.Add("``````")
+          $noteLines | Set-Content -LiteralPath $notesFile -Encoding utf8
 
           $assets = @($exePath, $sumsPath)
           if (Test-Path -LiteralPath $blockmapPath) { $assets += $blockmapPath }

@@ -22,7 +22,7 @@ const { openStore } = require('../src/main/store.cjs');
 const { createDomain, SETTINGS } = require('../src/main/domain.cjs');
 
 test('V8.1.88: version and video processing timeout constants', () => {
-  assert.equal(pkg.version, '8.1.91');
+  assert.equal(pkg.version, '8.1.92');
   assert.equal(VIDEO_FETCH_LINK_ATTEMPTS, 480);
   assert.equal(VIDEO_PROCESSING_EXTENDED_TIMEOUT_MS, 900000);
 });

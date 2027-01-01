@@ -144,7 +144,7 @@ async function setup(t, { store = storeFor(), fake, logger } = {}) {
 }
 
 test('V8.1.88: 版本号升级至 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.91');
+  assert.equal(pkg.version, '8.1.92');
 });
 
 test('V8.1.88: extractPartialMetrics 支持 Reels 嵌套 video.id 并优先目标帖文、拒绝异帖推荐', () => {

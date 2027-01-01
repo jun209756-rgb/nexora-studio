@@ -348,6 +348,8 @@ function defaultAutoEditConfig() {
     hotGuardCheckRate: true,
     // V8.1.89: 严格按本机时间执行——关机/离线超过设定分钟数错过计划时间则自动跳过不补改（0 = 不跳过，开机补改）
     overdueSkipMinutes: 15,
+    // V8.1.92: 全局「② 改前采数判定」最后保存时间（保存后全局生效，覆盖旧快照）
+    globalRuleUpdatedAt: '',
     captionStrategy: 'smart',
     emojiMinCount: 3,
     emojiMaxCount: 5,
@@ -459,6 +461,7 @@ function normalizeAutoEditConfig(raw = {}) {
     hotGuardThreshold,
     hotGuardCheckRate: raw.hotGuardCheckRate !== false,
     overdueSkipMinutes,
+    globalRuleUpdatedAt: String(raw.globalRuleUpdatedAt || '').trim().slice(0, 64),
     captionStrategy,
     emojiMinCount,
     emojiMaxCount,
@@ -1162,12 +1165,15 @@ function evaluateAutoEditDecision({
     };
   }
 
-  // 兼容旧版爆款跑量保护检查：跑得太快的帖文先不改帖
+  // V8.1.92: 兼容旧版爆款跑量保护检查 —— 只推迟不跳过！始终附带 deferEdit: true 与 deferDelayMinutes
   const hot = checkHotPostVelocity(cfg, { liveMetrics, publishedAt, nowMs, prevMetrics });
   if (hot.isHot) {
+    const delayMinutes = Math.max(5, Math.min(10080, Math.round(Number(cfg.deferDelayMinutes) || 60)));
     return {
       action: 'hot_skip',
       skipEdit: true,
+      deferEdit: true,
+      deferDelayMinutes: delayMinutes,
       reachedThreshold: false,
       hotVelocity: hot,
       metricKey: hot.metricKey,
@@ -1177,7 +1183,7 @@ function evaluateAutoEditDecision({
       emojiDelta: 0,
       nextCaption: '',
       stopRemaining: false,
-      summary: hot.reason,
+      summary: `${hot.reason}，已自动往后推迟 ${formatOffsetLabel(delayMinutes).replace(/后$/, '')}`,
     };
   }
 
@@ -1256,6 +1262,40 @@ function previewAutoEditSequence({ rule = {}, sampleCaption = '', rounds = null 
   return steps;
 }
 
+// V8.1.92: 将「② 改前采数判定（增长好先推迟 · 达标自动加引导语）」全局配置合并到单轮 ruleSnapshot 上：
+// 一旦用户保存或配置了全局改前采数判定，全局参数立即覆盖旧快照，并清除历史残留的 hotGuardEnabled，确保只推迟不跳过。
+function mergeGlobalDecisionRule(ruleSnapshot = null, globalConfig = null) {
+  const snap = normalizeAutoEditConfig(ruleSnapshot || globalConfig || {});
+  if (!globalConfig || typeof globalConfig !== 'object') return snap;
+  const glob = normalizeAutoEditConfig(globalConfig);
+  const globalConfigured = Boolean(
+    String(globalConfig.globalRuleUpdatedAt || '').trim()
+    || globalConfig.deferOnGrowthEnabled === true
+    || Boolean(String(globalConfig.promoCtaText || '').trim())
+  );
+  if (!globalConfigured) return snap;
+  return normalizeAutoEditConfig({
+    ...snap,
+    deferOnGrowthEnabled: glob.deferOnGrowthEnabled,
+    deferWindowMinutes: glob.deferWindowMinutes,
+    deferGrowthMetric: glob.deferGrowthMetric,
+    deferGrowthDelta: glob.deferGrowthDelta,
+    deferDelayMinutes: glob.deferDelayMinutes,
+    thresholdMetric: glob.thresholdMetric,
+    thresholdValue: glob.thresholdValue,
+    promoCtaText: glob.promoCtaText,
+    promoCtaPosition: glob.promoCtaPosition,
+    stopAfterThreshold: glob.stopAfterThreshold,
+    overdueSkipMinutes: glob.overdueSkipMinutes,
+    hotGuardEnabled: glob.hotGuardEnabled === true,
+    hotGuardWindowHours: glob.hotGuardWindowHours,
+    hotGuardMetric: glob.hotGuardMetric,
+    hotGuardThreshold: glob.hotGuardThreshold,
+    hotGuardCheckRate: glob.hotGuardCheckRate,
+    globalRuleUpdatedAt: glob.globalRuleUpdatedAt,
+  });
+}
+
 module.exports = {
   THRESHOLD_METRICS,
   PROMO_POSITIONS,
@@ -1275,6 +1315,7 @@ module.exports = {
   buildRouteStepsForPost,
   defaultAutoEditConfig,
   normalizeAutoEditConfig,
+  mergeGlobalDecisionRule,
   formatOffsetLabel,
   ruleMatchesRecord,
   buildEmojiAdjustedCaption,

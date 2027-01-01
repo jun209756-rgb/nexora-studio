@@ -20,6 +20,14 @@ const UNPIN_RE = /取消置顶|取消置頂|取消釘選|unpin|otkači|отка�
 const PIN_CONFIRM_RE = /^(?:置顶|置頂|釘選|确认|確認|确定|確定|pin|confirm|potvrdi|потврди|подтвердить|confirmar|confirmer|bestätigen|conferma|konfirmasi|xác nhận|ยืนยัน|確認|확인)$/i;
 const PINNED_BADGE_RE = /已置顶|已置頂|已釘選|置顶评论|置頂留言|釘選留言|pinned comment|pinned|zakačeno|закачено|закреплено|fijado|épinglé|fixiert|fixado|fissato|disematkan|đã ghim|ปักหมุดแล้ว|固定済み|고정됨/i;
 
+// V8.1.92: 手机端模拟置顶留言（m.facebook.com + CDP 真机移动 UA/视口/触控长按，确保评论始终置顶在最上方）
+const MOBILE_CHROME_UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.200 Mobile Safari/537.36';
+const MOBILE_OPEN_APP_DISMISS_RE = /^(?:以后再说|以後再說|暂不|暫不|继续使用网页版|繼續使用網頁版|在浏览器中继续|在瀏覽器中繼續|不用了|关闭|關閉|not now|maybe later|continue on web|use web|close|dismiss|×|✕)$/i;
+const MOBILE_POSTING_PENDING_RE = /(?:发布中|發佈中|正在发布|正在發佈|发送中|發送中|posting|sending)\.{0,3}/i;
+const MOBILE_COMMENT_PLACEHOLDER_RE = /以.*身份.*(?:评论|留言)|写评论|发表评论|撰寫留言|留個言|write a comment|comment as|write a public comment|add a comment|leave a comment|napiši komentar|напиши коментар|напишите комментарий|escribe un comentario|écrivez un commentaire|kommentieren|escreva um comentário|scrivi un commento/i;
+const MOBILE_SEND_EXCLUDE_RE = /gif|表情|emoji|贴图|貼圖|sticker|照片|图片|圖片|相片|photo|image|相机|相機|camera|提及|mention|@|点赞|讚|赞|like|分享|share|转发|轉發|关闭|關閉|close|取消|cancel|返回|back|回复|回覆|reply/i;
+const MOBILE_SHEET_ACTION_RE = /^(?:回复|回覆|复制|複製|编辑|編輯|删除|刪除|隐藏|隱藏|举报|檢舉|置顶评论|置頂留言|釘選留言|置顶|固定评论|reply|copy|edit|delete|hide|report|pin comment|pin this comment|pin)$/i;
+
 const POST_MENU_RE = /此帖子的操作|此貼文的操作|此贴文的操作|可对.*(?:帖子|貼文|贴文).*操作|可對.*(?:帖子|貼文|贴文).*操作|这篇帖子执行的操作|這篇貼文執行的操作|此\s*reels?\s*的操作|此视频的(?:操作|更多选项)|此影片的(?:操作|更多選項)|此照片的操作|更多选项|更多選項|actions for this (?:post|reel|video|photo)|more options|reel options|video options|post options|действия для этой публикации|дополнительные параметры|дії для цієї публікації|radnje za ovu objavu|radnje za ovu fotografiju|opcije za ovu objavu|više opcija|радње за ову објаву|више опција|acciones para esta publicación|más opciones|actions pour cette publication|plus d'options|aktionen für diesen beitrag|weitere optionen|ações para esta publicação|mais opções|azioni per questo post|altre opzioni|tindakan untuk postingan ini|opsi lainnya|hành động cho bài viết này|tùy chọn khác|การดำเนินการสำหรับโพสต์นี้|ตัวเลือกเพิ่มเติม|この投稿のアクション|その他のオプション|이 게시물에 대한 작업|옵션 더보기|bu gönderi için işlemler|opcje tego posta|^更多$|^more$|^options$|^操作$|^ещё$|^još$|^más$|^plus$/i;
 const COMMENT_ONLY_MENU_RE = /编辑或删除|編輯或刪除|edit or delete|评论操作|留言操作|評論操作|comment actions|此评论|此留言|此評論|this comment|opcije komentara|действия с комментарием|acciones del comentario|actions pour ce commentaire/i;
 const NAV_MENU_EXCLUDE_RE = /你的个人主页|你的個人檔案|你的帳號|your profile|account|菜单|選單|menu|messenger|通知|notifications|搜索|搜尋|search|快捷方式|shortcuts|切换|切換|switch|关闭|關閉|close|静音|靜音|mute|音量|volume|全屏|全螢幕|full ?screen|播放|play|暂停|暫停|pause|字幕|caption|点赞|讚|赞|like|评论|留言|評論|comment|分享|share|转发|轉發|send|收藏|save|速推|boost|广告|advertise|登录|login|注册|sign up|返回|back/i;
@@ -408,6 +416,634 @@ async function clickPinInOpenMenu(page) {
   }, { pinReSrc: PIN_MENU_RE.source, unpinReSrc: UNPIN_RE.source }).catch(() => ({ menuOpen: false, clicked: false, items: [] }));
 }
 
+function toMobileFacebookUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (!['https:', 'http:'].includes(u.protocol)) return '';
+    const host = String(u.hostname || '').toLowerCase();
+    if (host !== 'facebook.com' && !host.endsWith('.facebook.com')) return '';
+    u.protocol = 'https:';
+    u.hostname = 'm.facebook.com';
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+
+async function enableMobileEmulationOnPage(page, context) {
+  try {
+    if (typeof page?.setViewportSize === 'function') {
+      await page.setViewportSize({ width: 412, height: 915 }).catch(() => {});
+    }
+  } catch {}
+  if (!context || typeof context.newCDPSession !== 'function') {
+    return { cdp: null, emulated: false };
+  }
+  let cdp = null;
+  try {
+    cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setUserAgentOverride', {
+      userAgent: MOBILE_CHROME_UA,
+      acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8',
+      platform: 'Linux armv81',
+      userAgentMetadata: {
+        brands: [
+          { brand: 'Google Chrome', version: '131' },
+          { brand: 'Chromium', version: '131' },
+          { brand: 'Not_A Brand', version: '24' },
+        ],
+        fullVersionList: [
+          { brand: 'Google Chrome', version: '131.0.6778.200' },
+          { brand: 'Chromium', version: '131.0.6778.200' },
+          { brand: 'Not_A Brand', version: '24.0.0.0' },
+        ],
+        fullVersion: '131.0.6778.200',
+        platform: 'Android',
+        platformVersion: '13.0.0',
+        architecture: '',
+        model: 'Pixel 7',
+        mobile: true,
+      },
+    }).catch(() => {});
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 412,
+      height: 915,
+      deviceScaleFactor: 2.625,
+      mobile: true,
+      screenWidth: 412,
+      screenHeight: 915,
+      screenOrientation: { type: 'portraitPrimary', angle: 0 },
+    }).catch(() => {});
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }).catch(() => {});
+    await cdp.send('Emulation.setEmitTouchEventsForMouse', { enabled: true, configuration: 'mobile' }).catch(() => {});
+    return { cdp, emulated: true };
+  } catch {
+    return { cdp, emulated: false };
+  }
+}
+
+async function tapAtMobile(page, cdp, x, y, sleep = defaultSleep) {
+  const tx = Math.round(Number(x) || 0);
+  const ty = Math.round(Number(y) || 0);
+  if (tx <= 0 || ty <= 0) return false;
+  if (cdp && typeof cdp.send === 'function') {
+    try {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: tx, y: ty, radiusX: 10, radiusY: 10, force: 1, id: 1 }],
+      });
+      await sleep(55);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+      return true;
+    } catch {}
+  }
+  if (page?.mouse?.click) {
+    await page.mouse.click(tx, ty).catch(() => {});
+    return true;
+  }
+  return false;
+}
+
+async function longPressAtMobile(page, cdp, x, y, holdMs = 950, sleep = defaultSleep) {
+  const tx = Math.round(Number(x) || 0);
+  const ty = Math.round(Number(y) || 0);
+  if (tx <= 0 || ty <= 0) return false;
+  if (cdp && typeof cdp.send === 'function') {
+    try {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: tx, y: ty, radiusX: 14, radiusY: 14, force: 1, id: 1 }],
+      });
+      await sleep(Math.max(500, Number(holdMs) || 950));
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+      return true;
+    } catch {}
+  }
+  if (page?.mouse?.move && page?.mouse?.down && page?.mouse?.up) {
+    try {
+      await page.mouse.move(tx, ty);
+      await page.mouse.down();
+      await sleep(Math.max(500, Number(holdMs) || 950));
+      await page.mouse.up();
+      return true;
+    } catch {}
+  }
+  return false;
+}
+
+async function dismissMobileAppBanners(page, sleep = defaultSleep) {
+  if (!page || typeof page.evaluate !== 'function') return false;
+  const hit = await page.evaluate(({ dismissReSrc }) => {
+    /*DISMISS_MOBILE_APP_BANNER*/
+    const dismissRe = new RegExp(dismissReSrc, 'i');
+    const appPromptRe = /在应用中打开|打開應用程式|使用应用|打开\s*facebook|open in (?:the )?app|get the app|use the app|install app|下载应用/i;
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const boxes = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-sigil*="upsell"], div')].filter(el => {
+      if (!isVis(el)) return false;
+      const txt = String(el.innerText || '').trim();
+      if (!txt || txt.length > 360 || !appPromptRe.test(txt)) return false;
+      if (el.querySelector('textarea, [role="textbox"][contenteditable="true"]')) return false;
+      return true;
+    });
+    for (const box of boxes) {
+      const btns = [...box.querySelectorAll('button, [role="button"], a')].filter(isVis);
+      const closeBtn = btns.find(b => {
+        const lbl = String(b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        return dismissRe.test(lbl);
+      });
+      if (closeBtn) {
+        closeBtn.click();
+        return { dismissed: true, label: String(closeBtn.innerText || closeBtn.getAttribute('aria-label') || '').trim().slice(0, 40) };
+      }
+    }
+    return { dismissed: false };
+  }, { dismissReSrc: MOBILE_OPEN_APP_DISMISS_RE.source }).catch(() => ({ dismissed: false }));
+  if (hit?.dismissed) await sleep(500);
+  return Boolean(hit?.dismissed);
+}
+
+async function findMobileCommentBoxOrTrigger(page) {
+  return page.evaluate(({ boxReSrc, placeholderReSrc }) => {
+    /*FIND_MOBILE_COMMENT_BOX*/
+    const boxRe = new RegExp(boxReSrc, 'i');
+    const phRe = new RegExp(placeholderReSrc, 'i');
+    const createPostRe = /创建帖子|建立貼文|create (?:a )?post|你在想什么|分享新鲜事|what's on your mind|搜索|搜尋|search/i;
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 14) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    // 1. 优先找已激活的可编辑评论输入框
+    const editables = [...document.querySelectorAll('textarea, [role="textbox"][contenteditable="true"], [data-lexical-editor="true"], input[type="text"]')].filter(isVis);
+    for (const el of editables) {
+      const label = [
+        el.getAttribute('aria-label') || '',
+        el.getAttribute('aria-placeholder') || '',
+        el.getAttribute('placeholder') || '',
+        el.closest('form')?.getAttribute('aria-label') || '',
+      ].join(' ');
+      if (createPostRe.test(label)) continue;
+      const r = el.getBoundingClientRect();
+      const inBottomHalf = r.top >= window.innerHeight * 0.4;
+      if (boxRe.test(label) || phRe.test(label) || (el.tagName === 'TEXTAREA' && inBottomHalf)) {
+        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const rr = el.getBoundingClientRect();
+        return {
+          found: true,
+          isEditable: true,
+          label: label.trim().slice(0, 100),
+          bx: Math.round(rr.left + Math.min(rr.width * 0.4, 120)),
+          by: Math.round(rr.top + rr.height / 2),
+        };
+      }
+    }
+    // 2. 兼容手机版 m.facebook.com 底部占位触发条（如「以 XXX 的身份评论」，点击后才展开真正输入框）
+    const triggers = [...document.querySelectorAll('[role="button"], button, div, span')].filter(el => {
+      if (!isVis(el)) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 80 || r.height < 18 || r.height > 110) return false;
+      const txt = String(el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 90 || createPostRe.test(txt)) return false;
+      return phRe.test(txt);
+    });
+    // 取最深层且靠底部的占位条
+    const deepest = triggers.filter(t => !triggers.some(o => o !== t && t.contains(o)));
+    deepest.sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top);
+    const chosen = deepest[0] || triggers[triggers.length - 1] || null;
+    if (chosen) {
+      chosen.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const rr = chosen.getBoundingClientRect();
+      return {
+        found: true,
+        isEditable: false,
+        label: String(chosen.innerText || chosen.getAttribute('aria-label') || '').trim().slice(0, 100),
+        bx: Math.round(rr.left + Math.min(rr.width * 0.4, 120)),
+        by: Math.round(rr.top + rr.height / 2),
+      };
+    }
+    return { found: false, isEditable: false };
+  }, { boxReSrc: COMMENT_BOX_RE.source, placeholderReSrc: MOBILE_COMMENT_PLACEHOLDER_RE.source }).catch(() => ({ found: false, isEditable: false }));
+}
+
+async function submitMobileComment(page) {
+  const res = await page.evaluate(({ boxReSrc, submitReSrc, excludeReSrc }) => {
+    /*SUBMIT_MOBILE_COMMENT*/
+    const boxRe = new RegExp(boxReSrc, 'i');
+    const submitRe = new RegExp(submitReSrc, 'i');
+    const excludeRe = new RegExp(excludeReSrc, 'i');
+    const sendLooseRe = /发送|發送|发布|發佈|提交|评论|評論|留言|send|post|submit|comment/i;
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const editables = [...document.querySelectorAll('textarea, [role="textbox"][contenteditable="true"], [data-lexical-editor="true"], input[type="text"]')].filter(isVis);
+    const activeBox = editables.find(el => el === document.activeElement)
+      || editables.find(el => boxRe.test([el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || '', el.getAttribute('aria-placeholder') || ''].join(' ')))
+      || editables[editables.length - 1]
+      || null;
+    const boxRect = activeBox ? activeBox.getBoundingClientRect() : null;
+    const scope = activeBox?.closest('form')
+      || activeBox?.parentElement?.parentElement?.parentElement
+      || document;
+    const btns = [...scope.querySelectorAll('button, [role="button"], input[type="submit"]')].filter(b => {
+      if (!isVis(b)) return false;
+      if (b.disabled === true || b.getAttribute('aria-disabled') === 'true') return false;
+      if (activeBox && (b === activeBox || b.contains(activeBox))) return false;
+      return true;
+    });
+
+    // 1. 优先匹配显式发送/发布/评论按钮
+    for (const b of btns) {
+      const aria = String(b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      const txt = String(b.innerText || b.value || '').replace(/\s+/g, ' ').trim();
+      const combined = `${aria} ${txt}`.trim();
+      if (combined && excludeRe.test(combined)) continue;
+      const idAttr = String(b.getAttribute('id') || '').toLowerCase();
+      if (submitRe.test(aria) || submitRe.test(txt) || sendLooseRe.test(aria) || idAttr.includes('submit')) {
+        const r = b.getBoundingClientRect();
+        b.click();
+        return { clicked: true, label: aria || txt || idAttr || 'mobile-send', bx: Math.round(r.left + r.width / 2), by: Math.round(r.top + r.height / 2) };
+      }
+    }
+
+    // 2. 兜底：在评论输入框同一行最右侧的图标发送按钮（纸飞机按钮）
+    if (boxRect) {
+      const rowRight = btns
+        .map(b => ({ b, r: b.getBoundingClientRect(), aria: String(b.getAttribute('aria-label') || '').trim(), txt: String(b.innerText || '').trim() }))
+        .filter(x => {
+          if (excludeRe.test(`${x.aria} ${x.txt}`)) return false;
+          const sameRow = Math.abs((x.r.top + x.r.height / 2) - (boxRect.top + boxRect.height / 2)) <= 64;
+          const onRight = x.r.left >= boxRect.left + boxRect.width * 0.65;
+          return sameRow && onRight && x.r.width <= 72 && x.r.height <= 64;
+        })
+        .sort((a, b) => b.r.right - a.r.right);
+      if (rowRight.length) {
+        const pick = rowRight[0];
+        pick.b.click();
+        return { clicked: true, label: pick.aria || pick.txt || 'mobile-right-send', bx: Math.round(pick.r.left + pick.r.width / 2), by: Math.round(pick.r.top + pick.r.height / 2) };
+      }
+    }
+    return { clicked: false };
+  }, {
+    boxReSrc: COMMENT_BOX_RE.source,
+    submitReSrc: COMMENT_SUBMIT_RE.source,
+    excludeReSrc: MOBILE_SEND_EXCLUDE_RE.source,
+  }).catch(() => ({ clicked: false }));
+  return (res && typeof res === 'object') ? res : { clicked: false };
+}
+
+async function findMobilePostedComment(page, snippet, altSnippets = []) {
+  return page.evaluate(({ snippet, altSnippets, menuReSrc, pendingReSrc }) => {
+    /*FIND_MOBILE_POSTED_COMMENT*/
+    const menuRe = new RegExp(menuReSrc, 'i');
+    const pendingRe = new RegExp(pendingReSrc, 'i');
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const norm = s => String(s || '').replace(/\uFE0F/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const needles = [snippet, ...(Array.isArray(altSnippets) ? altSnippets : [])].map(norm).filter(x => x.length >= 2);
+    const matchesNeedles = raw => {
+      const txt = norm(raw);
+      return Boolean(txt && needles.some(n => txt.includes(n)));
+    };
+    const isInsideInput = el => Boolean(el.closest('form, textarea, [role="textbox"], [contenteditable="true"]'));
+
+    // 先找包含目标评论文本的最深层评论气泡容器（兼容 [role="article"] 与移动版 m.facebook.com 普通 div 气泡）
+    const candidates = [...document.querySelectorAll('[role="article"], [data-sigil*="comment"], [role="listitem"], div')].filter(el => {
+      if (!isVis(el) || isInsideInput(el)) return false;
+      const r = el.getBoundingClientRect();
+      if (r.height > 620 || r.width < 40) return false;
+      const txt = String(el.innerText || '');
+      if (!txt || txt.length > 2600) return false;
+      return matchesNeedles(txt);
+    });
+    const deepest = candidates.filter(node => !candidates.some(other => other !== node && node.contains(other)));
+    const target = deepest[deepest.length - 1] || null;
+    if (!target) return { found: false, pending: false };
+
+    target.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const tr = target.getBoundingClientRect();
+
+    // 检查是否仍处于「发布中... / Posting...」状态，必须等待落库变为「刚刚 · 赞 · 回复」后再长按置顶
+    const rowBox = target.parentElement?.parentElement || target.parentElement || target;
+    const rowText = String(rowBox.innerText || '');
+    if (pendingRe.test(rowText)) {
+      return { found: true, pending: true };
+    }
+
+    // 检查评论行旁边是否有显式「…」/更多按钮
+    let menuBtn = null;
+    const rowBtns = [...rowBox.querySelectorAll('button, [role="button"]')].filter(isVis);
+    for (const b of rowBtns) {
+      const aria = String(b.getAttribute('aria-label') || '').trim();
+      const txt = String(b.innerText || '').trim();
+      const br = b.getBoundingClientRect();
+      const hasPopup = b.getAttribute('aria-haspopup') === 'menu';
+      if (menuRe.test(aria) || menuRe.test(txt) || hasPopup) {
+        if (Math.abs(br.top - tr.top) < Math.max(tr.height + 60, 140)) {
+          menuBtn = { bx: Math.round(br.left + br.width / 2), by: Math.round(br.top + br.height / 2), label: aria || txt || 'menu' };
+          break;
+        }
+      }
+    }
+
+    // 计算安全长按坐标：严格避开评论里的 <a href> 外部链接（如 Viber/WhatsApp 链接），避免长按弹浏览器链接菜单！
+    const pressPoints = [];
+    const pushPoint = (x, y, tag) => {
+      const px = Math.round(x);
+      const py = Math.round(y);
+      if (px <= 4 || py <= 4 || px >= window.innerWidth - 4 || py >= window.innerHeight - 4) return;
+      if (pressPoints.some(p => Math.abs(p.x - px) < 12 && Math.abs(p.y - py) < 12)) return;
+      pressPoints.push({ x: px, y: py, tag });
+    };
+
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    let textNode = walker.nextNode();
+    while (textNode) {
+      const v = String(textNode.nodeValue || '').trim();
+      const parentEl = textNode.parentElement;
+      if (v.length >= 2 && parentEl && !parentEl.closest('a[href]')) {
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(textNode);
+          const rr = range.getBoundingClientRect();
+          if (rr.width >= 10 && rr.height >= 10) {
+            pushPoint(rr.left + Math.min(rr.width * 0.5, 90), rr.top + rr.height / 2, 'non-link-text');
+            break;
+          }
+        } catch {}
+      }
+      textNode = walker.nextNode();
+    }
+    // 备选安全点：气泡右侧空白内边距与上部空白区域
+    pushPoint(tr.right - Math.min(18, Math.max(8, tr.width * 0.08)), tr.top + Math.min(22, tr.height * 0.35), 'bubble-right-pad');
+    pushPoint(tr.left + tr.width * 0.5, tr.top + tr.height * 0.5, 'bubble-center');
+
+    return {
+      found: true,
+      pending: false,
+      menuBtn,
+      pressPoints: pressPoints.slice(0, 3),
+    };
+  }, {
+    snippet,
+    altSnippets,
+    menuReSrc: COMMENT_MENU_RE.source,
+    pendingReSrc: MOBILE_POSTING_PENDING_RE.source,
+  }).catch(() => ({ found: false, pending: false }));
+}
+
+async function clickPinInMobileSheet(page) {
+  return page.evaluate(({ pinReSrc, unpinReSrc, actionReSrc }) => {
+    /*CLICK_MOBILE_PIN_SHEET*/
+    const pinRe = new RegExp(pinReSrc, 'i');
+    const unpinRe = new RegExp(unpinReSrc, 'i');
+    const actionRe = new RegExp(actionReSrc, 'i');
+    const isVis = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return false;
+      const st = getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+    };
+    const roots = [
+      ...document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"], [data-sigil*="flyout"], [data-mcomponent*="Sheet"], [data-mcomponent*="BottomSheet"]'),
+    ].filter(isVis).reverse();
+    const scanRoots = roots.length ? [...roots, document] : [document];
+    const items = [];
+    let actionHits = 0;
+
+    for (const root of scanRoots) {
+      const nodes = [...root.querySelectorAll('[role="menuitem"], [role="button"], button, a, [role="option"], li')].filter(isVis);
+      for (const el of nodes) {
+        const txt = String(el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 80) continue;
+        if (root !== document && !items.includes(txt)) items.push(txt);
+        if (actionRe.test(txt)) actionHits++;
+        if (unpinRe.test(txt)) continue;
+        if (pinRe.test(txt)) {
+          // 跳过已置顶徽章本身（非操作菜单里的“已置顶/置顶评论”纯展示标签）
+          if (/^已置顶|^已置頂|^已釘選|^pinned/i.test(txt)) continue;
+          el.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const r = el.getBoundingClientRect();
+          el.click();
+          return {
+            menuOpen: true,
+            clicked: true,
+            text: txt,
+            bx: Math.round(r.left + r.width / 2),
+            by: Math.round(r.top + r.height / 2),
+            items,
+          };
+        }
+      }
+      if (roots.length && root !== document && items.length >= 2) break;
+    }
+    return {
+      menuOpen: Boolean(roots.length > 0 && (items.length >= 2 || actionHits >= 2)) || actionHits >= 3,
+      clicked: false,
+      items,
+    };
+  }, {
+    pinReSrc: PIN_MENU_RE.source,
+    unpinReSrc: UNPIN_RE.source,
+    actionReSrc: MOBILE_SHEET_ACTION_RE.source,
+  }).catch(() => ({ menuOpen: false, clicked: false, items: [] }));
+}
+
+async function commentAndPinViaMobileInBrowser({
+  context,
+  desktopPage = null,
+  link,
+  commentText,
+  isGroup = false,
+  task = null,
+  step = async () => {},
+  logger = null,
+  sleep = defaultSleep,
+} = {}) {
+  const cleanComment = String(commentText || '').replace(/\r\n/g, '\n').trim();
+  const mobileUrl = toMobileFacebookUrl(link);
+  if (!cleanComment || !mobileUrl || !context || typeof context.newPage !== 'function') {
+    return { ok: false, commented: false, pinned: false, viaMobile: false };
+  }
+
+  let mobilePage = null;
+  let cdp = null;
+  try {
+    mobilePage = await context.newPage();
+    const emu = await enableMobileEmulationOnPage(mobilePage, context);
+    cdp = emu.cdp;
+
+    await step(task, desktopPage, '正在启动手机端模拟窗口（m.facebook.com）发表并置顶留言…');
+    await mobilePage.goto(mobileUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await sleep(2400);
+    await dismissMobileAppBanners(mobilePage, sleep);
+    await dismissFacebookObstructions(mobilePage, { logger, sleep });
+
+    // 1. 定位手机端评论输入框或底部占位触发栏（Reels/帖文未展开评论时先点评论按钮）
+    let box = await findMobileCommentBoxOrTrigger(mobilePage);
+    for (let tryOpen = 0; !box.found && tryOpen < 3; tryOpen++) {
+      if (tryOpen === 0) {
+        await clickVisibleButtonMatching(mobilePage, [COMMENT_TOGGLE_RE.source], {
+          excludeLabelReSrc: /点赞|讚|分享|转发|收藏|举报|like|share|save|report/i.source,
+        });
+        await sleep(1600);
+      } else if (tryOpen === 1 && mobilePage.mouse?.wheel) {
+        await mobilePage.mouse.wheel(0, 360).catch(() => {});
+        await sleep(1000);
+      } else {
+        await sleep(1200);
+      }
+      await dismissMobileAppBanners(mobilePage, sleep);
+      box = await findMobileCommentBoxOrTrigger(mobilePage);
+    }
+    if (!box.found) {
+      return { ok: false, commented: false, pinned: false, viaMobile: true, error: '手机端页面暂未找到评论输入框。' };
+    }
+
+    // 2. 点击底部评论栏（若为占位条则点开真实输入框）并填写留言
+    await step(task, desktopPage, '手机端正在输入置顶留言内容…');
+    await tapAtMobile(mobilePage, cdp, box.bx, box.by, sleep);
+    await sleep(550);
+    if (!box.isEditable) {
+      const box2 = await findMobileCommentBoxOrTrigger(mobilePage);
+      if (box2.found) {
+        box = box2;
+        await tapAtMobile(mobilePage, cdp, box.bx, box.by, sleep);
+        await sleep(400);
+      }
+    }
+
+    const fallbackLoc = typeof mobilePage.locator === 'function'
+      ? mobilePage.locator('textarea, [role="textbox"][contenteditable="true"]').last()
+      : null;
+    await typeMultilineText(mobilePage, cleanComment, fallbackLoc);
+    await sleep(550);
+
+    // 3. 点击手机端发送按钮（兜底 Enter）
+    const sent = await submitMobileComment(mobilePage);
+    if (!sent.clicked && mobilePage.keyboard?.press) {
+      await mobilePage.keyboard.press('Enter').catch(() => {});
+    }
+
+    // 4. 等待「发布中...」结束，确认留言已落库显示为「刚刚 · 赞 · 回复」
+    const { primary: snippet, alts: altSnippets } = buildCommentSearchSnippets(cleanComment);
+    let commentHit = { found: false, pending: false };
+    let sawPending = false;
+    for (let i = 0; i < 15; i++) {
+      await sleep(1200);
+      commentHit = await findMobilePostedComment(mobilePage, snippet, altSnippets);
+      if (commentHit.found && commentHit.pending) {
+        sawPending = true;
+        continue;
+      }
+      if (commentHit.found && !commentHit.pending) break;
+      if (i === 1 && !sawPending) {
+        const retrySent = await submitMobileComment(mobilePage);
+        if (!retrySent.clicked && mobilePage.keyboard?.press) {
+          await mobilePage.keyboard.press('Enter').catch(() => {});
+        }
+      }
+    }
+    if (!commentHit.found || commentHit.pending) {
+      return {
+        ok: false,
+        commented: sawPending,
+        pinned: false,
+        viaMobile: true,
+        error: sawPending ? '手机端留言已提交但等待发布确认超时。' : '手机端未在评论区确认到刚发表的留言。',
+      };
+    }
+
+    // 5. 长按留言气泡（或点击行内菜单按钮）打开手机端操作面板，点击「置顶评论 / Pin comment」
+    await step(task, desktopPage, '手机端留言已发出，正在长按留言选择「置顶评论」…');
+    let pinRes = { menuOpen: false, clicked: false, items: [] };
+    if (commentHit.menuBtn) {
+      await tapAtMobile(mobilePage, cdp, commentHit.menuBtn.bx, commentHit.menuBtn.by, sleep);
+      await sleep(850);
+      pinRes = await clickPinInMobileSheet(mobilePage);
+    }
+
+    const points = Array.isArray(commentHit.pressPoints) ? commentHit.pressPoints : [];
+    for (let attempt = 0; !pinRes.clicked && !pinRes.menuOpen && attempt < Math.min(2, points.length); attempt++) {
+      const pt = points[attempt];
+      await longPressAtMobile(mobilePage, cdp, pt.x, pt.y, attempt === 0 ? 950 : 1150, sleep);
+      await sleep(850);
+      pinRes = await clickPinInMobileSheet(mobilePage);
+    }
+
+    if (pinRes.clicked) {
+      await sleep(1000);
+      await clickVisibleButtonMatching(mobilePage, [PIN_CONFIRM_RE.source], { scopeSelector: '[role="dialog"]' });
+      await sleep(900);
+      const verifiedPinned = await mobilePage.evaluate(badgeReSrc => {
+        /*VERIFY_MOBILE_PINNED_BADGE*/
+        return new RegExp(badgeReSrc, 'i').test(String(document.body?.innerText || '').slice(0, 12000));
+      }, PINNED_BADGE_RE.source).catch(() => false);
+      logger?.info?.('手机端模拟置顶留言完成', JSON.stringify({ link, mobileUrl, pinned: true, verifiedPinned, emulated: emu.emulated, isGroup }));
+      return {
+        ok: true,
+        commented: true,
+        pinned: true,
+        verifiedPinned: Boolean(verifiedPinned),
+        viaMobile: true,
+        message: '已通过手机端模拟自动发表留言并置顶',
+      };
+    }
+
+    if (pinRes.menuOpen && !pinRes.clicked) {
+      return {
+        ok: true,
+        commented: true,
+        pinned: false,
+        pinUnsupported: true,
+        viaMobile: true,
+        menuItems: pinRes.items,
+        message: isGroup
+          ? '已通过手机端自动发表留言，但当前小组帖菜单中无「置顶评论」选项（小组通常仅管理员可置顶）。'
+          : '已通过手机端自动发表留言，但操作菜单中未看到「置顶评论」选项。',
+      };
+    }
+
+    return {
+      ok: true,
+      commented: true,
+      pinned: false,
+      viaMobile: true,
+      needsDesktopPinFallback: true,
+      message: '已通过手机端自动发表留言，正在尝试补充置顶…',
+    };
+  } catch (err) {
+    logger?.warn?.('手机端模拟置顶留言异常，将回退桌面端处理', JSON.stringify({ link, error: String(err?.message || err || '').slice(0, 220) }));
+    return { ok: false, commented: false, pinned: false, viaMobile: true, error: String(err?.message || err || '') };
+  } finally {
+    try { await cdp?.detach?.().catch(() => {}); } catch {}
+    try { await mobilePage?.close?.().catch(() => {}); } catch {}
+  }
+}
+
 async function commentAndPinOnPostInBrowser({
   page,
   context = null,
@@ -417,6 +1053,7 @@ async function commentAndPinOnPostInBrowser({
   ensurePageIdentity = null,
   isGroup = false,
   initialDelayMs = 4500,
+  useMobilePin = true,
   ai = null,
   store = null,
   settings = null,
@@ -438,47 +1075,78 @@ async function commentAndPinOnPostInBrowser({
     try { await ensurePageIdentity(page, context, pageEntity, task); } catch {}
   }
 
+  // V8.1.92: 优先使用手机端模拟窗口（m.facebook.com + CDP 触控长按）发评并置顶，避免桌面端隐藏置顶入口，确保评论始终置顶在最上方！
+  let alreadyCommented = false;
+  if (useMobilePin !== false && context && typeof context.newPage === 'function' && toMobileFacebookUrl(link)) {
+    const mobileRes = await commentAndPinViaMobileInBrowser({
+      context,
+      desktopPage: page,
+      link,
+      commentText: cleanComment,
+      isGroup,
+      task,
+      step,
+      logger,
+      sleep,
+    });
+    if (mobileRes.pinned) return mobileRes;
+    if (mobileRes.commented && mobileRes.pinUnsupported) return mobileRes;
+    if (mobileRes.commented) {
+      alreadyCommented = true;
+      logger?.info?.('手机端已发表留言，转桌面端补充执行置顶（绝不重复评论）', JSON.stringify({ link }));
+    }
+  }
+
   if (!sameFacebookPostUrl(page.url?.(), link)) {
-    await step(task, page, '正在打开刚发布的帖文准备置顶留言…');
+    await step(task, page, alreadyCommented ? '正在打开刚发布的帖文补充置顶留言…' : '正在打开刚发布的帖文准备置顶留言…');
     await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await sleep(2500);
   }
   await dismissFacebookObstructions(page, { logger, sleep });
 
-  // 1. 寻找评论输入框（Reels / 剧场页可能需要先点开“评论”图标或等待抽屉加载）
-  let box = await findVisibleCommentBox(page);
-  for (let tryOpen = 0; !box.found && tryOpen < 3; tryOpen++) {
-    if (tryOpen === 0) {
+  if (!alreadyCommented) {
+    // 1. 寻找评论输入框（Reels / 剧场页可能需要先点开“评论”图标或等待抽屉加载）
+    let box = await findVisibleCommentBox(page);
+    for (let tryOpen = 0; !box.found && tryOpen < 3; tryOpen++) {
+      if (tryOpen === 0) {
+        await clickVisibleButtonMatching(page, [COMMENT_TOGGLE_RE.source], { excludeLabelReSrc: /点赞|讚|分享|转发|收藏|举报|like|share|save|report/i.source });
+        await sleep(1600);
+      } else if (tryOpen === 1 && page.mouse?.wheel) {
+        await page.mouse.wheel(0, 420).catch(() => {});
+        await sleep(1100);
+      } else {
+        await sleep(1400);
+      }
+      box = await findVisibleCommentBox(page);
+    }
+    if (!box.found) {
+      return { ok: false, commented: false, pinned: false, error: '未在帖文页面找到评论输入框（可能该帖未开放评论或布局暂未加载）。' };
+    }
+
+    // 2. 聚焦评论输入框、逐字填入留言并精准提交（先尝试评论表单内部按钮，否则 Enter 提交，绝不误点全页「评论」开关或「发送」分享按钮！）
+    await step(task, page, '正在自动发表留言…');
+    if (page.mouse?.click && box.bx > 0 && box.by > 0) {
+      await page.mouse.move?.(box.bx, box.by).catch(() => {});
+      await sleep(100);
+      await page.mouse.click(box.bx, box.by).catch(() => {});
+    }
+    await sleep(400);
+
+    const fallbackLoc = typeof page.locator === 'function' ? page.locator('[role="textbox"][contenteditable="true"]').last() : null;
+    await typeMultilineText(page, cleanComment, fallbackLoc);
+    await sleep(550);
+
+    const formSubmitted = await submitCommentInsideForm(page, COMMENT_SUBMIT_RE.source);
+    if (!formSubmitted.clicked && page.keyboard?.press) {
+      await page.keyboard.press('Enter').catch(() => {});
+    }
+  } else {
+    // 手机端已发评，桌面端只需先展开评论区再寻找刚发的留言去置顶
+    const box = await findVisibleCommentBox(page);
+    if (!box.found) {
       await clickVisibleButtonMatching(page, [COMMENT_TOGGLE_RE.source], { excludeLabelReSrc: /点赞|讚|分享|转发|收藏|举报|like|share|save|report/i.source });
-      await sleep(1600);
-    } else if (tryOpen === 1 && page.mouse?.wheel) {
-      await page.mouse.wheel(0, 420).catch(() => {});
-      await sleep(1100);
-    } else {
       await sleep(1400);
     }
-    box = await findVisibleCommentBox(page);
-  }
-  if (!box.found) {
-    return { ok: false, commented: false, pinned: false, error: '未在帖文页面找到评论输入框（可能该帖未开放评论或布局暂未加载）。' };
-  }
-
-  // 2. 聚焦评论输入框、逐字填入留言并精准提交（先尝试评论表单内部按钮，否则 Enter 提交，绝不误点全页「评论」开关或「发送」分享按钮！）
-  await step(task, page, '正在自动发表留言…');
-  if (page.mouse?.click && box.bx > 0 && box.by > 0) {
-    await page.mouse.move?.(box.bx, box.by).catch(() => {});
-    await sleep(100);
-    await page.mouse.click(box.bx, box.by).catch(() => {});
-  }
-  await sleep(400);
-
-  const fallbackLoc = typeof page.locator === 'function' ? page.locator('[role="textbox"][contenteditable="true"]').last() : null;
-  await typeMultilineText(page, cleanComment, fallbackLoc);
-  await sleep(550);
-
-  const formSubmitted = await submitCommentInsideForm(page, COMMENT_SUBMIT_RE.source);
-  if (!formSubmitted.clicked && page.keyboard?.press) {
-    await page.keyboard.press('Enter').catch(() => {});
   }
 
   // 3. 等待新留言出现在评论区（兼容 URL 链接截断、表情与「最相关 → 最新」排序切换）
@@ -489,7 +1157,7 @@ async function commentAndPinOnPostInBrowser({
     await sleep(1200);
     commentHit = await findPostedCommentAndMenu(page, snippet, altSnippets);
     if (commentHit.found) break;
-    if (i === 1) {
+    if (i === 1 && !alreadyCommented) {
       const retryBtn = await submitCommentInsideForm(page, COMMENT_SUBMIT_RE.source);
       if (!retryBtn.clicked && page.keyboard?.press) await page.keyboard.press('Enter').catch(() => {});
     }
@@ -504,6 +1172,9 @@ async function commentAndPinOnPostInBrowser({
     }
   }
   if (!commentHit.found) {
+    if (alreadyCommented) {
+      return { ok: true, commented: true, pinned: false, viaMobile: true, message: '已通过手机端自动发表留言，但桌面端未定位到该留言菜单，请人工置顶。' };
+    }
     return { ok: false, commented: false, pinned: false, error: '已提交留言，但 14 秒内未在评论区确认到该留言（请检查该专页在此帖是否允许评论）。' };
   }
 
@@ -1595,17 +2266,19 @@ async function editFacebookPostInBrowser({
   };
   if (typeof resolveCaption === 'function') {
     await runResolveCaption(undefined);
-    // V8.1.79: 爆款跑量保护命中时，直接跳过改帖并保护自然推荐流量！
-    if (autoDecision?.skipEdit) {
-      await step(task, page, autoDecision.summary || '🔥 帖文跑量很快，本轮暂不改帖以保护推荐流量');
-      logger?.info?.('自动改帖触发爆款跑量保护跳过', JSON.stringify({ link, summary: autoDecision.summary || '', metrics: liveMetrics }));
+    // V8.1.92: 增长良好 / 跑量保护命中时，本次暂不修改文案，交由外层自动按全局设置往后推迟（只推迟不跳过）
+    if (autoDecision?.skipEdit || autoDecision?.deferEdit) {
+      const isDefer = Boolean(autoDecision?.deferEdit || autoDecision?.action === 'hot_skip');
+      await step(task, page, autoDecision.summary || (isDefer ? '⏩ 帖文增长良好，本次先不改并自动往后推迟' : '🔥 帖文跑量很快，本轮暂不改帖'));
+      logger?.info?.(isDefer ? '自动改帖触发增长保护自动推迟' : '自动改帖触发跳过', JSON.stringify({ link, action: autoDecision?.action || '', summary: autoDecision.summary || '', metrics: liveMetrics }));
       return {
         ok: true,
         skipped: true,
+        deferred: isDefer,
         autoDecision,
         beforeMetrics: liveMetrics,
         executedAt: new Date().toISOString(),
-        message: autoDecision.summary || '帖文正在快速起量，本轮暂不改帖',
+        message: autoDecision.summary || (isDefer ? '帖文正在快速增长，已自动往后推迟' : '帖文正在快速起量，本轮暂不改帖'),
       };
     }
     if (!targetCaption.trim()) throw actionError('自动改帖生成的目标文案为空，已停止操作。');
@@ -2239,11 +2912,13 @@ module.exports = {
   SAFE_DISMISS_BTN_RE,
   actionError,
   sameFacebookPostUrl,
+  toMobileFacebookUrl,
   classifyFacebookPostLayout,
   dismissFacebookObstructions,
   scrollEditContainerToRevealSave,
   captionsMatchForEdit,
   readEditorText,
+  commentAndPinViaMobileInBrowser,
   commentAndPinOnPostInBrowser,
   editPostViaMetaBusinessSuite,
   editPostViaMobileFallback,
