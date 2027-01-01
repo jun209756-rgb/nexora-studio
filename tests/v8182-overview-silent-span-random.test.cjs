@@ -110,11 +110,13 @@ test('V8.1.88 静默开关严格隔离：静默采集不影响改帖，静默改
     };
   };
 
+  const fixedNow = Date.parse('2026-12-31T19:30:00.000Z');
   const browser = createBrowserService({
     store,
     vault: { getAccount: async () => ({}), getCookies: async () => [], redact: s => String(s ?? '') },
     dataDir: dir,
     media: { pathFor: async () => '', saveRemoteThumbnail: async () => '' },
+    clock: () => fixedNow,
     sleep: async () => {},
     launchContext: async (_folder, opts) => {
       launches.push({ headless: opts.headless });
