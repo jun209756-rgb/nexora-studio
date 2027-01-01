@@ -260,5 +260,5 @@ test('V8.1.98 browser.cjs 结构防回归：学习 actingId、水合专页时间
   assert.ok(src.includes('function readDetailFallbackCaption('), '应具备复用的 readDetailFallbackCaption 辅助函数');
   assert.ok(src.includes('async function runRecoveredPinnedComment('), '应具备核查回填后补发置顶留言的辅助函数');
   assert.ok(src.includes('const isPublishTask = taskType === \'publish\';'), 'decideAutoCloseBrowser 应限定诊断后关窗仅作用于 publish 任务');
-  assert.ok(src.includes('await page.bringToFront().catch(() => {});\n      throw new UserActionError(\'重新核查未找到可确认的帖文链接'), '重新核查未找到链接时应把浏览器窗口置前且不关闭');
+  assert.match(src, /await page\.bringToFront\(\)\.catch\(\(\) => \{\}\);\r?\n\s+throw new UserActionError\('重新核查未找到可确认的帖文链接/, '重新核查未找到链接时应把浏览器窗口置前且不关闭');
 });
