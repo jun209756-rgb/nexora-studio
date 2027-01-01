@@ -49,9 +49,9 @@ const { defaultMusePoolState, normalizeMusePoolState } = require('../src/main/mu
 test('V8.1.89 版本号与 Muse 账号池默认下线回归校验', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.89');
-  assert.equal(lock.version, '8.1.89');
-  assert.equal(lock.packages[''].version, '8.1.89');
+  assert.equal(pkg.version, '8.1.90');
+  assert.equal(lock.version, '8.1.90');
+  assert.equal(lock.packages[''].version, '8.1.90');
 
   assert.equal(defaultMusePoolState().enabled, false);
   assert.equal(defaultMusePoolState().museAgentFirst, false);
@@ -355,8 +355,8 @@ test('V8.1.89 界面与自动采集同步源码回归：专页切换记忆、按
   assert.ok(overviewSrc.includes('autoCollectLastCompletedAt'));
 
   const modalSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/PostEditModal.jsx'), 'utf8');
-  assert.ok(modalSrc.includes('computeEditRoundTimeline') && modalSrc.includes('overdue_skip') && modalSrc.includes('离线错过已跳过'));
-  assert.ok(modalSrc.includes('本轮阶段净增'));
+  assert.ok((modalSrc.includes('computeEditRoundTimeline') || modalSrc.includes('computeUnifiedEditCards')) && modalSrc.includes('overdue_skip') && modalSrc.includes('离线错过已跳过'));
+  assert.ok(modalSrc.includes('阶段净增'));
 
   const autoPanelSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/AutoEditPanel.jsx'), 'utf8');
   assert.ok(autoPanelSrc.includes('overdueSkipMinutes') && autoPanelSrc.includes('纯本地内置全界面引擎'));

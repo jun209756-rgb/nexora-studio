@@ -4,6 +4,7 @@ export const {
   EDIT_STATUSES,
   computeEditMetricsDelta,
   computeEditRoundTimeline,
+  computeUnifiedEditCards,
   summarizeRecordEditGrowth,
   editsForRecord,
   formatDeltaSigned,

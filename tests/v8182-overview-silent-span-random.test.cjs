@@ -19,7 +19,7 @@ const {
 } = require('../src/main/auto-edit-rules.cjs');
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.89');
+  assert.equal(pkg.version, '8.1.90');
 });
 
 test('V8.1.88 静默开关严格隔离：静默采集不影响改帖，静默改帖独立开关控制改帖无头且不影响发帖', async t => {
@@ -193,8 +193,8 @@ test('V8.1.88 界面精简校验：纯手输频率/推迟时长、跨度数字+�
   assert.ok(panelSrc.includes('editPostSilent') && panelSrc.includes('静默改帖'));
 
   const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'App.jsx'), 'utf8');
-  assert.ok(appSrc.includes('EditOverviewView') && appSrc.includes("['edit-overview','edit','改帖总览']"));
+  assert.ok(!appSrc.includes("['edit-overview','edit','改帖总览']"), 'V8.1.90 已将逐轮改帖增长卡片整合到发布记录与采集，移除冗余的改帖总览侧栏入口');
 
-  const overviewSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'EditOverview.jsx'), 'utf8');
-  assert.ok(overviewSrc.includes('改帖总览与增长复盘') && overviewSrc.includes('summarizeRecordEditGrowth'));
+  const modalSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'PostEditModal.jsx'), 'utf8');
+  assert.ok(modalSrc.includes('computeUnifiedEditCards') && modalSrc.includes('逐轮改帖进度与阶段净增'));
 });

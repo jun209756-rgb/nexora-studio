@@ -1422,3 +1422,56 @@ tr.drag-over-below td{box-shadow:inset 0 -2.5px 0 #2563eb;background:#f4f8ff}
 .pe-round-summary-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#fff;border:1px solid #cbd5e1;color:#1e293b;font-size:11px;font-variant-numeric:tabular-nums}
 .pe-round-summary-chip.up{border-color:#86efac;background:#f0fdf4;color:#166534}
 .pe-round-interval-tag{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;font-size:11px;font-weight:600}
+
+/* V8.1.90: 帖文下方「从左到右」逐轮改帖统一卡片 + 可折叠采集控制台 + SmartPageSelect 头像 */
+.collection-console.collapsed{padding-top:14px;padding-bottom:14px;gap:8px}
+.collect-collapsed-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:3px}
+.sf-gs-page-avatar{width:18px;height:18px;border-radius:50%;object-fit:cover;flex:0 0 18px;border:1px solid rgba(15,23,42,.1)}
+.sf-gs-page-avatar.fallback{display:inline-flex;align-items:center;justify-content:center;background:#e0ecff;color:#1d4ed8;font-size:10.5px;font-weight:700;border-color:#bfdbfe}
+.pe-cards-strip{background:#f8fbff;border-color:#dce8f9;gap:9px}
+.pe-cards-chain{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px}
+.pe-card-connector{display:inline-flex;align-items:center;gap:4px;align-self:center;padding:0 1px}
+.pe-card-connector-badge{padding:2px 8px;border-radius:999px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-size:11px;font-weight:600;white-space:nowrap}
+.pe-card-connector-arrow{color:#94a3b8;font-weight:700;font-size:13px}
+.pe-card{flex:0 1 258px;min-width:222px;max-width:300px;display:flex;flex-direction:column;gap:5px;padding:9px 11px;border-radius:11px;background:#fff;border:1px solid #dbe7f5;font-size:12px;transition:border-color .15s,box-shadow .15s}
+.pe-card.pe-card-succeeded{background:#f0fdf4;border-color:#bbf7d0}
+.pe-card.pe-card-succeeded.is-latest{background:#ecfdf5;border-color:#86efac}
+.pe-card.pe-card-scheduled{background:#fffdf5;border-color:#fde68a}
+.pe-card.pe-card-running,.pe-card.pe-card-queued{background:#eff6ff;border-color:#93c5fd}
+.pe-card.pe-card-skipped{background:#fff7ed;border-color:#fed7aa}
+.pe-card.pe-card-failed{background:#fff5f5;border-color:#fecaca}
+.pe-card.pe-card-canceled{background:#f8fafc;border-color:#e2e8f0;opacity:.76}
+.pe-card.is-editing{border-color:#2563eb!important;box-shadow:0 0 0 2.5px rgba(37,99,235,.16)}
+.pe-card-top{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.pe-card-seq{display:inline-flex;align-items:center;padding:1.5px 8px;border-radius:999px;font-size:11.5px;font-weight:700;color:#fff;background:#2563eb}
+.pe-card-seq.pe-seq-succeeded{background:#059669}
+.pe-card-seq.pe-seq-scheduled{background:#d97706}
+.pe-card-seq.pe-seq-running,.pe-card-seq.pe-seq-queued{background:#2563eb}
+.pe-card-seq.pe-seq-skipped{background:#ea580c}
+.pe-card-seq.pe-seq-failed{background:#dc2626}
+.pe-card-seq.pe-seq-canceled{background:#64748b}
+.pe-card-interval{font-size:11px;font-weight:600;color:#1d4ed8;background:#eff6ff;padding:1px 6px;border-radius:6px;white-space:nowrap}
+.pe-card-time{font-size:11px;color:#64748b;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pe-card-range{line-height:1.3}
+.pe-card-deltas{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:1px}
+.pe-card-snap{font-size:10.5px!important;font-variant-numeric:tabular-nums;line-height:1.35}
+.pe-card-timing-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:1px}
+.pe-running-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:11px;font-weight:600}
+.pe-card-preview{display:flex;flex-direction:column;gap:3px;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.78);border:1px solid rgba(148,163,184,.25);margin-top:2px}
+.pe-card-preview.upcoming{background:#fff;border-color:#f3e1a9}
+.pe-card-preview.executed{background:rgba(255,255,255,.72);border-color:#c6f0d5}
+.pe-card-preview-label{font-size:10.5px;color:#64748b;font-weight:600}
+.pe-card-preview-text{font-size:12px;color:#0f172a;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;white-space:pre-wrap}
+.pe-card-zh{display:flex;align-items:flex-start;gap:4px;font-size:11px;color:#0369a1;line-height:1.35;padding-top:2px;border-top:1px dashed #e2e8f0}
+.pe-card-zh>span{flex:none;padding:0 5px;border-radius:999px;background:#e0f2fe;color:#0284c7;font-size:10px;font-weight:650}
+.pe-card-hint{font-size:10.5px;color:#059669;line-height:1.35}
+.pe-card-status-body{display:flex;flex-direction:column;gap:4px;flex:1}
+.pe-card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:auto;padding-top:5px;border-top:1px dashed rgba(148,163,184,.3)}
+.pe-card-btn{border:1px solid #d5e1f0;background:#fff;color:#334155;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:550;cursor:pointer;line-height:1.45;transition:all .12s}
+.pe-card-btn:hover{border-color:#60a5fa;color:#1d4ed8;background:#eff6ff}
+.pe-card-btn.primary{border-color:#93c5fd;background:#eff6ff;color:#1d4ed8;font-weight:650}
+.pe-card-btn.active{border-color:#2563eb;background:#2563eb;color:#fff}
+.pe-card-btn.danger:hover{border-color:#fca5a5;color:#dc2626;background:#fef2f2}
+.pe-card-more{flex:0 0 132px;min-height:110px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:10px;border-radius:11px;border:1.5px dashed #93c5fd;background:#f0f7ff;color:#1d4ed8;cursor:pointer;transition:all .15s;text-align:center}
+.pe-card-more:hover{background:#dbeafe;border-color:#2563eb}
+.pe-card-more small{color:#475569;font-size:11px}

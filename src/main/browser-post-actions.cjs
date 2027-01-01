@@ -1146,6 +1146,19 @@ async function editPostViaMobileFallback({
   };
 }
 
+async function withShortTimeout(promise, ms = 2500, fallback = null) {
+  if (!promise || typeof promise.then !== 'function') return promise;
+  let timer = null;
+  try {
+    return await Promise.race([
+      promise.catch(() => fallback),
+      new Promise(resolve => { timer = setTimeout(() => resolve(fallback), ms); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function cleanEditorText(raw, placeholder = '') {
   const s = String(raw || '').replace(/\r\n/g, '\n').replace(/\u200b/g, '').trim();
   if (!s) return '';
@@ -1166,11 +1179,12 @@ function captionsMatchForEdit(actual, expected, matchFn = defaultCaptionsMatch) 
   return matchFn(stripVs(actual), stripVs(expected));
 }
 
-// V8.1.80: 读取编辑框完整文本（含 Facebook Lexical 把表情渲染成 <img alt="✝️"> 的情况与 <textarea>.value）
+// V8.1.80 / V8.1.90: 读取编辑框完整文本（含 Facebook Lexical 把表情渲染成 <img alt="✝️"> 的情况与 <textarea>.value）
+// 所有 locator.evaluate / innerText 均强制带 2.5s 超时保护，彻底杜绝编辑框关闭/卸载后卡死 Playwright 30s 默认超时！
 async function readEditorText(editor, placeholder = '') {
   if (!editor) return '';
   if (typeof editor.evaluate === 'function') {
-    const rich = await editor.evaluate(el => {
+    const rich = await withShortTimeout(editor.evaluate(el => {
       if (!el) return '';
       const tag = String(el.tagName || '').toUpperCase();
       if (tag === 'TEXTAREA' || tag === 'INPUT') return String(el.value || '');
@@ -1195,20 +1209,22 @@ async function readEditorText(editor, placeholder = '') {
       };
       walk(el);
       return parts.join('');
-    }).catch(() => null);
+    }, undefined, { timeout: 2500 }), 3000, null);
     if (typeof rich === 'string') return cleanEditorText(rich, placeholder);
   }
-  const raw = String((await editor.innerText?.().catch(() => '')) || '');
+  const raw = typeof editor.innerText === 'function'
+    ? String((await withShortTimeout(editor.innerText({ timeout: 2500 }), 3000, '')) || '')
+    : '';
   return cleanEditorText(raw, placeholder);
 }
 
-// V8.1.85: 毫秒级精准聚焦编辑框（优先通过 boundingBox 真实鼠标点入 + DOM focus，彻底避免 Facebook 占位符层拦截 editor.click() 卡 5 秒！）
+// V8.1.85 / V8.1.90: 毫秒级精准聚焦编辑框（带短超时保护，绝不因编辑框已卸载而卡 30s）
 async function focusEditorForEdit(page, editor, sleep = defaultSleep) {
   if (!editor) return;
-  try { await editor.scrollIntoViewIfNeeded?.({ timeout: 1500 }); } catch {}
+  try { await withShortTimeout(editor.scrollIntoViewIfNeeded?.({ timeout: 1500 }), 1800, null); } catch {}
   let clicked = false;
   if (typeof editor.boundingBox === 'function' && typeof page.mouse?.click === 'function') {
-    const box = await editor.boundingBox().catch(() => null);
+    const box = await withShortTimeout(editor.boundingBox({ timeout: 2000 }), 2500, null);
     if (box && box.width >= 12 && box.height >= 12) {
       const tx = Math.round(box.x + Math.min(box.width * 0.5, 140));
       const ty = Math.round(box.y + Math.min(box.height * 0.5, 36));
@@ -1217,15 +1233,15 @@ async function focusEditorForEdit(page, editor, sleep = defaultSleep) {
     }
   }
   if (!clicked && typeof editor.click === 'function') {
-    await editor.click({ timeout: 2000, force: true }).catch(() => editor.click({ timeout: 1500 }).catch(() => {}));
+    await withShortTimeout(editor.click({ timeout: 2000, force: true }), 2500, null);
   }
   if (typeof editor.evaluate === 'function') {
-    await editor.evaluate(el => { try { el?.focus?.(); } catch {} }).catch(() => {});
+    await withShortTimeout(editor.evaluate(el => { try { el?.focus?.(); } catch {} }, undefined, { timeout: 2000 }), 2500, null);
   }
   await sleep(140);
 }
 
-// V8.1.80 / V8.1.85: 彻底清空编辑框（适配多行/表情/长文案改短文案场景）并以真实键盘优先写入，避免 Lexical fill() 不触发脏状态
+// V8.1.80 / V8.1.85 / V8.1.90: 彻底清空编辑框（适配多行/表情/长文案改短文案场景）并以真实键盘优先写入，避免 Lexical fill() 不触发脏状态
 async function clearEditorThoroughly(page, editor, placeholder = '', sleep = defaultSleep) {
   await focusEditorForEdit(page, editor, sleep);
   for (let round = 0; round < 3; round++) {
@@ -1246,7 +1262,7 @@ async function clearEditorThoroughly(page, editor, placeholder = '', sleep = def
     if (!(await readEditorText(editor, placeholder))) return true;
   }
   if (typeof editor.evaluate === 'function') {
-    await editor.evaluate(el => {
+    await withShortTimeout(editor.evaluate(el => {
       if (!el) return;
       const tag = String(el.tagName || '').toUpperCase();
       if (tag === 'TEXTAREA' || tag === 'INPUT') {
@@ -1264,7 +1280,7 @@ async function clearEditorThoroughly(page, editor, placeholder = '', sleep = def
         sel.addRange(range);
         document.execCommand('delete', false);
       } catch {}
-    }).catch(() => {});
+    }, undefined, { timeout: 2500 }), 3000, null);
     await sleep(150);
   }
   return !(await readEditorText(editor, placeholder));
@@ -1272,7 +1288,7 @@ async function clearEditorThoroughly(page, editor, placeholder = '', sleep = def
 
 async function replaceEditorCaption(page, editor, targetCaption, placeholder = '', { captionsMatch = defaultCaptionsMatch, sleep = defaultSleep } = {}) {
   const isNativeTextarea = typeof editor.evaluate === 'function'
-    ? await editor.evaluate(el => ['TEXTAREA', 'INPUT'].includes(String(el?.tagName || '').toUpperCase())).catch(() => false)
+    ? await withShortTimeout(editor.evaluate(el => ['TEXTAREA', 'INPUT'].includes(String(el?.tagName || '').toUpperCase()), undefined, { timeout: 2500 }), 3000, false)
     : false;
 
   // 原生 textarea 可直接 fill；Lexical contenteditable 优先真实键盘清空+输入，绝不先用 fill() 破坏 Lexical 脏状态！
@@ -1293,14 +1309,14 @@ async function replaceEditorCaption(page, editor, targetCaption, placeholder = '
   // 路径 2：Lexical 原生 ClipboardEvent('paste') 注入兜底（应对输入法/焦点异常吞字符，且会触发 Lexical 内部脏状态）
   if (!isNativeTextarea && typeof editor.evaluate === 'function') {
     await clearEditorThoroughly(page, editor, placeholder, sleep);
-    await editor.evaluate((el, text) => {
+    await withShortTimeout(editor.evaluate((el, text) => {
       try {
         el.focus();
         const dt = new DataTransfer();
         dt.setData('text/plain', String(text || ''));
         el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
       } catch {}
-    }, targetCaption).catch(() => {});
+    }, targetCaption, { timeout: 2500 }), 3000, null);
     await sleep(360);
     if (captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch)) {
       await nudgeEditorDirtyState(page, editor, targetCaption, placeholder, { captionsMatch, sleep, fullRetype: false });
@@ -1328,10 +1344,16 @@ async function replaceEditorCaption(page, editor, targetCaption, placeholder = '
   return captionsMatchForEdit(await readEditorText(editor, placeholder), targetCaption, captionsMatch);
 }
 
-// V8.1.80: 当「保存」按钮仍呈灰色禁用（常见于长文案改短文案、纯表情文案 ✝️✝️ 等 Lexical 编辑器）时，
+// V8.1.80 / V8.1.90: 当「保存」按钮仍呈灰色禁用（常见于长文案改短文案、纯表情文案 ✝️✝️ 等 Lexical 编辑器）时，
 // 通过真实硬件键击（Space + Backspace 或清空后真实键击重填）强制激活 React/Lexical 脏状态，且保持目标文案一字不差。
+// 执行前先核实编辑框仍可见，避免弹窗已关闭后误按 Space/End 切到下一条 Reels 或卡死 30s 超时！
 async function nudgeEditorDirtyState(page, editor, targetCaption, placeholder = '', { captionsMatch = defaultCaptionsMatch, sleep = defaultSleep, fullRetype = false } = {}) {
-  await editor.click?.({ timeout: 3000 }).catch(() => {});
+  if (!editor) return false;
+  if (typeof editor.isVisible === 'function') {
+    const alive = await withShortTimeout(editor.isVisible(), 1500, true);
+    if (!alive) return false;
+  }
+  await withShortTimeout(editor.click?.({ timeout: 2500 }), 3000, null);
   await sleep(140);
   if (fullRetype) {
     await clearEditorThoroughly(page, editor, placeholder, sleep);
@@ -1353,12 +1375,16 @@ async function nudgeEditorDirtyState(page, editor, targetCaption, placeholder = 
     await sleep(280);
   }
   if (typeof editor.evaluate === 'function') {
-    await editor.evaluate(el => {
+    await withShortTimeout(editor.evaluate(el => {
       if (!el) return;
       try { el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText' })); } catch {
         try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
       }
-    }).catch(() => {});
+    }, undefined, { timeout: 2500 }), 3000, null);
+  }
+  if (typeof editor.isVisible === 'function') {
+    const stillAlive = await withShortTimeout(editor.isVisible(), 1200, true);
+    if (!stillAlive) return true;
   }
   // 核对文案仍与目标一致；若 Space/Backspace 意外影响了光标位置，立刻无损恢复目标文案
   const cur = await readEditorText(editor, placeholder);
@@ -1367,6 +1393,7 @@ async function nudgeEditorDirtyState(page, editor, targetCaption, placeholder = 
     await typeMultilineText(page, targetCaption, editor);
     await sleep(320);
   }
+  return true;
 }
 
 async function editFacebookPostInBrowser({
@@ -1842,14 +1869,18 @@ async function editFacebookPostInBrowser({
   }
 
   if (dialog) {
-    // 检查真正的编辑弹窗是否已关闭（避免小组帖灯箱/通知弹窗/审核提示占着 [role="dialog"].nth(0) 造成假未关闭！）
+    // V8.1.90: 精准识别编辑弹窗是否已保存关闭（彻底修复 Reels 剧场本身带 [role="dialog"] + 纯表情 ☦️☦️ 渲染为 <img alt> 导致假未关闭并卡死 60 秒的问题！）
     const checkEditDialogState = async () => {
-      const stillVisible = await dialog.isVisible?.().catch(() => false);
+      const stillVisible = await withShortTimeout(dialog.isVisible?.(), 1500, false);
       if (!stillVisible) return { closed: true, reason: 'dialog-hidden' };
-      const domState = await page.evaluate(({ tagged, saveReSrc, nonPostSrc, captionSnippet }) => {
+      const origEditorVisible = typeof editor.isVisible === 'function'
+        ? await withShortTimeout(editor.isVisible(), 1200, true)
+        : true;
+      const domState = await withShortTimeout(page.evaluate(({ tagged, saveReSrc, nonPostSrc, editHeadingSrc, captionSnippet }) => {
         /*CHECK_EDIT_DIALOG_STATE*/
         const saveRe = new RegExp(saveReSrc, 'i');
         const nonPostRe = new RegExp(nonPostSrc, 'i');
+        const editHeadingRe = new RegExp(editHeadingSrc, 'i');
         const isVis = el => {
           if (!el) return false;
           const r = el.getBoundingClientRect();
@@ -1864,6 +1895,11 @@ async function editFacebookPostInBrowser({
         const scope = targetDlg || [...document.querySelectorAll('[role="dialog"]')].filter(isVis).pop() || null;
         if (!scope) return { closed: true, reason: 'no-visible-dialog' };
         const dlgText = String(scope.innerText || '').replace(/\s+/g, ' ').trim();
+        const headingText = [...scope.querySelectorAll('h1,h2,h3,[role="heading"]')]
+          .filter(isVis)
+          .map(h => String(h.innerText || '').replace(/\s+/g, ' ').trim())
+          .join(' ');
+        const hasEditHeading = editHeadingRe.test(headingText) || editHeadingRe.test(dlgText.slice(0, 120));
         // 小组帖编辑提交后常见“等待管理员批准 / 已保存更改”确认弹窗
         const pendingApprovalNotice = /等待管理员批准|等待管理員核准|待审核|待審核|pending approval|submitted for approval|changes saved|已保存更改|已儲存變更|измене су сачуване|cambios guardados|modifications enregistrées/i.test(dlgText);
         const editors = [...scope.querySelectorAll('[role="textbox"][contenteditable="true"], [data-lexical-editor="true"], textarea')]
@@ -1886,12 +1922,31 @@ async function editFacebookPostInBrowser({
         const saveBtn = saveBtns[saveBtns.length - 1] || null;
         const saveBtnDisabled = saveBtn ? (saveBtn.disabled === true || saveBtn.getAttribute('aria-disabled') === 'true') : null;
         const saveRect = saveBtn ? saveBtn.getBoundingClientRect() : null;
-        if (!editors.length && !saveBtn && captionSnippet && String(document.body?.innerText || '').includes(captionSnippet)) {
-          return { closed: true, reason: 'verified-caption-on-page' };
-        }
         const errorText = /(?:出错了|發生錯誤|发生错误|无法保存|無法儲存|请稍后再试|請稍後再試|未能保存|something went wrong|couldn't save|unable to edit|try again later|temporarily blocked)/i.test(dlgText)
           ? dlgText.slice(0, 180)
           : '';
+        // V8.1.90: 编辑框与保存按钮都已消失且无报错（排除极短暂的编辑中加载进度条），说明编辑弹窗已关闭并回到 Reels/帖子详情视图！
+        const hasBusySpinner = Boolean(scope.querySelector('[role="progressbar"], [aria-busy="true"]'));
+        if (!editors.length && !saveBtn && !errorText) {
+          if (captionSnippet) {
+            const bodyHasText = String(document.body?.innerText || '').includes(captionSnippet);
+            const bodyHasEmojiAlt = !bodyHasText && [...document.querySelectorAll('img[alt]')].some(im => {
+              const alt = String(im.getAttribute('alt') || '');
+              return alt && captionSnippet.includes(alt);
+            });
+            if (bodyHasText || bodyHasEmojiAlt) {
+              return { closed: true, reason: 'verified-caption-on-page' };
+            }
+          }
+          if (!hasEditHeading || !hasBusySpinner) {
+            return { closed: true, reason: 'edit-controls-gone' };
+          }
+        }
+        // 已退回到 Reels / 帖子查看界面（出现「查看成效分析 / 速推 Reels」且不再有保存按钮与编辑标题）
+        const viewerBack = !saveBtn && !hasEditHeading && /(?:查看成效分析|查看洞察報告|速推\s*Reels|速推帖子|see insights|view insights|boost reel|boost post)/i.test(dlgText);
+        if (viewerBack && !errorText) {
+          return { closed: true, reason: 'returned-to-post-viewer' };
+        }
         return {
           closed: false,
           hasEditor: editors.length > 0,
@@ -1905,55 +1960,73 @@ async function editFacebookPostInBrowser({
         tagged: Boolean(taggedDialog),
         saveReSrc: savePattern,
         nonPostSrc: NON_POST_EDITOR_RE.source,
+        editHeadingSrc: EDIT_DIALOG_HEADING_RE.source,
         captionSnippet: String(targetCaption || '').trim().split(/\r?\n/)[0].slice(0, 24),
-      }).catch(() => null);
-      if (domState && typeof domState === 'object') return domState;
+      }), 3000, null);
+      if (domState && typeof domState === 'object') {
+        if (!domState.closed && !origEditorVisible && !domState.hasSaveBtn && !domState.errorText) {
+          return { closed: true, reason: 'editor-detached' };
+        }
+        return domState;
+      }
+      if (!origEditorVisible) return { closed: true, reason: 'editor-detached' };
       return { closed: false, hasEditor: true, hasSaveBtn: true };
     };
 
     let closed = false;
     let lastState = null;
 
-    // 阶段 1：快速观察 4.2 秒（多数正常改帖 1~3 秒就关闭）
+    // 阶段 1：快速观察 4.2 秒（多数正常改帖 0.6~2 秒即保存关闭）
     for (let i = 0; i < 7; i++) {
       await sleep(600);
       lastState = await checkEditDialogState();
       if (lastState?.closed) { closed = true; break; }
     }
 
-    // 阶段 2：若编辑框仍开着，先用实时坐标真实鼠标点一次「保存」（解决 Facebook Group 弹窗忽略纯 DOM el.click() 的问题！）
-    if (!closed && page.mouse?.click) {
+    // 阶段 2：仅当保存按钮确实仍可见时，才用实时坐标补点一次「保存」（绝不盲点已失效坐标！）
+    if (!closed && !lastState?.errorText && lastState?.hasSaveBtn && page.mouse?.click) {
       await scrollEditContainerToRevealSave(page, primarySaveScope);
-      const rx = lastState?.saveBx > 0 ? lastState.saveBx : (saveClick.bx || 0);
-      const ry = lastState?.saveBy > 0 ? lastState.saveBy : (saveClick.by || 0);
+      const rx = lastState?.saveBx > 0 ? lastState.saveBx : 0;
+      const ry = lastState?.saveBy > 0 ? lastState.saveBy : 0;
       if (rx > 0 && ry > 0) {
         await page.mouse.move?.(rx, ry).catch(() => {});
         await sleep(90);
         await page.mouse.click(rx, ry).catch(() => {});
       }
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 8; i++) {
         await sleep(600);
         lastState = await checkEditDialogState();
         if (lastState?.closed) { closed = true; break; }
       }
     }
 
-    // 阶段 3：若仍未关闭且无 Facebook 明确报错，主动刷新一次 Lexical 脏状态 + 重新定位点击保存
+    // 阶段 3：仅当编辑输入框确实仍在页面上且无 Facebook 明确报错时，才激活脏状态并重试保存（绝不在编辑框已关闭时误操作 Reels 播放器！）
     if (!closed && !lastState?.errorText) {
-      await step(task, page, '保存后编辑框仍在，正在激活输入框状态并重试点击保存…');
-      await dismissFacebookObstructions(page, { logger, sleep });
-      await nudgeEditorDirtyState(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
-      await scrollEditContainerToRevealSave(page, primarySaveScope);
-      const retrySave = await clickSaveButtonOnce();
-      const rx = retrySave?.bx > 0 ? retrySave.bx : (lastState?.saveBx || 0);
-      const ry = retrySave?.by > 0 ? retrySave.by : (lastState?.saveBy || 0);
-      if (page.mouse?.click && rx > 0 && ry > 0) {
-        await page.mouse.click(rx, ry).catch(() => {});
-      }
-      for (let i = 0; i < 10; i++) {
-        await sleep(600);
-        lastState = await checkEditDialogState();
-        if (lastState?.closed) { closed = true; break; }
+      if (!lastState?.hasEditor && !lastState?.hasSaveBtn) {
+        closed = true;
+      } else {
+        const canStillEdit = typeof editor.isVisible === 'function'
+          ? await withShortTimeout(editor.isVisible(), 1200, true)
+          : Boolean(lastState?.hasEditor);
+        if (!canStillEdit && !lastState?.hasSaveBtn) {
+          closed = true;
+        } else if (canStillEdit) {
+          await step(task, page, '保存后编辑框仍在，正在激活输入框状态并重试点击保存…');
+          await dismissFacebookObstructions(page, { logger, sleep });
+          await nudgeEditorDirtyState(page, editor, targetCaption, edPlaceholder, { captionsMatch, sleep, fullRetype: false });
+          await scrollEditContainerToRevealSave(page, primarySaveScope);
+          const retrySave = await clickSaveButtonOnce();
+          const rx = retrySave?.bx > 0 ? retrySave.bx : (lastState?.hasSaveBtn && lastState?.saveBx > 0 ? lastState.saveBx : 0);
+          const ry = retrySave?.by > 0 ? retrySave.by : (lastState?.hasSaveBtn && lastState?.saveBy > 0 ? lastState.saveBy : 0);
+          if (page.mouse?.click && rx > 0 && ry > 0) {
+            await page.mouse.click(rx, ry).catch(() => {});
+          }
+          for (let i = 0; i < 8; i++) {
+            await sleep(600);
+            lastState = await checkEditDialogState();
+            if (lastState?.closed) { closed = true; break; }
+          }
+        }
       }
     }
 

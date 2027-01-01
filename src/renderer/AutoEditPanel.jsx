@@ -952,11 +952,6 @@ export function AutoEditConsoleCard({ selectedRecords = [], onOpenOverview = nul
             />
             <span>🔇 静默改帖</span>
           </label>
-          {onOpenOverview && (
-            <Button variant="small ghost" icon="chart" onClick={onOpenOverview}>
-              改帖总览
-            </Button>
-          )}
           {selectedRecords.length > 0 && (
             <Button variant="small primary" icon="spark" disabled={scheduling} onClick={handleApplyToSelected}>
               {scheduling ? '排程中…' : `给已选 ${selectedRecords.length} 条启动随机改帖`}

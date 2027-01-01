@@ -10,6 +10,41 @@ function FolderIcon({ size = 14 }) {
   );
 }
 
+function PageFlagIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 4v17" />
+      <path d="M5 5h11.5a1 1 0 0 1 .8 1.6L15 10l2.3 3.4a1 1 0 0 1-.8 1.6H5" />
+    </svg>
+  );
+}
+
+function pageAvatarSrc(page) {
+  if (!page || typeof page !== 'object') return '';
+  if (page.avatarMedia) {
+    return window.muse?.mediaURL ? window.muse.mediaURL(String(page.avatarMedia)) : `muse://media/${encodeURIComponent(String(page.avatarMedia))}`;
+  }
+  const raw = String(page.avatar || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('muse://media/')) return raw;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && !u.username && !u.password ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function PageMiniAvatar({ page }) {
+  const [broken, setBroken] = useState(false);
+  const src = broken ? '' : pageAvatarSrc(page);
+  if (src) {
+    return <img className="sf-gs-page-avatar" src={src} alt="" onError={() => setBroken(true)} />;
+  }
+  const ch = String(page?.name || page?.id || '专').trim().slice(0, 1);
+  return <span className="sf-gs-page-avatar fallback" aria-hidden="true">{ch}</span>;
+}
+
 function ChevronIcon({ open }) {
   return (
     <svg className={`sf-gs-chevron${open ? ' open' : ''}`} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -336,6 +371,171 @@ export function SmartSelect({
                 </button>
               );
             })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// V8.1.90: 可搜索现代专页下拉菜单（SmartPageSelect），与 SmartGroupSelect 保持完全一致的圆角胶囊 + 快速搜索 + 计数角标 + 选中高亮风格。
+export function SmartPageSelect({
+  value = '',
+  onChange,
+  pages = [],
+  counts = null,
+  totalCount,
+  includeAll = true,
+  allLabel = '全部专页',
+  placeholder = '选择专页',
+  searchPlaceholder = '快速搜索专页…',
+  variant = 'filter',
+  ariaLabel = '选择专页',
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const triggerRef = useRef(null);
+  const panelRef = useRef(null);
+  const searchRef = useRef(null);
+  const pos = useFloatingPosition(open, triggerRef, variant === 'compact' ? 248 : 292, 360);
+
+  useEffect(() => {
+    if (!open) { setSearch(''); return; }
+    const onDocDown = e => {
+      if (panelRef.current?.contains(e.target) || triggerRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKey = e => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open && pages.length >= 1) {
+      const t = setTimeout(() => searchRef.current?.focus(), 30);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [open, pages.length]);
+
+  const countFor = id => (counts && Object.prototype.hasOwnProperty.call(counts, id) ? counts[id] : undefined);
+  const options = [];
+  if (includeAll) {
+    options.push({
+      value: '',
+      label: allLabel,
+      count: totalCount,
+      kind: 'all',
+      searchText: `${allLabel} all 全部`,
+      page: null,
+    });
+  }
+  for (const p of pages || []) {
+    if (!p || !p.id) continue;
+    const displayName = p.name || p.fbName || p.id;
+    const subParts = [p.fbName && p.fbName !== displayName ? p.fbName : '', p.remark || ''].filter(Boolean);
+    options.push({
+      value: p.id,
+      label: displayName,
+      desc: subParts.join(' · '),
+      count: countFor(p.id),
+      kind: 'page',
+      searchText: [displayName, p.fbName, p.remark, p.group, p.id].filter(Boolean).join(' ').toLowerCase(),
+      page: p,
+    });
+  }
+
+  const normalizedQuery = search.trim().toLowerCase();
+  const visibleOptions = normalizedQuery
+    ? options.filter(o => o.searchText.includes(normalizedQuery))
+    : options;
+
+  const activeOption = options.find(o => o.value === value) || {
+    value,
+    label: !value ? allLabel : value,
+    count: !value ? totalCount : undefined,
+    page: null,
+  };
+
+  function pick(nextVal) {
+    onChange?.(nextVal);
+    setOpen(false);
+  }
+
+  const showCountOnTrigger = activeOption.count != null;
+
+  return (
+    <div className={`sf-gs-wrap sf-gs-${variant} sf-page-select`}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`sf-gs-trigger${open ? ' open' : ''}${value ? ' has-group' : ''}`}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={activeOption.label || placeholder}
+        onClick={() => setOpen(v => !v)}
+      >
+        <span className="sf-gs-icon">
+          {activeOption.page ? <PageMiniAvatar page={activeOption.page} /> : <PageFlagIcon size={variant === 'compact' ? 13 : 14} />}
+        </span>
+        <span className="sf-gs-label">{activeOption.label || placeholder}</span>
+        {showCountOnTrigger && <span className="sf-gs-trigger-count">{activeOption.count}</span>}
+        <ChevronIcon open={open} />
+      </button>
+      {open && (
+        <div
+          ref={panelRef}
+          className="sf-gs-popover"
+          role="listbox"
+          aria-label={ariaLabel}
+          style={{ top: pos.top, left: pos.left, width: pos.width }}
+        >
+          {pages.length >= 1 && (
+            <div className="sf-gs-search">
+              <SearchIcon />
+              <input
+                ref={searchRef}
+                type="text"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder={searchPlaceholder}
+                aria-label="搜索专页"
+              />
+              {search && (
+                <button type="button" className="sf-gs-clear" onClick={() => setSearch('')} aria-label="清除搜索">×</button>
+              )}
+            </div>
+          )}
+          <div className="sf-gs-list">
+            {visibleOptions.map(opt => {
+              const selected = opt.value === value;
+              return (
+                <button
+                  key={opt.value === '' ? '__all_pages__' : opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  className={`sf-gs-option${selected ? ' selected' : ''}${opt.kind === 'all' ? ' kind-all' : ''}`}
+                  onClick={() => pick(opt.value)}
+                >
+                  {opt.kind === 'all' ? <span className="sf-gs-opt-dot" /> : <PageMiniAvatar page={opt.page} />}
+                  <span className="sf-gs-opt-body">
+                    <span className="sf-gs-opt-text">{opt.label}</span>
+                    {opt.desc && <span className="sf-gs-opt-desc">{opt.desc}</span>}
+                  </span>
+                  {opt.count != null && <span className="sf-gs-opt-count">{opt.count}</span>}
+                  {selected && <span className="sf-gs-opt-check"><CheckIcon /></span>}
+                </button>
+              );
+            })}
+            {!visibleOptions.length && (
+              <div className="sf-gs-empty">没有匹配的专页</div>
+            )}
           </div>
         </div>
       )}

@@ -27,7 +27,7 @@ const {
 } = require('../src/main/auto-edit-rules.cjs');
 
 test('V8.1.88 版本号为 8.1.88', () => {
-  assert.equal(pkg.version, '8.1.89');
+  assert.equal(pkg.version, '8.1.90');
 });
 
 test('V8.1.88 Reels「查看成效分析 -> 帖子成效分析 -> ... -> 编辑帖子 -> /post/edit/ -> 更改/保存」全链路与多语言正则', async () => {

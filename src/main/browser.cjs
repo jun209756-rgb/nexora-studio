@@ -1311,6 +1311,35 @@ async function inspectLogin(page, context, expected = '') {
     // renders for a logged-in manager, never for a logged-out visitor, so
     // it counts as evidence alongside the login cookie.
     if (!loggedInSurface && main && /管理公共主页|manage page|创作者面板|creator dashboard|meta business suite/i.test(body)) loggedInSurface = true;
+    // V8.1.90: 静默采集或改帖直达 Reels / 视频 / 单帖 / 小组帖详情页时，Facebook 剧场页会隐藏首页导航链接（无 /groups/ /friends/ /watch/），
+    // 在已持有有效 c_user Cookie 且无任何登录引导表单的前提下，识别已登录顶部栏（通知/Messenger/账号/菜单）、评论输入框或创作者操作按钮作为已登录界面证明。
+    if (!loggedInSurface && !isQrOrLoginSurface && /\/(?:reel|reels|videos?|watch|posts|permalink|groups|photo)\b/i.test(url)) {
+      const hasLoginCta = await firstVisible(page, 'a[href*="/login"],button[name="login"],input[name="email"]');
+      if (!hasLoginCta) {
+        const loggedInUi = await firstVisible(page, [
+          '[role="banner"] [aria-label*="通知"]',
+          '[role="banner"] [aria-label*="Notifications"]',
+          '[role="banner"] [aria-label*="Messenger"]',
+          '[role="banner"] [aria-label*="菜单"]',
+          '[role="banner"] [aria-label*="選單"]',
+          '[role="banner"] [aria-label*="Menu"]',
+          '[role="banner"] [aria-label*="账号"]',
+          '[role="banner"] [aria-label*="帳號"]',
+          '[role="banner"] [aria-label*="个人主页"]',
+          '[role="banner"] [aria-label*="個人檔案"]',
+          '[role="banner"] [aria-label*="Your profile"]',
+          '[role="banner"] [aria-label*="Account"]',
+          '[role="textbox"][contenteditable="true"][aria-label*="评论"]',
+          '[role="textbox"][contenteditable="true"][aria-label*="留言"]',
+          '[role="textbox"][contenteditable="true"][aria-label*="comment"]',
+          'a[aria-label="查看成效分析"],[role="button"][aria-label="查看成效分析"]',
+          'a[aria-label="See insights"],[role="button"][aria-label="See insights"]',
+        ].join(','));
+        if (loggedInUi || /(?:查看成效分析|查看洞察報告|速推\s*Reels|速推帖子|see insights|view insights|boost reel|boost post)/i.test(body)) {
+          loggedInSurface = true;
+        }
+      }
+    }
   }
   if (id && (loggedInSurface || await firstVisible(page, SELECTORS.authenticated)) && !/\/login|\/checkpoint/.test(url)) {
     if (expected && id !== String(expected)) return {state: 'wrong_account', message: '浏览器登录账号与配置的 Facebook 账号 ID 不一致，请切换正确账号。'};

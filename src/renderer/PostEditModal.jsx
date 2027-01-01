@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMuse, Modal, Button, Badge, Field, Note, Avatar, DateTimePicker, Icon, number } from './ui.jsx';
-import { displayDateTime } from './time.mjs';
-import { EDIT_STATUS_LABELS, computeEditMetricsDelta, computeEditRoundTimeline, formatDeltaSigned } from './post-edits.mjs';
+import { displayDate, displayDateTime } from './time.mjs';
+import { EDIT_STATUS_LABELS, computeUnifiedEditCards, formatDeltaSigned } from './post-edits.mjs';
 import { normalizeAutoEditConfig, formatOffsetLabel, generateManualEditRecommendations } from './auto-edit-rules.mjs';
 import { AutoEditRuleEditor } from './AutoEditPanel.jsx';
 
@@ -481,15 +481,23 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
     return () => clearInterval(timer);
   }, [hasScheduledEdits]);
 
-  const roundTimeline = useMemo(() => computeEditRoundTimeline(record, edits), [record, edits]);
-  const timelineById = useMemo(() => new Map(roundTimeline.map(item => [item.editId, item])), [roundTimeline]);
+  const unified = useMemo(
+    () => computeUnifiedEditCards(record, edits, state.autoEditConfig),
+    [record, edits, state.autoEditConfig],
+  );
+  const { cards, counts } = unified;
 
-  if (!edits.length) return null;
-  const visible = compact && !expanded ? edits.slice(0, 3) : edits;
+  if (!cards.length) return null;
 
-  function startInlineEdit(edit) {
+  const defaultLimit = compact ? 6 : cards.length;
+  const visibleCards = !expanded && cards.length > defaultLimit ? cards.slice(0, defaultLimit) : cards;
+  const hiddenCount = cards.length - visibleCards.length;
+  const editingCard = editingId ? cards.find(c => c.editId === editingId) || null : null;
+
+  function startInlineEdit(card) {
+    const edit = card.edit;
     setEditingId(edit.id);
-    setEditCaption(edit.newCaption || '');
+    setEditCaption(edit.newCaption || edit.fixedCaption || '');
     setEditTime(edit.scheduledAt || '');
     setEditCountdown(null);
   }
@@ -512,199 +520,269 @@ export function RecordEditHistoryList({ record, edits = [], onCollectOne, compac
     }
   }
 
-  function actionBadge(edit) {
-    if (edit.editKind !== 'auto_rule' && !edit.triggeredAction) return null;
-    if (edit.triggeredAction === 'overdue_skip') {
-      return <Badge tone="orange">⏭️ 离线错过已跳过</Badge>;
+  function statusTagForCard(card) {
+    const edit = card.edit;
+    if (edit.status === 'succeeded') {
+      if (edit.triggeredAction === 'promo_cta') return <Badge tone="green">🚀 达标加引导语</Badge>;
+      if (edit.triggeredAction === 'promo_emoji_adjust') return <Badge tone="green">✨ 达标后表情</Badge>;
+      return null;
     }
-    if (edit.triggeredAction === 'growth_defer') {
-      return <Badge tone="orange">⏩ 增长推迟{edit.deferCount > 0 ? ` (${edit.deferCount}次)` : ''}</Badge>;
+    if (edit.status === 'skipped') {
+      if (edit.triggeredAction === 'overdue_skip') return <Badge tone="orange">⏭️ 离线错过已跳过</Badge>;
+      if (edit.triggeredAction === 'growth_defer') return <Badge tone="orange">⏩ 增长推迟{edit.deferCount > 0 ? `(${edit.deferCount})` : ''}</Badge>;
+      if (edit.triggeredAction === 'hot_skip') return <Badge tone="orange">🔥 跑量暂不改</Badge>;
+      return <Badge tone="orange">已跳过</Badge>;
     }
-    if (edit.triggeredAction === 'hot_skip') return <Badge tone="orange">🔥 跑量暂不改</Badge>;
-    if (edit.triggeredAction === 'promo_cta') return <Badge tone="green">🚀 达标加引导语</Badge>;
-    if (edit.triggeredAction === 'promo_emoji_adjust') {
-      return <Badge tone="green">✨ 达标后表情微调 ({edit.emojiDelta >= 0 ? '+' : ''}{edit.emojiDelta})</Badge>;
-    }
-    if (edit.triggeredAction === 'caption_emoji_combo') {
-      return <Badge tone="purple">✨ 文案+表情 (+{edit.emojiDelta || 0})</Badge>;
-    }
-    if (edit.triggeredAction === 'emoji_adjust') {
-      return <Badge tone="purple">✨ 表情微调 ({edit.emojiDelta >= 0 ? '+' : ''}{edit.emojiDelta})</Badge>;
-    }
-    return (
-      <Badge tone="purple">
-        🎲 随机改帖{edit.roundIndex ? ` 第 ${edit.roundIndex}/${edit.totalRounds || edit.roundIndex} 次` : ''}
-      </Badge>
-    );
+    return <Badge tone={EDIT_STATUS_TONE[edit.status] || ''}>{EDIT_STATUS_LABELS[edit.status] || edit.status}</Badge>;
   }
 
+  const summaryBits = [
+    counts.succeeded ? `已改 ${counts.succeeded} 轮` : '',
+    counts.running ? `执行中 ${counts.running} 轮` : '',
+    counts.scheduled ? `待改 ${counts.scheduled} 轮` : '',
+    counts.skipped ? `跳过 ${counts.skipped}` : '',
+    counts.failed ? `失败 ${counts.failed}` : '',
+  ].filter(Boolean).join(' · ');
+
   return (
-    <div className={`pe-history-list ${hidden ? 'pe-history-collapsed' : ''}`}>
+    <div className={`pe-history-list pe-cards-strip ${hidden ? 'pe-history-collapsed' : ''}`}>
       <div className="pe-history-head">
         <button type="button" className="pe-history-toggle" onClick={() => setHidden(v => !v)}>
-          <Icon name="edit" size={13} />
-          <span>改帖记录（共 {edits.length} 次{roundTimeline.length ? ` · 已改 ${roundTimeline.length} 轮` : ''}）</span>
+          <Icon name="chart" size={13} />
+          <span>逐轮改帖进度与阶段净增（共 {counts.total} 轮{summaryBits ? ` · ${summaryBits}` : ''}）</span>
           <small className="muted">{hidden ? '点击展开' : '点击隐藏'}</small>
         </button>
-        {record?.captured && <small className="muted">最新采集：{displayDateTime(record.captured, tz)}</small>}
         <span className="spacer" />
-        {!hidden && compact && edits.length > 3 && (
+        {record?.captured && <small className="muted">最新采集同步：{displayDateTime(record.captured, tz)}</small>}
+        {!hidden && compact && cards.length > defaultLimit && (
           <button type="button" className="sa-link-btn" onClick={() => setExpanded(v => !v)}>
-            {expanded ? '收起多余条数' : `展开全部 ${edits.length} 条`}
+            {expanded ? `收起多余轮次` : `展开全部 ${cards.length} 轮`}
           </button>
         )}
         <button type="button" className="sa-link-btn" onClick={() => setHidden(v => !v)}>
           {hidden ? '显示' : '隐藏'}
         </button>
       </div>
-      {!hidden && roundTimeline.length > 0 && (
-        <div className="pe-round-summary-strip">
-          <strong>📊 逐轮间隔与阶段净增：</strong>
-          {roundTimeline.map((st, idx) => {
-            const likesUp = (st.stageDelta.likes ?? 0) > 0 || (st.stageDelta.views ?? 0) > 0;
-            const summaryBits = [
-              st.stageDelta.views != null ? `观${formatDeltaSigned(st.stageDelta.views)}` : '',
-              st.stageDelta.likes != null ? `赞${formatDeltaSigned(st.stageDelta.likes)}` : '',
-              st.stageDelta.comments != null ? `评${formatDeltaSigned(st.stageDelta.comments)}` : '',
-              st.stageDelta.shares != null ? `转${formatDeltaSigned(st.stageDelta.shares)}` : '',
+
+      {!hidden && (
+        <div className="pe-cards-chain">
+          {visibleCards.map((card, idx) => {
+            const { edit, seq, rt, diff, status } = card;
+            const isEditing = editingId === edit.id;
+            const isSucceeded = status === 'succeeded';
+            const isPending = status === 'scheduled' || status === 'queued' || status === 'running';
+            const cardCls = [
+              'pe-card',
+              `pe-card-${status}`,
+              rt?.isLatest ? 'is-latest' : '',
+              isEditing ? 'is-editing' : '',
             ].filter(Boolean).join(' ');
+
             return (
-              <React.Fragment key={st.editId || st.seq}>
-                {idx > 0 && <span className="muted">→</span>}
-                <span className={`pe-round-summary-chip ${likesUp ? 'up' : ''}`} title={`第 ${st.seq} 次（${st.intervalLabel}）：本轮改前 → ${st.endLabel}`}>
-                  <strong>第{st.seq}次</strong>
-                  <small className="muted">({st.intervalShort})</small>
-                  <span>{summaryBits || '待刷新'}</span>
-                </span>
+              <React.Fragment key={edit.id}>
+                {idx > 0 && card.connectorLabel && (
+                  <div className="pe-card-connector" title={`距上一轮间隔 ${card.connectorLabel}`}>
+                    <span className="pe-card-connector-badge">⏱ {card.connectorLabel}</span>
+                    <span className="pe-card-connector-arrow">→</span>
+                  </div>
+                )}
+                <div className={cardCls}>
+                  {/* 卡片头部：第 X 次 + 距发帖/间隔 + 时间 */}
+                  <div className="pe-card-top">
+                    <span className={`pe-card-seq pe-seq-${status}`}>第 {seq} 次</span>
+                    {idx === 0 && card.intervalLabel && (
+                      <span className="pe-card-interval">{card.intervalLabel}</span>
+                    )}
+                    {statusTagForCard(card)}
+                    <span className="spacer" />
+                    <small className="pe-card-time" title={card.anchorAt ? displayDateTime(card.anchorAt, tz) : ''}>
+                      {card.anchorAt ? displayDate(card.anchorAt, tz) : ''}
+                    </small>
+                  </div>
+
+                  {/* ① 已改成功轮次：阶段对比范围 + 净增胶囊 + 原始数值 + 实际改后文案 */}
+                  {isSucceeded && (
+                    <>
+                      <div className="pe-card-range">
+                        <small className="muted">
+                          本轮改前 → {rt ? rt.endLabel : '当前最新'}
+                          {rt?.windowLabel ? `（历时 ${rt.windowLabel}）` : ''}
+                        </small>
+                      </div>
+                      <div className="pe-card-deltas">
+                        {((rt ? (rt.startMetrics.views != null || rt.endMetrics.views != null) : (diff.before.views != null || diff.current.views != null))) && (
+                          <DeltaPill label="观" value={rt ? rt.stageDelta.views : diff.delta.views} />
+                        )}
+                        <DeltaPill label="赞" value={rt ? rt.stageDelta.likes : diff.delta.likes} />
+                        <DeltaPill label="评" value={rt ? rt.stageDelta.comments : diff.delta.comments} />
+                        <DeltaPill label="转" value={rt ? rt.stageDelta.shares : diff.delta.shares} />
+                      </div>
+                      <small className="muted pe-card-snap">
+                        {((rt ? (rt.startMetrics.views != null || rt.endMetrics.views != null) : (diff.before.views != null || diff.current.views != null)))
+                          ? `观 ${number(rt ? rt.startMetrics.views : diff.before.views)}→${number(rt ? rt.endMetrics.views : diff.current.views)} · `
+                          : ''}
+                        赞 {number(rt ? rt.startMetrics.likes : diff.before.likes)}→{number(rt ? rt.endMetrics.likes : diff.current.likes)}
+                        {' · '}评 {number(rt ? rt.startMetrics.comments : diff.before.comments)}→{number(rt ? rt.endMetrics.comments : diff.current.comments)}
+                        {' · '}转 {number(rt ? rt.startMetrics.shares : diff.before.shares)}→{number(rt ? rt.endMetrics.shares : diff.current.shares)}
+                      </small>
+                      {card.previewCaption && (
+                        <div className="pe-card-preview executed" title={card.previewCaption}>
+                          <small className="pe-card-preview-label">已改为</small>
+                          <div className="pe-card-preview-text">{card.previewCaption}</div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* ② 未改 / 正在改 / 待定时轮次：实时倒计时 + 具体预计修改内容预览 + 中文对照 */}
+                  {isPending && (
+                    <>
+                      <div className="pe-card-timing-row">
+                        {status === 'scheduled' && edit.scheduledAt ? (
+                          <span className="pe-countdown-badge">⏳ 倒计时 {formatEditCountdown(edit.scheduledAt, nowTick)}</span>
+                        ) : (
+                          <span className="pe-running-pill">{status === 'running' ? '⚡ 正在执行改帖…' : '🕒 已入队等待执行'}</span>
+                        )}
+                      </div>
+                      <div className="pe-card-preview upcoming" title={card.previewCaption || edit.triggerSummary || ''}>
+                        <small className="pe-card-preview-label">
+                          {card.previewSource === 'fixed'
+                            ? '固定改帖文案'
+                            : card.previewSource === 'threshold_preview'
+                              ? '🚀 已达标 · 预计附引导语'
+                              : '预计改为（随机预览，点编辑可改）'}
+                        </small>
+                        <div className="pe-card-preview-text">
+                          {card.previewCaption || edit.triggerSummary || '到期时按实时数据自动决定改帖文案'}
+                        </div>
+                        {card.previewZh && (
+                          <div className="pe-card-zh"><span>中文</span>{card.previewZh}</div>
+                        )}
+                        {card.previewThresholdHint && (
+                          <small className="pe-card-hint">{card.previewThresholdHint}</small>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {/* ③ 跳过 / 失败 / 已取消轮次 */}
+                  {!isSucceeded && !isPending && (
+                    <div className="pe-card-status-body">
+                      {card.previewCaption && (
+                        <div className="pe-card-preview muted-box" title={card.previewCaption}>
+                          <div className="pe-card-preview-text">{card.previewCaption}</div>
+                        </div>
+                      )}
+                      {edit.error && <small className="inline-error clamp2" title={edit.error}>{edit.error}</small>}
+                      {!edit.error && edit.triggerSummary && <small className="muted clamp2" title={edit.triggerSummary}>{edit.triggerSummary}</small>}
+                    </div>
+                  )}
+
+                  {/* 卡片底部快捷按钮 */}
+                  <div className="pe-card-actions">
+                    {isSucceeded && diff.needsRecollect && onCollectOne && (
+                      <button type="button" className="pe-card-btn primary" onClick={() => onCollectOne(record.id)}>刷新</button>
+                    )}
+                    {status !== 'running' && (
+                      <button
+                        type="button"
+                        className={`pe-card-btn ${isEditing ? 'active' : ''}`}
+                        onClick={() => (isEditing ? setEditingId('') : startInlineEdit(card))}
+                      >
+                        {isEditing ? '收起' : '编辑'}
+                      </button>
+                    )}
+                    {['scheduled', 'failed', 'canceled', 'skipped'].includes(status) && (
+                      <button
+                        type="button"
+                        className="pe-card-btn"
+                        onClick={() => run('post-edits:run-now', { id: edit.id }, '已启动立即改帖')}
+                      >
+                        {status === 'failed' ? '重试' : '立即改'}
+                      </button>
+                    )}
+                    {['scheduled', 'queued'].includes(status) && (
+                      <button
+                        type="button"
+                        className="pe-card-btn"
+                        onClick={() => run('post-edits:cancel', { id: edit.id }, '已取消该定时改帖')}
+                      >
+                        取消
+                      </button>
+                    )}
+                    {status !== 'running' && (
+                      <button
+                        type="button"
+                        className="pe-card-btn danger"
+                        onClick={() => run('post-edits:delete', { id: edit.id }, '已删除该改帖记录')}
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
+                </div>
               </React.Fragment>
             );
           })}
+
+          {hiddenCount > 0 && (
+            <button type="button" className="pe-card-more" onClick={() => setExpanded(true)}>
+              <strong>＋ 还有 {hiddenCount} 轮</strong>
+              <small>点击展开全部 {cards.length} 轮</small>
+            </button>
+          )}
         </div>
       )}
-      {!hidden && visible.map(edit => {
-        const diff = computeEditMetricsDelta(edit, record);
-        const rt = timelineById.get(edit.id) || null;
-        const tone = EDIT_STATUS_TONE[edit.status] || '';
-        const isEditing = editingId === edit.id;
-        const timeLabel = (edit.status === 'succeeded' || edit.status === 'skipped') && edit.executedAt
-          ? `${edit.status === 'skipped' ? '跳过时间' : '改帖时间'}：${displayDateTime(edit.executedAt, tz)}`
-          : (edit.mode === 'scheduled' && edit.scheduledAt
-            ? `定时：${displayDateTime(edit.scheduledAt, tz)}`
-            : `创建：${displayDateTime(edit.createdAt, tz)}`);
-        return (
-          <div key={edit.id} className={`pe-history-item pe-st-${edit.status}`}>
-            <div className="pe-history-top">
-              <Badge tone={tone}>{EDIT_STATUS_LABELS[edit.status] || edit.status}</Badge>
-              {rt && (
-                <span className="pe-round-interval-tag" title={`第 ${rt.seq} 次改帖 · ${rt.intervalLabel}`}>
-                  第 {rt.seq} 次 · {rt.intervalLabel}
-                </span>
-              )}
-              {actionBadge(edit)}
-              <span className="pe-time">{timeLabel}</span>
-              {edit.status === 'scheduled' && edit.scheduledAt && (
-                <span className="pe-countdown-badge">⏳ 倒计时 {formatEditCountdown(edit.scheduledAt, nowTick)}</span>
-              )}
-              {edit.accountName && <small className="muted">账号：{edit.accountName}</small>}
-              <span className="pe-caption-snippet" title={edit.newCaption || edit.triggerSummary}>
-                {edit.newCaption ? `改为：${edit.newCaption}` : (edit.triggerSummary || '到期时按实时数据自动决定改帖文案')}
-              </span>
-              <span className="spacer" />
-              <div className="row nowrap" style={{ gap: 6 }}>
-                {edit.status === 'succeeded' && diff.needsRecollect && onCollectOne && (
-                  <Button variant="small ghost" icon="refresh" onClick={() => onCollectOne(record.id)}>刷新改后数据</Button>
-                )}
-                {edit.status !== 'running' && (
-                  <Button variant="small ghost" icon="edit" onClick={() => (isEditing ? setEditingId('') : startInlineEdit(edit))}>
-                    {isEditing ? '收起' : '编辑'}
-                  </Button>
-                )}
-                {['scheduled', 'failed', 'canceled', 'skipped'].includes(edit.status) && (
-                  <Button variant="small ghost" icon="play" onClick={() => run('post-edits:run-now', { id: edit.id }, '已启动立即改帖')}>
-                    {edit.status === 'failed' ? '重试' : '立即改'}
-                  </Button>
-                )}
-                {['scheduled', 'queued'].includes(edit.status) && (
-                  <Button variant="small ghost" onClick={() => run('post-edits:cancel', { id: edit.id }, '已取消该定时改帖')}>取消</Button>
-                )}
-                {edit.status !== 'running' && (
-                  <Button variant="small ghost" onClick={() => run('post-edits:delete', { id: edit.id }, '已删除该改帖记录')}>删除</Button>
-                )}
-              </div>
-            </div>
 
-            {isEditing && (
-              <div className="pe-inline-editor">
-                <textarea
-                  rows={3}
-                  value={editCaption}
-                  onChange={e => setEditCaption(e.target.value)}
-                  placeholder={edit.editKind === 'auto_rule' ? '留空表示按自动规则动态生成；填入固定文案则按此处文案修改…' : '输入修改后的改帖文案…'}
-                />
-                {edit.status !== 'succeeded' && (
-                  <QuickCountdownPicker
-                    compact
-                    activeMinutes={editCountdown}
-                    onPick={(iso, mins) => { setEditTime(iso); setEditCountdown(mins); }}
-                  />
-                )}
-                <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
-                  {edit.status !== 'succeeded' && (
-                    <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
-                      <small className="muted">定时执行时间：</small>
-                      <DateTimePicker value={editTime} onChange={iso => { setEditTime(iso); setEditCountdown(null); }} timezone={tz} showShortcuts allowClear />
-                    </div>
-                  )}
-                  <span className="spacer" />
-                  <Button variant="small ghost" disabled={savingEdit} onClick={() => setEditingId('')}>取消</Button>
-                  <Button variant="small primary" icon="check" disabled={savingEdit} onClick={() => saveInlineEdit(edit, false)}>
-                    {savingEdit ? '保存中…' : '保存修改'}
-                  </Button>
-                  {edit.status !== 'succeeded' && (
-                    <Button variant="small" icon="play" disabled={savingEdit} onClick={() => saveInlineEdit(edit, true)}>
-                      保存并立即改
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {edit.triggerSummary && edit.newCaption && <small className="muted">{edit.triggerSummary}</small>}
-            {edit.error && <small className="inline-error">{edit.error}</small>}
-            {edit.status === 'succeeded' && (
-              <div className="pe-metrics-compare">
-                <span className="pe-metrics-group">
-                  <small className="muted">本轮改前：</small>
-                  <span>{diff.before.views != null ? `观看 ${number(diff.before.views)} · ` : ''}赞 {number(diff.before.likes)} · 评 {number(diff.before.comments)} · 转 {number(diff.before.shares)}</span>
-                </span>
-                <span className="pe-metrics-arrow">→</span>
-                <span className="pe-metrics-group">
-                  <small className="muted">{rt ? `${rt.endLabel}${rt.windowLabel ? `（历时 ${rt.windowLabel}）` : ''}：` : '当前：'}</small>
-                  <span>
-                    {((rt ? rt.endMetrics.views : diff.current.views) != null) ? `观看 ${number(rt ? rt.endMetrics.views : diff.current.views)} · ` : ''}
-                    赞 {number(rt ? rt.endMetrics.likes : diff.current.likes)} · 评 {number(rt ? rt.endMetrics.comments : diff.current.comments)} · 转 {number(rt ? rt.endMetrics.shares : diff.current.shares)}
-                  </span>
-                </span>
-                <span className="pe-metrics-deltas">
-                  <small className="muted">{rt && !rt.isLatest ? '本轮阶段净增：' : '本轮改后新增：'}</small>
-                  {((rt ? (rt.startMetrics.views != null || rt.endMetrics.views != null) : (diff.before.views != null || diff.current.views != null))) && (
-                    <DeltaPill label="观看" value={rt ? rt.stageDelta.views : diff.delta.views} />
-                  )}
-                  <DeltaPill label="赞" value={rt ? rt.stageDelta.likes : diff.delta.likes} />
-                  <DeltaPill label="评" value={rt ? rt.stageDelta.comments : diff.delta.comments} />
-                  <DeltaPill label="转" value={rt ? rt.stageDelta.shares : diff.delta.shares} />
-                  {rt && !rt.isLatest && diff.hasAnyDelta && (
-                    <small className="muted">
-                      （截至当前累计：赞 {formatDeltaSigned(diff.delta.likes)} · 评 {formatDeltaSigned(diff.delta.comments)} · 转 {formatDeltaSigned(diff.delta.shares)}）
-                    </small>
-                  )}
-                  {diff.needsRecollect && (!rt || rt.isLatest) && <small className="muted">（改后尚未重新采集）</small>}
-                </span>
-              </div>
+      {/* 全宽内联编辑抽屉：点任一卡片的「编辑」后在卡片行下方舒适展开，绝不挤压小卡片 */}
+      {!hidden && editingCard && (
+        <div className="pe-inline-editor">
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <strong style={{ fontSize: 12.5 }}>✏️ 编辑第 {editingCard.seq} 次改帖</strong>
+            <Badge tone={EDIT_STATUS_TONE[editingCard.status] || ''}>{EDIT_STATUS_LABELS[editingCard.status] || editingCard.status}</Badge>
+            <span className="spacer" />
+            {!editCaption.trim() && editingCard.previewCaption && (
+              <Button
+                variant="small ghost"
+                onClick={() => setEditCaption(editingCard.previewCaption)}
+              >
+                填入本轮预览文案
+              </Button>
             )}
           </div>
-        );
-      })}
+          <textarea
+            rows={3}
+            value={editCaption}
+            onChange={e => setEditCaption(e.target.value)}
+            placeholder={editingCard.edit.editKind === 'auto_rule' ? '留空表示按自动规则动态生成；填入固定文案则锁定为这里的内容…' : '输入修改后的改帖文案…'}
+          />
+          {editingCard.status !== 'succeeded' && (
+            <QuickCountdownPicker
+              compact
+              activeMinutes={editCountdown}
+              onPick={(iso, mins) => { setEditTime(iso); setEditCountdown(mins); }}
+            />
+          )}
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            {editingCard.status !== 'succeeded' && (
+              <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
+                <small className="muted">定时执行时间：</small>
+                <DateTimePicker value={editTime} onChange={iso => { setEditTime(iso); setEditCountdown(null); }} timezone={tz} showShortcuts allowClear />
+              </div>
+            )}
+            <span className="spacer" />
+            <Button variant="small ghost" disabled={savingEdit} onClick={() => setEditingId('')}>取消</Button>
+            <Button variant="small primary" icon="check" disabled={savingEdit} onClick={() => saveInlineEdit(editingCard.edit, false)}>
+              {savingEdit ? '保存中…' : '保存修改'}
+            </Button>
+            {editingCard.status !== 'succeeded' && (
+              <Button variant="small" icon="play" disabled={savingEdit} onClick={() => saveInlineEdit(editingCard.edit, true)}>
+                保存并立即改
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

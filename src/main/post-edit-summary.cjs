@@ -1,6 +1,12 @@
 'use strict';
 
-// V8.1.73: 改帖记录纯函数（主进程与渲染层共用，零外部依赖）。
+// V8.1.73 / V8.1.90: 改帖记录纯函数（主进程与渲染层共用，零 Node 内置依赖）。
+const {
+  THRESHOLD_METRICS,
+  normalizeAutoEditConfig,
+  evaluateAutoEditDecision,
+  DEFAULT_EMOJI_TABLE,
+} = require('./auto-edit-rules.cjs');
 
 const EDIT_STATUS_LABELS = {
   scheduled: '待定时改帖',
@@ -290,6 +296,186 @@ function summarizeRecordEditGrowth(record, edits = []) {
   };
 }
 
+// V8.1.90: 稳定伪随机生成器（按 editId 哈希播种），确保待改帖预览内容不会随每秒倒计时刷新而闪烁变化。
+function makeDeterministicRng(seedStr) {
+  let h = 2166136261 >>> 0;
+  const s = String(seedStr || 'nexora');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  let state = (h || 1) >>> 0;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function findMatchingCaptionZh(captionTable, text) {
+  const s = String(text || '').trim();
+  if (!s || !Array.isArray(captionTable) || !captionTable.length) return '';
+  for (const row of captionTable) {
+    const rt = String(row?.text || '').trim();
+    const zh = String(row?.zh || '').trim();
+    if (rt && zh && (s === rt || s.startsWith(rt) || s.includes(rt))) return zh;
+  }
+  return '';
+}
+
+// V8.1.90: 生成单条帖文下方「从左到右」全轮次统一卡片数据（已改轮次含阶段净增 + 待改轮次含倒计时与具体预览内容 + 跳过/失败轮次）。
+function computeUnifiedEditCards(record, edits = [], autoConfig = null) {
+  const list = Array.isArray(edits) ? edits.filter(Boolean) : [];
+  const roundTimeline = computeEditRoundTimeline(record, list);
+  const timelineById = new Map(roundTimeline.map(item => [item.editId, item]));
+  const counts = {
+    total: list.length,
+    succeeded: 0,
+    scheduled: 0,
+    running: 0,
+    skipped: 0,
+    failed: 0,
+    canceled: 0,
+  };
+  for (const e of list) {
+    if (e.status === 'succeeded') counts.succeeded++;
+    else if (e.status === 'scheduled') counts.scheduled++;
+    else if (e.status === 'running' || e.status === 'queued') counts.running++;
+    else if (e.status === 'skipped') counts.skipped++;
+    else if (e.status === 'failed') counts.failed++;
+    else if (e.status === 'canceled') counts.canceled++;
+  }
+  if (!list.length) return { cards: [], counts, roundTimeline };
+
+  const anchorTimeOf = e => {
+    if (!e) return '';
+    if (e.status === 'succeeded' || e.status === 'skipped' || e.status === 'failed') {
+      return e.executedAt || e.scheduledAt || e.createdAt || '';
+    }
+    return e.scheduledAt || e.startedAt || e.createdAt || '';
+  };
+
+  // 非取消轮次按时间从早到晚（左 → 右）排列，已取消的排到最末尾以免打断时间线
+  const ordered = list.slice().sort((a, b) => {
+    const ca = a.status === 'canceled' ? 1 : 0;
+    const cb = b.status === 'canceled' ? 1 : 0;
+    if (ca !== cb) return ca - cb;
+    const ta = Date.parse(anchorTimeOf(a)) || 0;
+    const tb = Date.parse(anchorTimeOf(b)) || 0;
+    if (ta !== tb) return ta - tb;
+    const ra = Number(a.roundIndex) || 0;
+    const rb = Number(b.roundIndex) || 0;
+    if (ra !== rb) return ra - rb;
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  });
+
+  const pubMs = Date.parse(record?.published || '');
+  const baseRecordCaption = typeof record?.currentCaption === 'string' && record.currentCaption.trim()
+    ? record.currentCaption.trim()
+    : (record?.contentSnapshot && record.contentSnapshot.known !== false && typeof record.contentSnapshot.caption === 'string'
+      ? record.contentSnapshot.caption.trim()
+      : '');
+  let simulatedCaption = baseRecordCaption;
+  const fallbackCfg = autoConfig ? normalizeAutoEditConfig(autoConfig) : null;
+
+  const cards = ordered.map((edit, idx) => {
+    const seq = idx + 1;
+    const rt = timelineById.get(edit.id) || null;
+    const diff = computeEditMetricsDelta(edit, record);
+    const anchorAt = anchorTimeOf(edit);
+    const anchorMs = Date.parse(anchorAt);
+    const prevEdit = idx > 0 ? ordered[idx - 1] : null;
+    const prevAt = idx === 0 ? (record?.published || '') : anchorTimeOf(prevEdit);
+    const prevMs = idx === 0 ? pubMs : Date.parse(prevAt);
+    const intervalFromPrevMs = (Number.isFinite(anchorMs) && Number.isFinite(prevMs) && anchorMs >= prevMs)
+      ? (anchorMs - prevMs)
+      : null;
+
+    const intervalLabel = rt
+      ? rt.intervalLabel
+      : (idx === 0
+        ? (intervalFromPrevMs != null ? `距发帖 ${formatIntervalDuration(intervalFromPrevMs)}` : '第 1 次')
+        : (intervalFromPrevMs != null ? `距上次 ${formatIntervalDuration(intervalFromPrevMs)}` : `第 ${seq} 次`));
+    const connectorLabel = idx > 0 && intervalFromPrevMs != null
+      ? `隔 ${formatIntervalDuration(intervalFromPrevMs)}`
+      : '';
+
+    const effectiveCfg = edit.ruleSnapshot
+      ? normalizeAutoEditConfig(edit.ruleSnapshot)
+      : (fallbackCfg || normalizeAutoEditConfig({}));
+
+    let previewCaption = '';
+    let previewZh = '';
+    let previewSource = '';
+    let previewThresholdHint = '';
+
+    if (edit.status === 'succeeded') {
+      previewCaption = String(edit.newCaption || '').trim();
+      previewZh = findMatchingCaptionZh(effectiveCfg.captionTable, previewCaption);
+      previewSource = 'executed';
+      if (previewCaption) simulatedCaption = previewCaption;
+    } else if (edit.status === 'scheduled' || edit.status === 'queued' || edit.status === 'running') {
+      const explicitText = String(edit.newCaption || edit.fixedCaption || '').trim();
+      if (explicitText) {
+        previewCaption = explicitText;
+        previewZh = findMatchingCaptionZh(effectiveCfg.captionTable, explicitText);
+        previewSource = 'fixed';
+        simulatedCaption = explicitText;
+      } else if (edit.editKind === 'auto_rule') {
+        const dec = evaluateAutoEditDecision({
+          rule: {
+            ...effectiveCfg,
+            hotGuardEnabled: false,
+            deferOnGrowthEnabled: false,
+            emojiTable: (effectiveCfg.emojiTable && effectiveCfg.emojiTable.length) ? effectiveCfg.emojiTable : DEFAULT_EMOJI_TABLE,
+          },
+          liveMetrics: {
+            likes: metricNum(record?.likes) ?? 0,
+            comments: metricNum(record?.comments) ?? 0,
+            shares: metricNum(record?.shares) ?? 0,
+            views: metricNum(record?.views) ?? 0,
+          },
+          baseCaption: edit.baseCaption || baseRecordCaption,
+          currentCaption: simulatedCaption || edit.baseCaption || baseRecordCaption,
+          rng: makeDeterministicRng(`${edit.id || record?.id || 'rec'}:${seq}`),
+        });
+        previewCaption = String(dec?.nextCaption || '').trim();
+        previewZh = String(dec?.captionZh || '').trim() || findMatchingCaptionZh(effectiveCfg.captionTable, previewCaption);
+        previewSource = dec?.reachedThreshold ? 'threshold_preview' : 'auto_preview';
+        if (previewCaption) simulatedCaption = previewCaption;
+        if (effectiveCfg.promoCtaText && effectiveCfg.promoCtaText.trim() && effectiveCfg.thresholdValue > 0 && !dec?.reachedThreshold) {
+          const mLabel = THRESHOLD_METRICS[effectiveCfg.thresholdMetric] || effectiveCfg.thresholdMetric;
+          previewThresholdHint = `若到期达 ${Number(effectiveCfg.thresholdValue).toLocaleString('zh-CN')} ${mLabel}，将自动附加带链接引导语`;
+        }
+      }
+    } else {
+      previewCaption = String(edit.newCaption || edit.fixedCaption || '').trim();
+      previewZh = findMatchingCaptionZh(effectiveCfg.captionTable, previewCaption);
+      previewSource = previewCaption ? 'fixed' : 'none';
+    }
+
+    return {
+      edit,
+      editId: edit.id,
+      seq,
+      status: edit.status,
+      anchorAt,
+      intervalFromPrevMs,
+      intervalLabel,
+      connectorLabel,
+      rt,
+      diff,
+      previewCaption,
+      previewZh,
+      previewSource,
+      previewThresholdHint,
+    };
+  });
+
+  return { cards, counts, roundTimeline };
+}
+
 module.exports = {
   EDIT_STATUS_LABELS,
   EDIT_STATUSES,
@@ -298,6 +484,7 @@ module.exports = {
   normalizePostEdit,
   computeEditMetricsDelta,
   computeEditRoundTimeline,
+  computeUnifiedEditCards,
   summarizeRecordEditGrowth,
   editsForRecord,
   formatDeltaSigned,

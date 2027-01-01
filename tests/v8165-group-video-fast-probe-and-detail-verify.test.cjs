@@ -21,7 +21,7 @@ function makeTempDir(prefix) {
 
 test('V8.1.88: version and group video fast-probe, hydration, member-activity priority, and detail verify wiring', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '8.1.89');
+  assert.equal(pkg.version, '8.1.90');
 
   assert.equal(typeof hydrateArticleTimestampLinks, 'function');
   assert.equal(typeof clickArticleTimestampToOpenDetail, 'function');

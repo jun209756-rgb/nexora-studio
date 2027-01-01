@@ -474,7 +474,7 @@ export function groupCountsForKind(state, kind) {
   }
   return counts;
 }
-// V8.1.5 / V8.1.15 / V8.1.20: 自定义 macOS 风格日期选择器与智能分组下拉菜单（彻底替代原生弹窗）。
+// V8.1.5 / V8.1.15 / V8.1.20 / V8.1.90: 自定义 macOS 风格日期选择器与智能分组/专页下拉菜单（彻底替代原生弹窗）。
 export { default as DateTimePicker } from './DateTimePicker.jsx';
 export { default as DatePicker, DateRangePresets } from './DatePicker.jsx';
-export { default as SmartGroupSelect, SmartSelect } from './GroupSelect.jsx';
+export { default as SmartGroupSelect, SmartSelect, SmartPageSelect } from './GroupSelect.jsx';
