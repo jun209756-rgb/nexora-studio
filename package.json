@@ -20,7 +20,7 @@
     "pack:win": "npm run build:ui && npm run check && electron-builder --win --x64 --dir"
   },
   "dependencies": {
-    "fflate": "0.8.3",
+    "fflate": "0.8.4",
     "playwright-core": "1.65.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
